@@ -226,6 +226,23 @@ def test_sales_comments_review_drafts_follow_their_rows(panel):
     expect(panel.locator("[data-cm-state=review] b")).to_have_text("2")
 
 
+def test_sales_comments_war_room_feed_flow_and_first_contact_handoff(panel):
+    _import_sales_comments(panel, ["@alex | 怎么卖？", "@bob | 👍"])
+    expect(panel.locator('[data-cm-flow="leads"]')).to_have_attribute("data-state", "active")
+    expect(panel.locator('[data-cm-flow="setup"]')).to_have_attribute("data-state", "done")
+    feed = panel.locator("#cmFeed")
+    expect(feed).to_contain_text("任务完成")
+    expect(feed).to_contain_text("@alex")
+    expect(panel.locator("#cmLiveWindows")).to_contain_text("导入数据")
+    expect(panel.locator("#cmStats .cm-fstep-leads strong")).to_have_text("1")
+    expect(panel.locator("#cmOutreachCount")).to_have_text("1")
+    panel.click("#cmGoOutreach")
+    expect(panel.locator("#salesTabOutreachBtn")).to_have_attribute("aria-pressed", "true")
+    expect(panel.locator("#oqName")).to_have_text("@alex")
+    panel.click("#salesGoDiscoveryBtn")
+    expect(panel.locator("#cmWorkspace")).to_be_visible()
+
+
 def test_sales_comments_ai_auto_multi_window_and_post_author_filter(panel):
     # Create AI + sales-module profiles; verify Lead Discovery only shows sales-module windows by default.
     panel.evaluate("""(async () => {

@@ -1587,7 +1587,7 @@
     "定时发帖": "Beitrag planen",
     "定时发帖任务队列": "Warteschlange geplanter Beiträge",
     "定时发帖日历": "Beitragskalender",
-    "实时": "Echtzeit",
+    "实时": "Live",
     "实时 6 位验证码预览": "Echtzeit-Vorschau des 6-stelligen Codes",
     "实时主从同步：未开启": "Echtzeit-Master-Follower-Sync: Aus",
     "实时单品单元经济模型 (Unit Economics)": "Echtzeit-Stückkostenmodell (Unit Economics)",
@@ -4975,7 +4975,7 @@
     "历史任务": "Auftragsverlauf",
     "正在保存当前批次": "Speichert Stapel",
     "AI 判断": "KI-Analyse",
-    "读取中": "Lesen",
+    "读取中": "Liest",
     "采集任务": "Abruf",
     "全部重复": "Nur Duplikate",
     "已有记录": "Datensätze",
@@ -5138,7 +5138,61 @@
     "临时显示全部窗口": "Alle Fenster vorübergehend zeigen",
     "暂无「销售与获客」窗口": "Keine Vertriebs-Fenster vorhanden",
     "默认仅显示在基础环境中勾选了「销售与获客」模块的窗口；勾选几个窗口就同时派几个窗口搜索刷帖。": "Standardmäßig werden nur Fenster mit dem Modul „Vertrieb & Akquise“ gezeigt; gewählte Fenster laufen parallel.",
-    "还没有勾选「销售与获客」模块的窗口。在基础环境新建或编辑窗口时勾选「销售与获客」，即可显示在这里。": "Noch kein Fenster hat das Modul „Vertrieb & Akquise“. Erstellen Sie hier ein Fenster oder bearbeiten Sie ein bestehendes."
+    "还没有勾选「销售与获客」模块的窗口。在基础环境新建或编辑窗口时勾选「销售与获客」，即可显示在这里。": "Noch kein Fenster hat das Modul „Vertrieb & Akquise“. Erstellen Sie hier ein Fenster oder bearbeiten Sie ein bestehendes.",
+    "设定目标": "Ziel festlegen",
+    "AI 找客现场": "KI-Akquise live",
+    "线索与首次联系": "Leads & Erstkontakt",
+    "客户开发流程": "Akquise-Ablauf",
+    "产品 · 客户画像 · 执行窗口": "Produkt · Kundenprofil · Fenster",
+    "窗口搜索 · 读评论 · AI 判定": "Suche · Kommentare lesen · KI-Bewertung",
+    "核实证据 · 推进破冰": "Belege prüfen · Kontakt starten",
+    "运行明细": "Laufdetails",
+    "实时查看每个窗口在搜什么、读哪篇帖子、AI 录入了谁": "Live sehen, was jedes Fenster sucht, welchen Beitrag es liest und wen die KI aufnimmt",
+    "搜索计划": "Suchplan",
+    "AI 按你的产品和客户画像拆出搜索词，逐个交给窗口执行": "Die KI leitet Suchbegriffe aus Produkt und Kundenprofil ab und verteilt sie auf Fenster",
+    "AI 动态": "KI-Aktivität",
+    "开发出的线索": "Gefundene Leads",
+    "已录入的客户自动进入「首次联系」队列，核实证据后即可破冰": "Aufgenommene Kontakte landen automatisch in der Erstkontakt-Warteschlange – Beleg prüfen, dann ansprechen",
+    "去首次联系": "Zum Erstkontakt",
+    "AI 客户开发": "KI-Kundenakquise",
+    "用 AI 多窗口在社媒上自动寻找新客户": "KI sucht über mehrere Fenster neue Kunden in sozialen Medien",
+    "搜索中": "Sucht",
+    "浏览中": "Blättert",
+    "打开帖子": "Öffnet Beitrag",
+    "AI 判定": "KI-Bewertung",
+    "拟人停顿": "Menschliche Pause",
+    "拟人停顿，准备下一组搜索词": "Kurze Pause vor dem nächsten Suchbegriff",
+    "AI 正在判定读到的发帖人和评论": "KI bewertet gelesene Autoren und Kommentare",
+    "拟人停顿中，准备打开下一帖": "Pause vor dem nächsten Beitrag",
+    "正在读取发帖人与评论区": "Liest Autor und Kommentare",
+    "此窗口需要处理": "Dieses Fenster braucht Aufmerksamkeit",
+    "排队中，等待下一个搜索任务": "Wartet auf die nächste Suche",
+    "任务已暂停": "Aufgabe pausiert",
+    "任务已结束，窗口空闲": "Aufgabe beendet, Fenster frei",
+    "正在连接任务现场…": "Verbinde mit der Aufgabe…",
+    "本任务使用导入数据，没有派出浏览器窗口，直接查看下方线索即可": "Diese Aufgabe nutzt Importdaten ohne Fenster – Leads unten ansehen",
+    "在前台打开这个窗口": "Fenster in den Vordergrund holen",
+    "需处理": "Aktion nötig",
+    "排队": "Wartend",
+    "空闲": "Frei",
+    "正在连接窗口画面…": "Verbinde mit Fensteransicht…",
+    "窗口未启动，轮到它时会自动在后台打开": "Fenster nicht gestartet – öffnet im Hintergrund, wenn es dran ist",
+    "档案": "Akte",
+    "AI 正在启动，每一步动作都会实时出现在这里": "KI startet – jeder Schritt erscheint hier live",
+    "这个任务没有记录过程动态": "Für diese Aufgabe wurde keine Aktivität erfasst",
+    "搜索词": "Suchbegriffe",
+    "AI 拆词": "Von KI",
+    "浏览帖子": "Gelesene Beiträge",
+    "窗口逐帖阅读": "Nacheinander gelesen",
+    "读到线索": "Gelesene Einträge",
+    "发帖人 + 评论": "Autoren + Kommentare",
+    "入客户表": "In Kundentabelle",
+    "待首次联系": "Erstkontakt offen",
+    "可直接破冰": "Bereit zur Ansprache",
+    "已结束": "Beendet",
+    "请先设定目标并开始开发": "Zuerst Ziel festlegen und Suche starten",
+    "任务继续执行": "Aufgabe fortgesetzt",
+    "重试失败的来源": "Fehlgeschlagene Quellen erneut"
   },
   "tpl": [
     [
@@ -6896,6 +6950,150 @@
     [
       "显示全部窗口 (${X})",
       "Alle zeigen (${1})"
+    ],
+    [
+      "正在 ${X} 搜索「${X}」 · 已找到 ${X} 个帖子",
+      "Sucht „${2}“ auf ${1} · ${3} Beiträge gefunden"
+    ],
+    [
+      "正在 ${X} 搜索「${X}」",
+      "Sucht „${2}“ auf ${1}"
+    ],
+    [
+      "正在 ${X} 搜索主页作品 · 已找到 ${X} 个帖子",
+      "Sammelt Profilbeiträge auf ${1} · ${2}"
+    ],
+    [
+      "正在 ${X} 搜索主页作品",
+      "Sammelt Profilbeiträge auf ${1}"
+    ],
+    [
+      "正在打开 ${X} 帖子",
+      "Öffnet ${1}-Beitrag"
+    ],
+    [
+      "正在读取发帖人与评论区 · 已读到 ${X} 条",
+      "Liest Autor & Kommentare · ${1}"
+    ],
+    [
+      "搜索词 ${X}",
+      "${1} Suchbegriffe"
+    ],
+    [
+      "已读 ${X}/${X} 帖",
+      "${1}/${2} gelesen"
+    ],
+    [
+      "录入 ${X} 位",
+      "${1} aufgenommen"
+    ],
+    [
+      "已找到 ${X} 帖",
+      "${1} gefunden"
+    ],
+    [
+      "找到 ${X} 帖",
+      "${1} Beiträge"
+    ],
+    [
+      "已读 ${X}/${X}",
+      "${1}/${2} gelesen"
+    ],
+    [
+      "线索 ${X}",
+      "${1} Leads"
+    ],
+    [
+      "发帖人 ${X}",
+      "${1} Autoren"
+    ],
+    [
+      "待核实 ${X}",
+      "${1} zu prüfen"
+    ],
+    [
+      "新录入 ${X} 位",
+      "${1} neu"
+    ],
+    [
+      "${X} 个窗口工作中 · 已判定 ${X} 条",
+      "${1} Fenster aktiv · ${2} bewertet"
+    ],
+    [
+      "已判定 ${X} 条 · 录入 ${X} 位",
+      "${1} bewertet · ${2} aufgenommen"
+    ],
+    [
+      "已录入 ${X} 位 · 待首次联系 ${X}",
+      "${1} aufgenommen · ${2} offen"
+    ],
+    [
+      "AI 拆解出 ${X} 组搜索词，派出 ${X} 个窗口并行找客",
+      "KI plante ${1} Suchbegriffe und startete ${2} Fenster parallel"
+    ],
+    [
+      "任务开始：${X} 个来源，${X} 个窗口",
+      "Aufgabe gestartet: ${1} Quellen, ${2} Fenster"
+    ],
+    [
+      "任务开始：${X} 个来源",
+      "Aufgabe gestartet: ${1} Quellen"
+    ],
+    [
+      "在 ${X} 搜索「${X}」",
+      "Suche „${2}“ auf ${1}"
+    ],
+    [
+      "打开 ${X} 主页，收集可见作品",
+      "Öffne ${1}-Profil und sammle Beiträge"
+    ],
+    [
+      "打开 ${X} 帖子，准备读取发帖人与评论区",
+      "Öffne ${1}-Beitrag, um Autor und Kommentare zu lesen"
+    ],
+    [
+      "「${X}」找到 ${X} 个相关帖子，已加入阅读队列",
+      "„${1}“ fand ${2} Beiträge, zur Lektüre eingereiht"
+    ],
+    [
+      "读完帖子：发帖人 ${X} 位 · 评论 ${X} 条",
+      "Beitrag gelesen: ${1} Autor · ${2} Kommentare"
+    ],
+    [
+      "读完帖子：评论 ${X} 条",
+      "Beitrag gelesen: ${1} Kommentare"
+    ],
+    [
+      "AI 判定发帖人「${X}」为「${X}」，已录入客户表",
+      "KI stufte Autor „${1}“ als „${2}“ ein und nahm ihn auf"
+    ],
+    [
+      "AI 判定评论者「${X}」为「${X}」，已录入客户表",
+      "KI stufte Kommentator „${1}“ als „${2}“ ein und nahm ihn auf"
+    ],
+    [
+      "AI 判定发帖人「${X}」为「${X}」，已追加到原客户档案",
+      "KI stufte Autor „${1}“ als „${2}“ ein und ergänzte die Akte"
+    ],
+    [
+      "AI 判定评论者「${X}」为「${X}」，已追加到原客户档案",
+      "KI stufte Kommentator „${1}“ als „${2}“ ein und ergänzte die Akte"
+    ],
+    [
+      "AI 判定 ${X} 条：录入 ${X} · 待核实 ${X} · 忽略 ${X}",
+      "KI bewertete ${1}: ${2} aufgenommen · ${3} prüfen · ${4} ignoriert"
+    ],
+    [
+      "已达到目标 ${X} 位客户，停止剩余 ${X} 个待处理来源",
+      "Ziel von ${1} Kontakten erreicht; ${2} Quellen übersprungen"
+    ],
+    [
+      "任务完成：新录入 ${X} 位客户 · 待核实 ${X} 条",
+      "Aufgabe fertig: ${1} neu · ${2} zu prüfen"
+    ],
+    [
+      "部分来源失败：已录入 ${X} 位客户，可修复窗口后重试",
+      "Einige Quellen fehlgeschlagen: ${1} aufgenommen – Fenster prüfen und erneut versuchen"
     ]
   ]
 }

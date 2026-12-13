@@ -12,6 +12,19 @@
       </header>
       <div class="scroll">
         <div class="cm-error" id="cmError" role="alert" hidden></div>
+        <nav class="cm-flow" id="cmFlow" aria-label="客户开发流程">
+          <button type="button" class="cm-flow-step" data-cm-flow="setup" data-state="active">
+            <b>1</b><span><strong>设定目标</strong><small id="cmFlowSetupSub">产品 · 客户画像 · 执行窗口</small></span>
+          </button>
+          <span class="cm-flow-link" aria-hidden="true"></span>
+          <button type="button" class="cm-flow-step" data-cm-flow="live" data-state="todo">
+            <b>2</b><span><strong>AI 找客现场</strong><small id="cmFlowLiveSub">窗口搜索 · 读评论 · AI 判定</small></span>
+          </button>
+          <span class="cm-flow-link" aria-hidden="true"></span>
+          <button type="button" class="cm-flow-step" data-cm-flow="leads" data-state="todo">
+            <b>3</b><span><strong>线索与首次联系</strong><small id="cmFlowLeadsSub">核实证据 · 推进破冰</small></span>
+          </button>
+        </nav>
         <div class="cm-start" id="cmStart" hidden>
           <form id="cmForm" class="card cm-card">
             <div class="cm-between cm-top">
@@ -180,19 +193,53 @@
               </div>
               <div class="cm-line cm-task-actions">
                 <button class="btn small ghost" id="cmToggleSources" type="button" aria-controls="cmProgress" aria-expanded="false">
-                  <span id="cmPlatforms" aria-hidden="true"></span><span>来源进度</span><span id="cmSourceCount"></span>
+                  <span id="cmPlatforms" aria-hidden="true"></span><span>运行明细</span><span id="cmSourceCount"></span>
                   <svg class="i"><use href="#i-chev"/></svg>
                 </button>
                 <button class="btn icon small" id="cmRefresh" type="button" title="刷新任务" aria-label="刷新任务"><svg class="i"><use href="#i-refresh"/></svg></button>
                 <button class="btn small" id="cmAction" type="button" hidden></button>
               </div>
             </div>
-            <div id="cmQueries" class="cm-queries" hidden></div>
             <div id="cmProgress" hidden></div>
             <div id="cmStats"></div>
           </section>
 
-          <section class="card cm-results" aria-label="本次客户开发结果">
+          <section class="card cm-live" id="cmLive" aria-label="AI 找客现场">
+            <div class="cm-live-head">
+              <div class="cm-line">
+                <h2>AI 找客现场</h2>
+                <span class="cm-live-pill" id="cmLiveState" data-live="false">已暂停</span>
+              </div>
+              <span class="cm-note" id="cmLiveHint">实时查看每个窗口在搜什么、读哪篇帖子、AI 录入了谁</span>
+            </div>
+            <div class="cm-live-body">
+              <div class="cm-live-main">
+                <div id="cmLiveWindows" class="cm-live-grid"></div>
+                <div class="cm-plan" id="cmPlan" hidden>
+                  <div class="cm-plan-head">
+                    <span>搜索计划</span>
+                    <span class="cm-note">AI 按你的产品和客户画像拆出搜索词，逐个交给窗口执行</span>
+                  </div>
+                  <div id="cmQueries" class="cm-queries"></div>
+                </div>
+              </div>
+              <aside class="cm-feed-wrap" aria-label="AI 动态">
+                <div class="cm-feed-head"><svg class="i" aria-hidden="true"><use href="#i-brain"/></svg><span>AI 动态</span></div>
+                <ol id="cmFeed" class="cm-feed" aria-live="polite"></ol>
+              </aside>
+            </div>
+          </section>
+
+          <section class="card cm-results" id="cmResults" aria-label="本次客户开发结果">
+            <div class="cm-between cm-results-head">
+              <div>
+                <h2>开发出的线索</h2>
+                <span class="cm-note">已录入的客户自动进入「首次联系」队列，核实证据后即可破冰</span>
+              </div>
+              <button class="btn primary" type="button" id="cmGoOutreach" disabled>
+                <svg class="i" aria-hidden="true"><use href="#i-send"/></svg><span>去首次联系</span><b id="cmOutreachCount">0</b>
+              </button>
+            </div>
             <div class="cm-between cm-tools">
               <nav id="cmTabs" class="segmented" aria-label="筛选开发结果">
                 <button type="button" class="active" data-cm-state="accepted" aria-pressed="true">客户表 <b class="n">0</b></button>
@@ -254,6 +301,7 @@
           <div class="foot">
             <button type="button" class="btn" id="cmIgnore">忽略</button>
             <button type="button" class="btn primary" id="cmConfirm"><svg class="i"><use href="#i-check"/></svg>确认录入</button>
+            <button type="button" class="btn" id="cmOutreach"><svg class="i"><use href="#i-send"/></svg>首次联系</button>
             <button type="button" class="btn primary" id="cmLead">打开客户档案<svg class="i"><use href="#i-right"/></svg></button>
           </div>
         </div>

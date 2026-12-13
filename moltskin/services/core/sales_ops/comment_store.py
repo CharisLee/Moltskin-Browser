@@ -60,6 +60,23 @@ def ensure_tables(conn):
             conn.execute(f"ALTER TABLE sales_comment_jobs ADD COLUMN {col} {ddl}")
     if "inference_key" not in {row[1] for row in conn.execute("PRAGMA table_info(sales_comment_items)")}:
         conn.execute("ALTER TABLE sales_comment_items ADD COLUMN inference_key TEXT NOT NULL DEFAULT ''")
+    src_cols = {row[1] for row in conn.execute("PRAGMA table_info(sales_comment_sources)")}
+    for col, ddl in (
+        ("stage", "TEXT NOT NULL DEFAULT ''"),
+        ("target_id", "TEXT NOT NULL DEFAULT ''"),
+        ("found", "INTEGER NOT NULL DEFAULT 0"),
+        ("parent_id", "INTEGER"),
+    ):
+        if col not in src_cols:
+            conn.execute(f"ALTER TABLE sales_comment_sources ADD COLUMN {col} {ddl}")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS sales_comment_events(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            job_id TEXT NOT NULL REFERENCES sales_comment_jobs ON DELETE CASCADE,
+            source_id INTEGER, profile_id TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL,
+            message TEXT NOT NULL, meta TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL)
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS sales_comment_events_job ON sales_comment_events(job_id,id)")
     conn.execute("""CREATE INDEX IF NOT EXISTS sales_comments_inference
                     ON sales_comment_items(inference_key) WHERE inference_key<>'' AND lead_id IS NOT NULL""")
     for name, columns in (
@@ -105,10 +122,144 @@ def new_job(
     return jid
 
 
-def add_source(conn, jid, spec):
+def add_source(conn, jid, spec, parent_id=None):
     return conn.execute("""
-        INSERT INTO sales_comment_sources(job_id,kind,title,profile_id,spec) VALUES(?,?,?,?,?)
-    """, (jid, spec["kind"], spec["title"], spec.get("profile_id", ""), encode(spec))).lastrowid
+        INSERT INTO sales_comment_sources(job_id,kind,title,profile_id,spec,parent_id) VALUES(?,?,?,?,?,?)
+    """, (jid, spec["kind"], spec["title"], spec.get("profile_id", ""), encode(spec), parent_id)).lastrowid
+
+
+MAX_EVENTS_PER_JOB = 600
+
+
+def log_event(jid, kind, message, *, source_id=None, profile_id="", meta=None, conn=None):
+    """Append one human-readable step to the job's live activity feed. Never raises."""
+    def write(c):
+        c.execute("""
+            INSERT INTO sales_comment_events(job_id,source_id,profile_id,kind,message,meta,created_at)
+            VALUES(?,?,?,?,?,?,?)
+        """, (jid, source_id, profile_id or "", kind, str(message)[:300], encode(meta or {}), db.now()))
+        c.execute("""
+            DELETE FROM sales_comment_events WHERE job_id=? AND id <= (
+                SELECT id FROM sales_comment_events WHERE job_id=? ORDER BY id DESC LIMIT 1 OFFSET ?)
+        """, (jid, jid, MAX_EVENTS_PER_JOB))
+    try:
+        if conn is not None:
+            write(conn)
+        else:
+            with db.session() as c:
+                write(c)
+    except Exception:  # noqa: BLE001 - the feed is best-effort telemetry
+        pass
+
+
+def set_live(source_id, **fields):
+    """Record what a running source is doing right now (stage, page target, items found)."""
+    allowed = {k: v for k, v in fields.items() if k in ("stage", "target_id", "found")}
+    if not allowed:
+        return
+    assignments = ",".join(f"{k}=?" for k in allowed)
+    try:
+        with db.session() as conn:
+            conn.execute(f"UPDATE sales_comment_sources SET {assignments} WHERE id=?", (*allowed.values(), source_id))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def live(jid, after=0, limit=80):
+    """Snapshot for the live war room: feed events, per-window activity, search plan and funnel."""
+    with db.session() as conn:
+        conn.execute("BEGIN")
+        job = get_job(conn, jid)
+        rows = conn.execute("""
+            SELECT id,source_id,profile_id,kind,message,meta,created_at FROM sales_comment_events
+            WHERE job_id=? AND id>? ORDER BY id DESC LIMIT ?
+        """, (jid, int(after or 0), int(limit))).fetchall()
+        events = []
+        for r in reversed(rows):
+            ev = dict(r)
+            try:
+                ev["meta"] = json.loads(ev["meta"] or "{}")
+            except (TypeError, ValueError):
+                ev["meta"] = {}
+            events.append(ev)
+        sources = [dict(r) for r in conn.execute("""
+            SELECT id,kind,title,profile_id,status,stage,target_id,found,seen,error,parent_id,spec
+            FROM sales_comment_sources WHERE job_id=? ORDER BY id
+        """, (jid,))]
+        lead_by_source = {r[0]: r[1] for r in conn.execute("""
+            SELECT source_id, COUNT(DISTINCT lead_id) FROM sales_comment_items
+            WHERE job_id=? AND state='accepted' AND lead_id IS NOT NULL GROUP BY source_id
+        """, (jid,))}
+        items_by_source = {r[0]: r[1] for r in conn.execute(
+            "SELECT source_id, COUNT(*) FROM sales_comment_items WHERE job_id=? GROUP BY source_id", (jid,)
+        )}
+        totals = dict(conn.execute("""
+            SELECT COUNT(*) AS items, COUNT(CASE WHEN state!='pending' THEN 1 END) AS analyzed,
+                COUNT(DISTINCT lead_id) AS leads,
+                COUNT(CASE WHEN COALESCE(json_extract(raw,'$.item_type'),'comment')='post_author' THEN 1 END) AS authors
+            FROM sales_comment_items WHERE job_id=?
+        """, (jid,)).fetchone())
+        outreach_ids = [r[0] for r in conn.execute("""
+            SELECT DISTINCT i.lead_id FROM sales_comment_items i JOIN sales_leads l ON l.id=i.lead_id
+            WHERE i.job_id=? AND i.state='accepted' AND l.stage IN ('new','to_contact')
+                AND COALESCE(l.last_outbound_at,'')='' AND COALESCE(l.last_inbound_at,'')='' LIMIT 300
+        """, (jid,))]
+    for s in sources:
+        try:
+            spec = json.loads(s.pop("spec") or "{}")
+        except (TypeError, ValueError):
+            spec = {}
+        s["channel"] = spec.get("channel", "")
+        s["url"] = spec.get("url", "")
+        s["origin"] = spec.get("origin", "")
+        s["items"] = items_by_source.get(s["id"], 0)
+        s["leads"] = lead_by_source.get(s["id"], 0)
+    children = defaultdict(list)
+    for s in sources:
+        if s["parent_id"]:
+            children[s["parent_id"]].append(s)
+    plan = []
+    for s in sources:
+        if s["kind"] != "keyword":
+            continue
+        kids = children.get(s["id"], [])
+        plan.append({
+            "source_id": s["id"], "query": s["title"], "channel": s["channel"], "profile_id": s["profile_id"],
+            "status": s["status"], "stage": s["stage"], "error": s["error"], "found": s["seen"] or s["found"],
+            "posts": len(kids), "posts_done": sum(1 for k in kids if k["status"] == "completed"),
+            "leads": sum(k["leads"] for k in kids) + s["leads"],
+        })
+    windows = {}
+    for s in sources:
+        pid = s["profile_id"]
+        if not pid:
+            continue
+        w = windows.setdefault(pid, {
+            "profile_id": pid, "current": None, "last_error": None, "posts": 0, "posts_done": 0,
+            "queries": 0, "leads": 0, "items": 0,
+        })
+        if s["kind"] == "keyword":
+            w["queries"] += 1
+        elif s["kind"] in ("post", "tab"):
+            w["posts"] += 1
+            w["posts_done"] += s["status"] == "completed"
+        w["leads"] += s["leads"]
+        w["items"] += s["items"]
+        brief = {k: s[k] for k in ("id", "kind", "title", "status", "stage", "target_id", "found", "channel", "url", "error")}
+        if s["status"] == "running":
+            w["current"] = brief
+        elif s["status"] == "failed":
+            w["last_error"] = brief
+    posts = [s for s in sources if s["kind"] in ("post", "tab")]
+    funnel = {
+        "queries": len(plan), "posts": len(posts), "posts_done": sum(1 for s in posts if s["status"] == "completed"),
+        "items": totals["items"], "authors": totals["authors"], "analyzed": totals["analyzed"],
+        "leads": totals["leads"], "outreach": len(outreach_ids),
+    }
+    return {
+        "status": job["status"], "events": events, "windows": list(windows.values()), "plan": plan,
+        "funnel": funnel, "outreach_lead_ids": outreach_ids,
+    }
 
 
 def stage(conn, jid, sid, records):

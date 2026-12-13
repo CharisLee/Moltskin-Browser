@@ -5141,7 +5141,61 @@
     "临时显示全部窗口": "Show all windows temporarily",
     "暂无「销售与获客」窗口": "No Sales & Leads windows yet",
     "默认仅显示在基础环境中勾选了「销售与获客」模块的窗口；勾选几个窗口就同时派几个窗口搜索刷帖。": "By default only windows tagged with the Sales & Leads module appear here; selected windows run in parallel.",
-    "还没有勾选「销售与获客」模块的窗口。在基础环境新建或编辑窗口时勾选「销售与获客」，即可显示在这里。": "No windows have the Sales & Leads module checked yet. Create a window here or edit any window in Base Environment to enable it."
+    "还没有勾选「销售与获客」模块的窗口。在基础环境新建或编辑窗口时勾选「销售与获客」，即可显示在这里。": "No windows have the Sales & Leads module checked yet. Create a window here or edit any window in Base Environment to enable it.",
+    "设定目标": "Set goal",
+    "AI 找客现场": "Live AI prospecting",
+    "线索与首次联系": "Leads & first contact",
+    "客户开发流程": "Lead discovery workflow",
+    "产品 · 客户画像 · 执行窗口": "Product · buyer profile · windows",
+    "窗口搜索 · 读评论 · AI 判定": "Windows search · read comments · AI reviews",
+    "核实证据 · 推进破冰": "Verify evidence · start outreach",
+    "运行明细": "Run details",
+    "实时查看每个窗口在搜什么、读哪篇帖子、AI 录入了谁": "See live what each window searches, which post it reads and who AI adds",
+    "搜索计划": "Search plan",
+    "AI 按你的产品和客户画像拆出搜索词，逐个交给窗口执行": "AI derives queries from your product and buyer profile, then hands each to a window",
+    "AI 动态": "AI activity",
+    "开发出的线索": "Discovered leads",
+    "已录入的客户自动进入「首次联系」队列，核实证据后即可破冰": "Added leads join the First contact queue automatically—verify the evidence, then reach out",
+    "去首次联系": "Go to first contact",
+    "AI 客户开发": "AI lead discovery",
+    "用 AI 多窗口在社媒上自动寻找新客户": "Let AI find new buyers on social media across multiple windows",
+    "搜索中": "Searching",
+    "浏览中": "Browsing",
+    "打开帖子": "Opening post",
+    "AI 判定": "AI review",
+    "拟人停顿": "Human-like pause",
+    "拟人停顿，准备下一组搜索词": "Pausing like a human before the next query",
+    "AI 正在判定读到的发帖人和评论": "AI is reviewing the authors and comments it read",
+    "拟人停顿中，准备打开下一帖": "Pausing before opening the next post",
+    "正在读取发帖人与评论区": "Reading the author and comments",
+    "此窗口需要处理": "This window needs attention",
+    "排队中，等待下一个搜索任务": "Queued for the next search task",
+    "任务已暂停": "Task paused",
+    "任务已结束，窗口空闲": "Task finished, window idle",
+    "正在连接任务现场…": "Connecting to the live task…",
+    "本任务使用导入数据，没有派出浏览器窗口，直接查看下方线索即可": "This task used imported data with no browser windows—check the leads below",
+    "在前台打开这个窗口": "Bring this window to the front",
+    "需处理": "Needs action",
+    "排队": "Queued",
+    "空闲": "Idle",
+    "正在连接窗口画面…": "Connecting to the window view…",
+    "窗口未启动，轮到它时会自动在后台打开": "Window not started—it opens in the background when its turn comes",
+    "档案": "Profile",
+    "AI 正在启动，每一步动作都会实时出现在这里": "AI is starting—every step will appear here live",
+    "这个任务没有记录过程动态": "No activity was recorded for this task",
+    "搜索词": "Queries",
+    "AI 拆词": "AI-generated",
+    "浏览帖子": "Posts read",
+    "窗口逐帖阅读": "Read one by one",
+    "读到线索": "Items read",
+    "发帖人 + 评论": "Authors + comments",
+    "入客户表": "Added to customers",
+    "待首次联系": "Awaiting first contact",
+    "可直接破冰": "Ready to reach out",
+    "已结束": "Finished",
+    "请先设定目标并开始开发": "Set a goal and start discovery first",
+    "任务继续执行": "Task resumed",
+    "重试失败的来源": "Retrying failed sources"
   },
   "tpl": [
     [
@@ -6899,6 +6953,150 @@
     [
       "显示全部窗口 (${X})",
       "Show all windows (${1})"
+    ],
+    [
+      "正在 ${X} 搜索「${X}」 · 已找到 ${X} 个帖子",
+      "Searching ${1} for “${2}” · ${3} posts found"
+    ],
+    [
+      "正在 ${X} 搜索「${X}」",
+      "Searching ${1} for “${2}”"
+    ],
+    [
+      "正在 ${X} 搜索主页作品 · 已找到 ${X} 个帖子",
+      "Collecting ${1} profile posts · ${2} found"
+    ],
+    [
+      "正在 ${X} 搜索主页作品",
+      "Collecting ${1} profile posts"
+    ],
+    [
+      "正在打开 ${X} 帖子",
+      "Opening a ${1} post"
+    ],
+    [
+      "正在读取发帖人与评论区 · 已读到 ${X} 条",
+      "Reading author & comments · ${1} read"
+    ],
+    [
+      "搜索词 ${X}",
+      "${1} queries"
+    ],
+    [
+      "已读 ${X}/${X} 帖",
+      "${1}/${2} posts read"
+    ],
+    [
+      "录入 ${X} 位",
+      "${1} added"
+    ],
+    [
+      "已找到 ${X} 帖",
+      "${1} posts found"
+    ],
+    [
+      "找到 ${X} 帖",
+      "${1} posts"
+    ],
+    [
+      "已读 ${X}/${X}",
+      "${1}/${2} read"
+    ],
+    [
+      "线索 ${X}",
+      "${1} leads"
+    ],
+    [
+      "发帖人 ${X}",
+      "${1} authors"
+    ],
+    [
+      "待核实 ${X}",
+      "${1} to review"
+    ],
+    [
+      "新录入 ${X} 位",
+      "${1} new"
+    ],
+    [
+      "${X} 个窗口工作中 · 已判定 ${X} 条",
+      "${1} windows working · ${2} reviewed"
+    ],
+    [
+      "已判定 ${X} 条 · 录入 ${X} 位",
+      "${1} reviewed · ${2} added"
+    ],
+    [
+      "已录入 ${X} 位 · 待首次联系 ${X}",
+      "${1} added · ${2} awaiting contact"
+    ],
+    [
+      "AI 拆解出 ${X} 组搜索词，派出 ${X} 个窗口并行找客",
+      "AI planned ${1} queries and dispatched ${2} windows in parallel"
+    ],
+    [
+      "任务开始：${X} 个来源，${X} 个窗口",
+      "Task started: ${1} sources, ${2} windows"
+    ],
+    [
+      "任务开始：${X} 个来源",
+      "Task started: ${1} sources"
+    ],
+    [
+      "在 ${X} 搜索「${X}」",
+      "Searching ${1} for “${2}”"
+    ],
+    [
+      "打开 ${X} 主页，收集可见作品",
+      "Opening a ${1} profile to collect visible posts"
+    ],
+    [
+      "打开 ${X} 帖子，准备读取发帖人与评论区",
+      "Opening a ${1} post to read the author and comments"
+    ],
+    [
+      "「${X}」找到 ${X} 个相关帖子，已加入阅读队列",
+      "“${1}” found ${2} related posts, queued for reading"
+    ],
+    [
+      "读完帖子：发帖人 ${X} 位 · 评论 ${X} 条",
+      "Post read: ${1} author · ${2} comments"
+    ],
+    [
+      "读完帖子：评论 ${X} 条",
+      "Post read: ${1} comments"
+    ],
+    [
+      "AI 判定发帖人「${X}」为「${X}」，已录入客户表",
+      "AI tagged author “${1}” as “${2}” and added them to customers"
+    ],
+    [
+      "AI 判定评论者「${X}」为「${X}」，已录入客户表",
+      "AI tagged commenter “${1}” as “${2}” and added them to customers"
+    ],
+    [
+      "AI 判定发帖人「${X}」为「${X}」，已追加到原客户档案",
+      "AI tagged author “${1}” as “${2}” and added the evidence to their record"
+    ],
+    [
+      "AI 判定评论者「${X}」为「${X}」，已追加到原客户档案",
+      "AI tagged commenter “${1}” as “${2}” and added the evidence to their record"
+    ],
+    [
+      "AI 判定 ${X} 条：录入 ${X} · 待核实 ${X} · 忽略 ${X}",
+      "AI reviewed ${1}: ${2} added · ${3} to review · ${4} ignored"
+    ],
+    [
+      "已达到目标 ${X} 位客户，停止剩余 ${X} 个待处理来源",
+      "Goal of ${1} leads reached; skipped ${2} remaining sources"
+    ],
+    [
+      "任务完成：新录入 ${X} 位客户 · 待核实 ${X} 条",
+      "Task complete: ${1} new leads · ${2} to review"
+    ],
+    [
+      "部分来源失败：已录入 ${X} 位客户，可修复窗口后重试",
+      "Some sources failed: ${1} leads added—fix the windows and retry"
     ]
   ]
 }

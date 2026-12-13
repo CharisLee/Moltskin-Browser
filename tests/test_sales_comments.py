@@ -595,6 +595,37 @@ def test_single_oversized_or_bad_dom_item_does_not_abort_post(client, monkeypatc
     assert rows[0]["name"] == "真实买家"
 
 
+def test_live_feed_plan_funnel_and_frame_access(client, monkeypatch):
+    pid = profile(client, "现场窗口")
+
+    def fake_collect(spec, limit, stopped):
+        sources._report(stage="scroll", target_id="T1", found=1)
+        if spec["kind"] == "keyword":
+            return [{"kind": "post", "channel": "douyin", "profile_id": pid, "url": URL, "title": "帖子",
+                     "scope": "both", "pace": "fast"}], spec["title"]
+        return [data.normalize({"author": "采购老王", "text": "6205 轴承 1000 套怎么卖？"},
+                               channel="douyin", source_url=spec["url"], profile_id=pid)], "帖子"
+
+    monkeypatch.setattr(sources, "collect", fake_collect)
+    path = submit(client, {"kind": "keyword", "profile_id": pid, "channel": "douyin", "query": "轴承采购"}, pace="fast")
+    wait(client, path)
+    live = client.get(path + "/live").json()["data"]
+    kinds = [e["kind"] for e in live["events"]]
+    assert kinds[0] == "plan" and {"search", "found", "open", "read", "lead", "judge", "done"} <= set(kinds)
+    lead_event = next(e for e in live["events"] if e["kind"] == "lead")
+    assert "采购老王" in lead_event["message"] and lead_event["meta"]["lead_id"]
+    plan = live["plan"][0]
+    assert (plan["query"], plan["posts"], plan["posts_done"], plan["leads"]) == ("轴承采购", 1, 1, 1)
+    assert live["funnel"]["leads"] == 1 and live["funnel"]["outreach"] == 1
+    assert live["outreach_lead_ids"] == [lead_event["meta"]["lead_id"]]
+    window = live["windows"][0]
+    assert window["profile_id"] == pid and window["current"] is None and window["posts_done"] == 1
+    after = live["events"][-1]["id"]
+    assert client.get(path + "/live", params={"after": after}).json()["data"]["events"] == []
+    assert client.post(f"{path}/frames/{pid}").json()["data"]["running"] is False
+    assert client.post(f"{path}/frames/{profile(client, '无关窗口')}").status_code == 404
+
+
 def test_memory_governor_atomic_lease_never_drops_other_owner():
     from moltskin.services.core import memory_governor
 

@@ -1345,6 +1345,21 @@
     switchMainTab("chat");
     selectChatLead(leadId, { openDrawer: true });
   };
+  // Lead Discovery hands its fresh leads straight to the first-contact queue.
+  window.openOutreachForLeads = async (leadIds = []) => {
+    go("sales-hub");
+    try { await loadSalesHub({ refreshRadar: false }); } catch (_) {}
+    switchMainTab("outreach");
+    const queue = getOutreachList();
+    const idx = queue.findIndex((it) => leadIds.includes(it.id));
+    if (idx >= 0) {
+      salesState.outreachIndex = idx;
+      renderOutreachQueue();
+    }
+  };
+  for (const id of ["salesGoDiscoveryBtn", "outreachGoDiscoveryBtn"]) {
+    $(id)?.addEventListener("click", () => go("sales-comments"));
+  }
   window.addEventListener("hashchange", () => {
     if (location.hash !== "#/sales-hub") _slTeardown();
   });

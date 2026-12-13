@@ -45,7 +45,7 @@ def _save_input(jid, sid, discover, items, title):
             for item in items:
                 key = comment_data.canonical(item["url"])
                 if key not in existing:
-                    store.add_source(conn, jid, item)
+                    store.add_source(conn, jid, item, parent_id=sid)
                     existing.add(key)
             conn.execute("UPDATE sales_comment_sources SET fetched=1,seen=? WHERE id=?", (len(items), sid))
         else:
@@ -66,36 +66,90 @@ def _judge(job, rows):
     return [known[key] if key in known else next(fresh) for key in keys], keys
 
 
+PLATFORM_NAMES = {"linkedin": "LinkedIn", "douyin": "抖音", "tiktok": "TikTok", "instagram": "Instagram", "youtube": "YouTube"}
+LEAD_EVENTS_PER_BATCH = 6
+
+
 def _work(job, source, stopped, release_window):
     sid, jid = source["id"], job["id"]
+    pid = source.get("profile_id") or ""
     if not source["fetched"]:
         discover = source["kind"] in ("keyword", "profile")
         limit = job["post_limit"] if discover else job["per_post"]
         spec = json.loads(source["spec"])
         spec.setdefault("scope", job.get("scope", "both"))
         spec.setdefault("pace", job.get("pace", "standard"))
-        items, title = comment_sources.collect(spec, limit, stopped)
+        platform = PLATFORM_NAMES.get(spec.get("channel", ""), spec.get("channel", ""))
+        if source["kind"] == "keyword":
+            store.set_live(sid, stage="searching", found=0)
+            store.log_event(jid, "search", f"在 {platform} 搜索「{spec.get('title', '')}」", source_id=sid, profile_id=pid)
+        elif source["kind"] == "profile":
+            store.set_live(sid, stage="searching", found=0)
+            store.log_event(jid, "search", f"打开 {platform} 主页，收集可见作品", source_id=sid, profile_id=pid)
+        elif source["kind"] in ("post", "tab"):
+            store.set_live(sid, stage="opening", found=0)
+            store.log_event(jid, "open", f"打开 {platform} 帖子，准备读取发帖人与评论区", source_id=sid, profile_id=pid,
+                            meta={"url": spec.get("url", "")})
+        comment_sources._progress.fn = lambda **fields: store.set_live(sid, **fields)
+        try:
+            items, title = comment_sources.collect(spec, limit, stopped)
+        finally:
+            comment_sources._progress.fn = None
         if not items:
+            store.set_live(sid, stage="", target_id="")
             return "queued"  # cooperatively paused inside the page reader
         _save_input(jid, sid, discover, items, title)
-        if discover:
-            return "completed"
         pace = comment_sources.PACE_CONFIG.get(spec.get("pace", "standard"), comment_sources.PACE_CONFIG["standard"])
+        if discover:
+            store.log_event(jid, "found", f"「{spec.get('title', '')}」找到 {len(items)} 个相关帖子，已加入阅读队列",
+                            source_id=sid, profile_id=pid, meta={"count": len(items)})
+            store.set_live(sid, stage="cooldown", target_id="")
+            if pace["cooldown_max"] > 0 and not stopped():
+                time.sleep(random.uniform(pace["cooldown_min"], pace["cooldown_max"]))
+            store.set_live(sid, stage="")
+            return "completed"
+        authors = sum(1 for it in items if it.get("item_type") == "post_author")
+        parts = [f"发帖人 {authors} 位"] if authors else []
+        parts.append(f"评论 {len(items) - authors} 条")
+        store.log_event(jid, "read", "读完帖子：" + " · ".join(parts), source_id=sid, profile_id=pid,
+                        meta={"count": len(items), "authors": authors, "url": spec.get("url", "")})
         if pace["cooldown_max"] > 0 and source["kind"] == "post" and not stopped():
+            store.set_live(sid, stage="cooldown", target_id="")
             time.sleep(random.uniform(pace["cooldown_min"], pace["cooldown_max"]))
         release_window()
     while not stopped():
         batch = _pending(sid, job["mode"])
         if not batch:
+            store.set_live(sid, stage="", target_id="")
             return "completed"
+        store.set_live(sid, stage="judging", target_id="")
         decisions, keys = _judge(job, [item for _, item in batch])
         # An in-flight model response always commits as one unit, even when
         # paused. A retry then starts at the first pending record only.
+        tally, leads = Counter(), []
         with db.session() as conn:
             conn.execute("BEGIN IMMEDIATE")
             writer = store.LeadWriter(conn, set(json.loads(job["profile_ids"])) if job["scoped"] else None)
             for (rid, item), decision, key in zip(batch, decisions, keys, strict=True):
-                writer.write(rid, item, decision, inference_key=key)
+                lead_id, effect = writer.write(rid, item, decision, inference_key=key)
+                tally["accepted" if lead_id else ("review" if decision.state == "accepted" else decision.state)] += 1
+                if effect in ("created", "appended"):
+                    leads.append((item, decision, lead_id, effect))
+            for item, decision, lead_id, effect in leads[:LEAD_EVENTS_PER_BATCH]:
+                who = "发帖人" if item.get("item_type") == "post_author" else "评论者"
+                verb = "已录入客户表" if effect == "created" else "已追加到原客户档案"
+                store.log_event(
+                    jid, "lead", f"AI 判定{who}「{item.get('name', '')}」为「{decision.intent}」，{verb}",
+                    source_id=sid, profile_id=pid, conn=conn,
+                    meta={"lead_id": lead_id, "item_type": item.get("item_type", "comment"), "channel": item.get("channel", ""),
+                          "reason": decision.reason},
+                )
+            store.log_event(
+                jid, "judge",
+                f"AI 判定 {len(batch)} 条：录入 {tally['accepted']} · 待核实 {tally['review']} · 忽略 {tally['ignored']}",
+                source_id=sid, profile_id=pid, conn=conn, meta=dict(tally),
+            )
+    store.set_live(sid, stage="", target_id="")
     return "queued"
 
 
@@ -152,6 +206,16 @@ class CommentRunner:
                     post_limit=post_limit, sources=prepared, profile_ids=profile_ids, scoped=allowed is not None,
                     scope=scope, pace=pace, target_leads=target_leads, planned_queries=planned_queries,
                 )
+                windows = {spec.get("profile_id") for spec, _ in prepared if spec.get("profile_id")}
+                if planned_queries:
+                    store.log_event(
+                        jid, "plan",
+                        f"AI 拆解出 {len(planned_queries)} 组搜索词，派出 {len(windows)} 个窗口并行找客",
+                        conn=conn, meta={"queries": [q["query"] for q in planned_queries]},
+                    )
+                else:
+                    store.log_event(jid, "plan", f"任务开始：{len(prepared)} 个来源" + (
+                        f"，{len(windows)} 个窗口" if windows else ""), conn=conn)
             self._pump()
         return jid
 
@@ -172,6 +236,8 @@ class CommentRunner:
                 if scoped and state == "running":
                     conn.execute("UPDATE sales_comment_jobs SET scoped=1 WHERE id=?", (jid,))
                 conn.execute("UPDATE sales_comment_jobs SET status=?,updated_at=? WHERE id=?", (state, db.now(), jid))
+                store.log_event(jid, "control", {"pause": "任务已暂停", "resume": "任务继续执行", "retry": "重试失败的来源"}[action],
+                                conn=conn)
             self._pump()
 
     def _pump(self):
@@ -194,10 +260,12 @@ class CommentRunner:
                     ).fetchone()[0]
                     if acc >= goal:
                         reached_jobs.add(jid)
-                        conn.execute(
+                        skipped = conn.execute(
                             "UPDATE sales_comment_sources SET status='completed' WHERE job_id=? AND status='queued'",
                             (jid,),
-                        )
+                        ).rowcount
+                        if skipped:
+                            store.log_event(jid, "goal", f"已达到目标 {goal} 位客户，停止剩余 {skipped} 个待处理来源", conn=conn)
                         still_running = conn.execute(
                             "SELECT 1 FROM sales_comment_sources WHERE job_id=? AND status='running' LIMIT 1",
                             (jid,),
@@ -259,11 +327,26 @@ class CommentRunner:
             del self._active[sid]
             with db.session() as conn:
                 conn.execute("BEGIN IMMEDIATE")
-                conn.execute("UPDATE sales_comment_sources SET status=?,error=? WHERE id=?", (result, error, sid))
+                conn.execute("UPDATE sales_comment_sources SET status=?,error=?,stage='',target_id='' WHERE id=?",
+                             (result, error, sid))
+                if error:
+                    store.log_event(jid, "error", error, source_id=sid, profile_id=source.get("profile_id") or "", conn=conn)
                 states = {r[0] for r in conn.execute(
                     "SELECT DISTINCT status FROM sales_comment_sources WHERE job_id=?", (jid,)
                 )}
                 if not states.intersection(("running", "queued")):
                     status = "failed" if "failed" in states else "completed"
+                    prior = conn.execute("SELECT status FROM sales_comment_jobs WHERE id=?", (jid,)).fetchone()
                     conn.execute("UPDATE sales_comment_jobs SET status=?,updated_at=? WHERE id=?", (status, db.now(), jid))
+                    if prior and prior[0] == "running":
+                        s = conn.execute("""
+                            SELECT COUNT(CASE WHEN effect='created' THEN 1 END), COUNT(CASE WHEN state='review' THEN 1 END)
+                            FROM sales_comment_items WHERE job_id=?
+                        """, (jid,)).fetchone()
+                        store.log_event(
+                            jid, "done" if status == "completed" else "error",
+                            (f"任务完成：新录入 {s[0]} 位客户 · 待核实 {s[1]} 条" if status == "completed"
+                             else f"部分来源失败：已录入 {s[0]} 位客户，可修复窗口后重试"),
+                            conn=conn,
+                        )
             self._pump()

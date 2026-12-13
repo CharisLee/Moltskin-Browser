@@ -93,6 +93,20 @@ def read_comments_job(request: Request, jid: str):
         return {"data": comment_store.describe(jid)}
 
 
+@router.get("/jobs/{jid}/live")
+def live_comments_job(request: Request, jid: str, after: int = Query(0, ge=0)):
+    with _checked(request, jid):
+        return {"data": comment_store.live(jid, after)}
+
+
+@router.post("/jobs/{jid}/frames/{profile_id}")
+def capture_comments_window(request: Request, jid: str, profile_id: str):
+    """Screenshot of the tab the job is driving in this window. POST keeps it at browser-control scope."""
+    with _checked(request, jid):
+        comment_sources.check_access(profile_id, _allowed(request))
+        return {"data": comment_sources.frame(jid, profile_id)}
+
+
 @router.post("/jobs/{jid}/{action}")
 def control_comments_job(request: Request, jid: str, action: Literal["pause", "resume", "retry"]):
     with _checked(request, jid):

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import random
 import re
+import threading
 import time
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
@@ -18,6 +19,46 @@ PACE_CONFIG = {
     "standard": {"scroll_min": 0.45, "scroll_max": 0.85, "rounds": 30, "cooldown_min": 0.25, "cooldown_max": 0.65},
     "fast": {"scroll_min": 0.25, "scroll_max": 0.45, "rounds": 24, "cooldown_min": 0.0, "cooldown_max": 0.15},
 }
+
+
+_progress = threading.local()
+_COUNT_TITLE = re.compile(r"^[\d.,\s]+[KkMmWw万千]?$")
+
+
+def _report(**fields):
+    """Forward live progress (stage / tab / items found) to the job runner on this worker thread."""
+    fn = getattr(_progress, "fn", None)
+    if fn:
+        try:
+            fn(**fields)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def frame(jid, pid):
+    """Capture the tab a job is currently driving in this window, falling back to its front page."""
+    with db.session() as conn:
+        if not conn.execute(
+            "SELECT 1 FROM sales_comment_sources WHERE job_id=? AND profile_id=? LIMIT 1", (jid, pid)
+        ).fetchone():
+            raise KeyError("该窗口不属于此任务")
+        src = conn.execute("""
+            SELECT target_id FROM sales_comment_sources
+            WHERE job_id=? AND profile_id=? AND status='running' AND target_id<>'' ORDER BY id DESC LIMIT 1
+        """, (jid, pid)).fetchone()
+        row = conn.execute("SELECT status, user_data_dir FROM profiles WHERE id=?", (pid,)).fetchone()
+    if not row or row["status"] != "running":
+        return {"image": None, "running": False, "live": False}
+    path = config.stored_profile_directory(pid, row["user_data_dir"])
+    for tid in ([src["target_id"]] if src else []) + [""]:
+        try:
+            shot = cdp.screenshot(path, target_id=tid, image_format="jpeg", timeout=2.0)
+        except Exception:  # noqa: BLE001 - tab may have just closed
+            continue
+        b64 = shot.get("data_base64")
+        if b64:
+            return {"image": "data:image/jpeg;base64," + b64, "running": True, "live": bool(tid)}
+    return {"image": None, "running": True, "live": False}
 
 
 def _keyword_url(channel: str, query: str) -> str:
@@ -334,9 +375,12 @@ def _snapshot(path, tid, spec, limit, owned, stopped):
                 url = data.post_url(item.get("url"))
                 if (url.startswith("https://") and data.platform(url) == spec["channel"]
                         and data.link_type(url) == "post"):
+                    label = data.text(item, "title", limit=120)
+                    if not label or len(label) < 4 or _COUNT_TITLE.match(label):
+                        label = url
                     found.setdefault(data.canonical(url), {
                         "kind": "post", "channel": spec["channel"], "profile_id": spec["profile_id"],
-                        "url": url, "title": data.text(item, "title", limit=120) or url,
+                        "url": url, "title": label,
                         "scope": scope, "pace": pace_name,
                     })
                 if len(found) >= limit:
@@ -367,6 +411,8 @@ def _snapshot(path, tid, spec, limit, owned, stopped):
                     if len(found) >= comment_cap:
                         break
         idle = idle+1 if len(found) == before else 0
+        if len(found) != before:
+            _report(found=len(found))
         target_cap = limit + (1 if (not discover and author_captured and include_comments) else 0)
         if not owned or (not discover and not include_comments and author_captured) or len(found) >= target_cap or (found and idle >= 4):
             break
@@ -401,6 +447,7 @@ def collect(spec, limit, stopped):
             tid = cdp.new_page(path, spec["url"], background=True)["target_id"]
         else:
             tid = spec["target_id"]
+        _report(stage="scroll" if spec["kind"] in ("keyword", "profile") else "reading", target_id=tid)
         return _snapshot(path, tid, spec, limit, owned, stopped)
     except ValueError:
         raise

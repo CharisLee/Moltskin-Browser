@@ -1587,7 +1587,7 @@
     "定时发帖": "Pianifica post",
     "定时发帖任务队列": "Coda post pianificati",
     "定时发帖日历": "Calendario post",
-    "实时": "In tempo reale",
+    "实时": "Dal vivo",
     "实时 6 位验证码预览": "Anteprima codice a 6 cifre in tempo reale",
     "实时主从同步：未开启": "Sincronizzazione finestre in tempo reale: Disattivata",
     "实时单品单元经济模型 (Unit Economics)": "Economia unitaria in tempo reale",
@@ -5138,7 +5138,61 @@
     "临时显示全部窗口": "Mostra tutte temporaneamente",
     "暂无「销售与获客」窗口": "Nessuna finestra Vendite e Lead",
     "默认仅显示在基础环境中勾选了「销售与获客」模块的窗口；勾选几个窗口就同时派几个窗口搜索刷帖。": "Di default appaiono solo le finestre con modulo Vendite e Lead; quelle selezionate lavorano in parallelo.",
-    "还没有勾选「销售与获客」模块的窗口。在基础环境新建或编辑窗口时勾选「销售与获客」，即可显示在这里。": "Nessuna finestra ha ancora il modulo Vendite e Lead. Creane una qui o modifica una finestra esistente."
+    "还没有勾选「销售与获客」模块的窗口。在基础环境新建或编辑窗口时勾选「销售与获客」，即可显示在这里。": "Nessuna finestra ha ancora il modulo Vendite e Lead. Creane una qui o modifica una finestra esistente.",
+    "设定目标": "Imposta obiettivo",
+    "AI 找客现场": "Ricerca IA dal vivo",
+    "线索与首次联系": "Lead e primo contatto",
+    "客户开发流程": "Flusso ricerca clienti",
+    "产品 · 客户画像 · 执行窗口": "Prodotto · profilo · finestre",
+    "窗口搜索 · 读评论 · AI 判定": "Ricerca · lettura · valutazione IA",
+    "核实证据 · 推进破冰": "Verifica · avvia contatto",
+    "运行明细": "Dettagli esecuzione",
+    "实时查看每个窗口在搜什么、读哪篇帖子、AI 录入了谁": "Guarda dal vivo cosa cerca ogni finestra, quale post legge e chi aggiunge l’IA",
+    "搜索计划": "Piano di ricerca",
+    "AI 按你的产品和客户画像拆出搜索词，逐个交给窗口执行": "L’IA ricava le ricerche da prodotto e profilo e le assegna alle finestre",
+    "AI 动态": "Attività IA",
+    "开发出的线索": "Lead trovati",
+    "已录入的客户自动进入「首次联系」队列，核实证据后即可破冰": "I lead aggiunti entrano nella coda Primo contatto: verifica e contatta",
+    "去首次联系": "Vai al primo contatto",
+    "AI 客户开发": "Ricerca clienti IA",
+    "用 AI 多窗口在社媒上自动寻找新客户": "L’IA cerca nuovi clienti sui social con più finestre",
+    "搜索中": "In ricerca",
+    "浏览中": "Navigazione",
+    "打开帖子": "Apertura post",
+    "AI 判定": "Valutazione IA",
+    "拟人停顿": "Pausa naturale",
+    "拟人停顿，准备下一组搜索词": "Pausa prima della prossima ricerca",
+    "AI 正在判定读到的发帖人和评论": "L’IA valuta autori e commenti letti",
+    "拟人停顿中，准备打开下一帖": "Pausa prima del post successivo",
+    "正在读取发帖人与评论区": "Lettura di autore e commenti",
+    "此窗口需要处理": "Questa finestra richiede attenzione",
+    "排队中，等待下一个搜索任务": "In coda per la prossima ricerca",
+    "任务已暂停": "Attività in pausa",
+    "任务已结束，窗口空闲": "Attività finita, finestra libera",
+    "正在连接任务现场…": "Connessione all’attività…",
+    "本任务使用导入数据，没有派出浏览器窗口，直接查看下方线索即可": "Attività con dati importati, senza finestre: vedi i lead sotto",
+    "在前台打开这个窗口": "Porta questa finestra in primo piano",
+    "需处理": "Richiede azione",
+    "排队": "In coda",
+    "空闲": "Libero",
+    "正在连接窗口画面…": "Connessione alla vista…",
+    "窗口未启动，轮到它时会自动在后台打开": "Finestra non avviata: si aprirà in background al suo turno",
+    "档案": "Scheda",
+    "AI 正在启动，每一步动作都会实时出现在这里": "L’IA si sta avviando: ogni passo apparirà qui",
+    "这个任务没有记录过程动态": "Nessuna attività registrata",
+    "搜索词": "Ricerche",
+    "AI 拆词": "Dall’IA",
+    "浏览帖子": "Post letti",
+    "窗口逐帖阅读": "Letti uno a uno",
+    "读到线索": "Elementi letti",
+    "发帖人 + 评论": "Autori + commenti",
+    "入客户表": "Nella tabella clienti",
+    "待首次联系": "In attesa di contatto",
+    "可直接破冰": "Pronto per il contatto",
+    "已结束": "Terminato",
+    "请先设定目标并开始开发": "Imposta prima un obiettivo e avvia",
+    "任务继续执行": "Attività ripresa",
+    "重试失败的来源": "Riprova fonti non riuscite"
   },
   "tpl": [
     [
@@ -6896,6 +6950,150 @@
     [
       "显示全部窗口 (${X})",
       "Mostra tutte (${1})"
+    ],
+    [
+      "正在 ${X} 搜索「${X}」 · 已找到 ${X} 个帖子",
+      "Cerca “${2}” su ${1} · ${3} post"
+    ],
+    [
+      "正在 ${X} 搜索「${X}」",
+      "Cerca “${2}” su ${1}"
+    ],
+    [
+      "正在 ${X} 搜索主页作品 · 已找到 ${X} 个帖子",
+      "Raccolta post profilo ${1} · ${2}"
+    ],
+    [
+      "正在 ${X} 搜索主页作品",
+      "Raccolta post profilo ${1}"
+    ],
+    [
+      "正在打开 ${X} 帖子",
+      "Apertura post ${1}"
+    ],
+    [
+      "正在读取发帖人与评论区 · 已读到 ${X} 条",
+      "Lettura autore e commenti · ${1}"
+    ],
+    [
+      "搜索词 ${X}",
+      "${1} ricerche"
+    ],
+    [
+      "已读 ${X}/${X} 帖",
+      "${1}/${2} post letti"
+    ],
+    [
+      "录入 ${X} 位",
+      "${1} aggiunti"
+    ],
+    [
+      "已找到 ${X} 帖",
+      "${1} trovati"
+    ],
+    [
+      "找到 ${X} 帖",
+      "${1} post"
+    ],
+    [
+      "已读 ${X}/${X}",
+      "${1}/${2} letti"
+    ],
+    [
+      "线索 ${X}",
+      "${1} lead"
+    ],
+    [
+      "发帖人 ${X}",
+      "${1} autori"
+    ],
+    [
+      "待核实 ${X}",
+      "${1} da verificare"
+    ],
+    [
+      "新录入 ${X} 位",
+      "${1} nuovi"
+    ],
+    [
+      "${X} 个窗口工作中 · 已判定 ${X} 条",
+      "${1} finestre attive · ${2} valutati"
+    ],
+    [
+      "已判定 ${X} 条 · 录入 ${X} 位",
+      "${1} valutati · ${2} aggiunti"
+    ],
+    [
+      "已录入 ${X} 位 · 待首次联系 ${X}",
+      "${1} aggiunti · ${2} da contattare"
+    ],
+    [
+      "AI 拆解出 ${X} 组搜索词，派出 ${X} 个窗口并行找客",
+      "L’IA ha pianificato ${1} ricerche e avviato ${2} finestre in parallelo"
+    ],
+    [
+      "任务开始：${X} 个来源，${X} 个窗口",
+      "Attività avviata: ${1} fonti, ${2} finestre"
+    ],
+    [
+      "任务开始：${X} 个来源",
+      "Attività avviata: ${1} fonti"
+    ],
+    [
+      "在 ${X} 搜索「${X}」",
+      "Ricerca “${2}” su ${1}"
+    ],
+    [
+      "打开 ${X} 主页，收集可见作品",
+      "Apertura profilo ${1} per raccogliere post"
+    ],
+    [
+      "打开 ${X} 帖子，准备读取发帖人与评论区",
+      "Apertura post ${1} per leggere autore e commenti"
+    ],
+    [
+      "「${X}」找到 ${X} 个相关帖子，已加入阅读队列",
+      "“${1}” ha trovato ${2} post, in coda di lettura"
+    ],
+    [
+      "读完帖子：发帖人 ${X} 位 · 评论 ${X} 条",
+      "Post letto: ${1} autore · ${2} commenti"
+    ],
+    [
+      "读完帖子：评论 ${X} 条",
+      "Post letto: ${1} commenti"
+    ],
+    [
+      "AI 判定发帖人「${X}」为「${X}」，已录入客户表",
+      "L’IA ha classificato l’autore “${1}” come “${2}” e l’ha aggiunto"
+    ],
+    [
+      "AI 判定评论者「${X}」为「${X}」，已录入客户表",
+      "L’IA ha classificato il commentatore “${1}” come “${2}” e l’ha aggiunto"
+    ],
+    [
+      "AI 判定发帖人「${X}」为「${X}」，已追加到原客户档案",
+      "L’IA ha classificato l’autore “${1}” come “${2}” e aggiornato la scheda"
+    ],
+    [
+      "AI 判定评论者「${X}」为「${X}」，已追加到原客户档案",
+      "L’IA ha classificato il commentatore “${1}” come “${2}” e aggiornato la scheda"
+    ],
+    [
+      "AI 判定 ${X} 条：录入 ${X} · 待核实 ${X} · 忽略 ${X}",
+      "IA ha valutato ${1}: ${2} aggiunti · ${3} da verificare · ${4} ignorati"
+    ],
+    [
+      "已达到目标 ${X} 位客户，停止剩余 ${X} 个待处理来源",
+      "Obiettivo di ${1} lead raggiunto; ${2} fonti saltate"
+    ],
+    [
+      "任务完成：新录入 ${X} 位客户 · 待核实 ${X} 条",
+      "Attività completata: ${1} nuovi · ${2} da verificare"
+    ],
+    [
+      "部分来源失败：已录入 ${X} 位客户，可修复窗口后重试",
+      "Alcune fonti non riuscite: ${1} aggiunti; correggi e riprova"
     ]
   ]
 }

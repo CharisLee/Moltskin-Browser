@@ -331,6 +331,7 @@
     syncEntryMode();
     syncProfiles();
     modeHelp();
+    syncFlow();
   }
 
   $("cmEntryMode").onclick = e => {
@@ -519,7 +520,7 @@
 
   function renderSources() {
     const rows = job.sources;
-    const expanded = sourceChoice ?? (job.status !== "completed");
+    const expanded = sourceChoice ?? false;
     $("cmToggleSources").setAttribute("aria-expanded", String(expanded));
     $("cmSourceCount").textContent = `${rows.filter(s => s.status === "completed").length} / ${rows.length}`;
     paint("cmPlatforms", [...new Set(rows.map(s => s.channel))].map(platform).join(""));
@@ -544,8 +545,7 @@
       </div>`;
     }).join(""));
   }
-  $("cmProgress").onclick = async e => {
-    const btn = e.target.closest(".cm-open-win");
+  async function openWindowForLogin(btn) {
     if (!btn || btn.disabled) return;
     const pid = btn.dataset.cmOpenWin;
     const url = btn.dataset.cmOpenUrl || "";
@@ -563,15 +563,311 @@
     } finally {
       btn.disabled = false;
     }
-  };
+  }
+  $("cmProgress").onclick = e => openWindowForLogin(e.target.closest(".cm-open-win"));
   $("cmToggleSources").onclick = () => {
     sourceChoice = $("cmProgress").hidden;
     renderSources();
   };
 
-  function stat(key, label, count) {
-    return `<div class="cm-stat cm-stat-${key}"><span class="cm-stat-label">${label}</span><strong${count ? ' data-nonzero="true"' : ""}>${count}</strong></div>`;
+  /* ---------- AI 找客现场：窗口实况 · 搜索计划 · AI 动态 · 转化漏斗 ---------- */
+  const stageText = { searching: "搜索中", scroll: "浏览中", opening: "打开帖子", reading: "读取中", judging: "AI 判定", cooldown: "拟人停顿" };
+  const feedIcons = {
+    plan: "brain", search: "search", found: "list", open: "window", read: "eye", judge: "brain",
+    lead: "check", goal: "bolt", done: "check", error: "x", control: "clock",
+  };
+  let live = null, lastEventId = 0, frameTimer = 0;
+  const frames = new Map();
+  const framesInflight = new Set();
+  const isRunning = () => Boolean(job) && (job.status === "running" || (job.sources || []).some(s => s.status === "running"));
+  const clock = iso => {
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour12: false });
+  };
+
+  function windowCaption(w) {
+    const cur = w.current;
+    if (cur) {
+      const where = names[cur.channel] || cur.channel || "";
+      if (cur.kind === "keyword" || cur.kind === "profile") {
+        if (cur.stage === "cooldown") return "拟人停顿，准备下一组搜索词";
+        const what = cur.kind === "keyword" ? `「${cur.title}」` : "主页作品";
+        return `正在 ${where} 搜索${what}` + (cur.found ? ` · 已找到 ${cur.found} 个帖子` : "");
+      }
+      if (cur.stage === "judging") return "AI 正在判定读到的发帖人和评论";
+      if (cur.stage === "cooldown") return "拟人停顿中，准备打开下一帖";
+      if (cur.stage === "opening") return `正在打开 ${where} 帖子`;
+      return "正在读取发帖人与评论区" + (cur.found ? ` · 已读到 ${cur.found} 条` : "");
+    }
+    if (w.last_error && job.status !== "completed") return w.last_error.error || "此窗口需要处理";
+    if (job.status === "running") return "排队中，等待下一个搜索任务";
+    if (job.status === "paused") return "任务已暂停";
+    return "任务已结束，窗口空闲";
   }
+
+  function renderLiveWindows() {
+    const box = $("cmLiveWindows");
+    const wins = live?.windows || [];
+    if (!wins.length) {
+      box.dataset.key = "";
+      paint("cmLiveWindows", `<div class="cm-live-empty">${icon("window")}<span>${
+        job.status === "running" && live === null ? "正在连接任务现场…" : "本任务使用导入数据，没有派出浏览器窗口，直接查看下方线索即可"
+      }</span></div>`);
+      return;
+    }
+    const key = wins.map(w => w.profile_id).join("|");
+    if (box.dataset.key !== key) {
+      box.dataset.key = key;
+      box._rendered = null;
+      box.innerHTML = wins.map(w => `<article class="cm-tile" data-pid="${esc(w.profile_id)}">
+        <header><span class="cm-tile-brand"></span><span class="cm-tile-name cm-clip" translate="no"></span><span class="cm-stage"></span></header>
+        <button type="button" class="cm-screen" data-cm-focus="${esc(w.profile_id)}" title="在前台打开这个窗口">
+          <img alt="" hidden><span class="cm-screen-empty"></span><span class="cm-rec" hidden>LIVE</span>
+          <span class="cm-caption"></span>
+        </button>
+        <footer><span class="cm-tile-stats cm-clip"></span><span class="cm-tile-act"></span></footer>
+      </article>`).join("");
+    }
+    for (const w of wins) {
+      const tile = box.querySelector(`[data-pid="${CSS.escape(w.profile_id)}"]`);
+      if (!tile) continue;
+      const cur = w.current;
+      const err = !cur && w.last_error && job.status !== "completed" ? w.last_error : null;
+      const prof = state.profiles?.find(p => p.id === w.profile_id);
+      tile.dataset.state = cur ? (cur.stage || "busy") : err ? "error" : "idle";
+      tile.querySelector(".cm-tile-brand").innerHTML = platform(cur?.channel || err?.channel || "");
+      tile.querySelector(".cm-tile-name").textContent = profileName(w.profile_id);
+      tile.querySelector(".cm-stage").textContent = cur ? (stageText[cur.stage] || "运行中") :
+        err ? "需处理" : job.status === "running" ? "排队" : "空闲";
+      tile.querySelector(".cm-caption").textContent = windowCaption(w);
+      const statsHtml = [
+        w.queries ? `搜索词 ${w.queries}` : "", w.posts ? `已读 ${w.posts_done}/${w.posts} 帖` : "", `录入 ${w.leads} 位`,
+      ].filter(Boolean).map(t => `<span>${esc(t)}</span>`).join("<i> · </i>");
+      const statsEl = tile.querySelector(".cm-tile-stats");
+      if (statsEl.dataset.html !== statsHtml) {
+        statsEl.dataset.html = statsHtml;
+        statsEl.innerHTML = statsHtml;
+      }
+      tile.querySelector(".cm-tile-act").innerHTML = err
+        ? `<button type="button" class="cm-link-btn cm-open-win" data-cm-open-win="${esc(w.profile_id)}" data-cm-open-url="${esc(err.url || "")}">${icon("window")}<span>打开窗口登录</span></button>`
+        : "";
+      const shot = frames.get(w.profile_id);
+      const img = tile.querySelector("img");
+      const empty = tile.querySelector(".cm-screen-empty");
+      if (shot?.image) {
+        if (img.getAttribute("src") !== shot.image) img.src = shot.image;
+        img.hidden = false;
+        empty.textContent = "";
+      } else {
+        img.hidden = true;
+        empty.textContent = prof?.status === "running" ? "正在连接窗口画面…" : "窗口未启动，轮到它时会自动在后台打开";
+      }
+      tile.querySelector(".cm-rec").hidden = !(cur && shot?.live && isRunning());
+    }
+  }
+
+  function renderPlan() {
+    const planned = Array.isArray(job.planned_queries) ? job.planned_queries : [];
+    const rows = live?.plan?.length ? live.plan : planned.map(q => ({
+      query: q.query, channel: q.channel, profile_id: "", status: "queued", posts: 0, posts_done: 0, leads: 0, found: 0,
+    }));
+    $("cmPlan").hidden = !rows.length;
+    if (!rows.length) return paint("cmQueries", "");
+    paint("cmQueries", rows.map((r, i) => {
+      const st = r.status === "running" ? "进行中" : r.status === "failed" ? "失败" :
+        r.status === "completed" ? (r.found || r.posts ? "已完成" : "已跳过") : job.status === "paused" ? "已暂停" : "排队";
+      const parts = r.status === "failed" ? [r.error || ""] : [
+        r.posts ? `找到 ${r.posts} 帖` : r.status === "running" && r.found ? `已找到 ${r.found} 帖` : "",
+        r.posts ? `已读 ${r.posts_done}/${r.posts}` : "", r.leads ? `线索 ${r.leads}` : "",
+      ].filter(Boolean);
+      const detail = parts.join(" · ");
+      return `<div class="cm-plan-row" data-status="${esc(r.status)}">
+        <span class="cm-plan-idx">${i + 1}</span>${platform(r.channel)}
+        <span class="cm-plan-q cm-clip" translate="no" title="${esc(r.query)}">${esc(r.query)}</span>
+        <span class="cm-plan-win cm-clip" translate="no">${r.profile_id ? esc(profileName(r.profile_id)) : ""}</span>
+        <span class="cm-plan-detail cm-clip" title="${esc(detail)}">${parts.map(t => `<span>${esc(t)}</span>`).join("<i> · </i>")}</span>
+        <span class="cm-plan-state">${st}</span>
+      </div>`;
+    }).join(""));
+  }
+
+  function feedItem(ev) {
+    const who = ev.profile_id ? profileName(ev.profile_id) : "";
+    const act = ev.kind === "lead" && ev.meta?.lead_id
+      ? `<button type="button" class="cm-link-btn" data-cm-lead="${esc(ev.meta.lead_id)}">档案</button>` : "";
+    return `<li data-kind="${esc(ev.kind)}"><span class="cm-feed-ico">${icon(feedIcons[ev.kind] || "clock")}</span>
+      <div><p>${esc(ev.message)}</p><small>${esc(clock(ev.created_at))}${who ? ` · <span translate="no">${esc(who)}</span>` : ""}</small></div>${act}</li>`;
+  }
+
+  function renderFeed(events, reset) {
+    const list = $("cmFeed");
+    if (reset) list.innerHTML = "";
+    if (events.length) {
+      list.querySelector(".cm-feed-empty")?.remove();
+      list.insertAdjacentHTML("afterbegin", events.slice().reverse().map(feedItem).join(""));
+      while (list.children.length > 80) list.lastElementChild.remove();
+    }
+    if (!list.children.length) {
+      list.innerHTML = `<li class="cm-feed-empty">${job.status === "running" ? "AI 正在启动，每一步动作都会实时出现在这里" : "这个任务没有记录过程动态"}</li>`;
+    }
+  }
+
+  function funnelStep(key, label, value, sub, active) {
+    return `<div class="cm-fstep cm-fstep-${key}"${active ? ' data-active="true"' : ""}>
+      <span class="cm-fstep-label">${label}</span><strong>${value}</strong><small>${sub}</small></div>`;
+  }
+
+  function renderFunnel() {
+    const s = job.summary;
+    const f = live?.funnel;
+    const stages = new Set((live?.windows || []).map(w => w.current?.kind === "keyword" ? "search" : w.current?.stage).filter(Boolean));
+    const queries = f ? f.queries : (job.planned_queries || []).length;
+    const steps = [
+      queries ? funnelStep("queries", "搜索词", queries, "AI 拆词", stages.has("search")) : "",
+      f?.posts ? funnelStep("posts", "浏览帖子", `${f.posts_done}/${f.posts}`, "窗口逐帖阅读", stages.has("reading") || stages.has("opening")) : "",
+      funnelStep("items", "读到线索", f ? f.items : s.total, f?.authors ? `发帖人 ${f.authors}` : "发帖人 + 评论", false),
+      funnelStep("analyzed", "AI 判定", s.analyzed, `待核实 ${s.review}`, stages.has("judging")),
+      funnelStep("leads", "入客户表", s.accepted, `新录入 ${s.created} 位`, false),
+      funnelStep("outreach", "待首次联系", f ? f.outreach : "–", "可直接破冰", false),
+    ].filter(Boolean);
+    paint("cmStats", `<div class="cm-sr" role="status"><span>已分析 ${s.analyzed} 条评论</span>
+      <span>新录入 ${s.created} 人</span> <span>追加 ${s.appended} 条原评</span> <span>待核实</span> ${s.review}</div>
+      <div class="cm-funnel" aria-hidden="true">${steps.join("")}</div>`);
+  }
+
+  function syncFlow() {
+    const st = { setup: "active", live: "todo", leads: "todo" };
+    const accepted = job?.summary?.accepted || 0;
+    const outreach = live?.funnel?.outreach ?? 0;
+    if (job && !editing) {
+      st.setup = "done";
+      if (job.status === "running" || job.status === "paused") {
+        st.live = "active";
+        st.leads = accepted ? "ready" : "todo";
+      } else {
+        st.live = "done";
+        st.leads = "active";
+      }
+    }
+    for (const b of $("cmFlow").querySelectorAll("[data-cm-flow]")) b.dataset.state = st[b.dataset.cmFlow];
+    $("cmFlowSetupSub").textContent = job && !editing ? (job.brief || job.name || "").slice(0, 30) : "产品 · 客户画像 · 执行窗口";
+    const busy = (live?.windows || []).filter(w => w.current).length;
+    $("cmFlowLiveSub").textContent = !job || editing ? "窗口搜索 · 读评论 · AI 判定" :
+      job.status === "running" ? `${busy} 个窗口工作中 · 已判定 ${job.summary?.analyzed || 0} 条` :
+      `已判定 ${job.summary?.analyzed || 0} 条 · 录入 ${accepted} 位`;
+    $("cmFlowLeadsSub").textContent = !job || editing ? "核实证据 · 推进破冰" : `已录入 ${accepted} 位 · 待首次联系 ${outreach}`;
+  }
+
+  function renderLive() {
+    if (!job) return;
+    renderFunnel();
+    renderPlan();
+    renderLiveWindows();
+    const pill = $("cmLiveState");
+    const running = isRunning();
+    pill.dataset.live = String(running);
+    pill.textContent = running ? "实时" : job.status === "paused" ? "已暂停" : job.status === "failed" ? "需处理" : "已结束";
+    const count = live?.funnel?.outreach || 0;
+    $("cmOutreachCount").textContent = count;
+    $("cmGoOutreach").disabled = !count;
+    syncFlow();
+  }
+
+  async function refreshLive(id) {
+    const jid = job.id;
+    try {
+      const data = await api(`${base}/jobs/${jid}/live?after=${lastEventId}`);
+      if (id !== refreshId || job?.id !== jid) return;
+      const reset = live === null;
+      live = data;
+      if (data.events.length) lastEventId = data.events[data.events.length - 1].id;
+      renderFeed(data.events, reset);
+    } catch (_) {
+      if (id !== refreshId || job?.id !== jid) return;
+      if (live === null) {
+        live = false;
+        renderFeed([], true);
+      }
+    }
+    renderLive();
+    scheduleFrames();
+  }
+
+  function liveInView() {
+    const r = $("cmLive").getBoundingClientRect();
+    const v = scroll.getBoundingClientRect();
+    return r.bottom > v.top && r.top < v.bottom;
+  }
+
+  function scheduleFrames() {
+    clearTimeout(frameTimer);
+    if (!job || editing || state.page !== "sales-comments" || document.hidden || !live) return;
+    const running = isRunning();
+    if (liveInView()) {
+      for (const w of live.windows || []) {
+        if (!running && frames.has(w.profile_id)) continue;
+        const prof = state.profiles?.find(p => p.id === w.profile_id);
+        if (!w.current && prof && prof.status !== "running") continue;
+        captureFrame(w.profile_id);
+      }
+    }
+    if (running) frameTimer = setTimeout(scheduleFrames, 2400);
+  }
+
+  async function captureFrame(pid) {
+    if (framesInflight.has(pid) || !job) return;
+    framesInflight.add(pid);
+    const jid = job.id;
+    try {
+      const res = await post(`${base}/jobs/${jid}/frames/${encodeURIComponent(pid)}`);
+      if (job?.id !== jid) return;
+      if (res.image) frames.set(pid, { image: res.image, live: res.live });
+      else if (!res.running) frames.delete(pid);
+      renderLiveWindows();
+    } catch (_) {
+      /* The window may be busy or closing; try again on the next tick. */
+    } finally {
+      framesInflight.delete(pid);
+    }
+  }
+
+  async function focusWindow(pid) {
+    const tid = live?.windows?.find(w => w.profile_id === pid)?.current?.target_id;
+    try {
+      await api(`/profiles/${encodeURIComponent(pid)}/launch`, { method: "POST", body: JSON.stringify({ background: false }) });
+      if (tid) {
+        await api(`/profiles/${encodeURIComponent(pid)}/pages/activate`, { method: "POST", body: JSON.stringify({ target_id: tid }) }).catch(() => {});
+      }
+    } catch (err) { toast(err.message, true); }
+  }
+
+  $("cmLiveWindows").onclick = e => {
+    const login = e.target.closest(".cm-open-win");
+    if (login) return openWindowForLogin(login);
+    const screen = e.target.closest("[data-cm-focus]");
+    if (screen) focusWindow(screen.dataset.cmFocus);
+  };
+  $("cmFeed").onclick = e => {
+    const b = e.target.closest("[data-cm-lead]");
+    if (b) window.openCommentCustomer(b.dataset.cmLead);
+  };
+  $("cmGoOutreach").onclick = () => window.openOutreachForLeads?.(live?.outreach_lead_ids || []);
+  $("cmFlow").onclick = e => {
+    const b = e.target.closest("[data-cm-flow]");
+    if (!b) return;
+    const step = b.dataset.cmFlow;
+    if (step === "setup") {
+      if (!editing) compose();
+      return;
+    }
+    if (!job) return toast("请先设定目标并开始开发", true);
+    if (editing) selectJob(job.id, job);
+    requestAnimationFrame(() => $(step === "live" ? "cmLive" : "cmResults").scrollIntoView({ block: "start", behavior: "smooth" }));
+  };
+  scroll.addEventListener("scroll", () => {
+    if (live && !frameTimer && liveInView()) scheduleFrames();
+  }, { passive: true });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) scheduleFrames(); });
 
   function renderJob() {
     const s = job.summary;
@@ -593,21 +889,11 @@
       ${goalTxt ? `<span>${esc(goalTxt)}</span>` : ""}
       <time>${esc(fmtTime(job.created_at))}</time>
       ${dupes ? `<span>重复 ${dupes} 条</span>` : ""}`);
-    const planned = Array.isArray(job.planned_queries) ? job.planned_queries : [];
-    $("cmQueries").hidden = !planned.length;
-    if (planned.length) {
-      paint("cmQueries", `<span class="cm-queries-label">AI 搜索词</span>` + planned.map(q =>
-        `<span class="cm-query-chip" title="${esc(q.query)}">${platform(q.channel)}<span translate="no">${esc(q.query)}</span></span>`
-      ).join(""));
-    }
     const control = controls[job.status];
     $("cmAction").hidden = !control;
     if (control) $("cmAction").textContent = control[1];
     renderSources();
-    paint("cmStats", `<div class="cm-sr" role="status"><span>已分析 ${s.analyzed} 条评论</span>
-      <span>新录入 ${s.created} 人</span> <span>追加 ${s.appended} 条原评</span> <span>待核实</span> ${s.review}</div>
-      <div class="cm-metrics" aria-hidden="true">${stat("analyzed", "已分析", s.analyzed)}
-      ${stat("created", "新录入", s.created)}${stat("appended", "追加线索", s.appended)}${stat("review", "待核实", s.review)}</div>`);
+    renderLive();
     for (const button of $("cmTabs").children) {
       button.querySelector("b").textContent = s[button.dataset.cmState];
     }
@@ -675,6 +961,8 @@
     refreshId++;
     clearTimeout(timer);
     clearTimeout(searchTimer);
+    clearTimeout(frameTimer);
+    frameTimer = 0;
   }
 
   function pendingResults() {
@@ -693,7 +981,10 @@
       if (job.status !== "failed" && latest.status === "failed") sourceChoice = null;
       job = latest;
       renderJob();
-      const result = await api(`${path}/items?${filters()}&page=${page}&limit=${pageSize}`);
+      const [result] = await Promise.all([
+        api(`${path}/items?${filters()}&page=${page}&limit=${pageSize}`),
+        refreshLive(id),
+      ]);
       if (id !== refreshId) return;
       if (page > 1 && !result.items.length) {
         page = Math.max(1, Math.ceil(result.total / pageSize));
@@ -736,8 +1027,15 @@
     $("cmWorkspace").hidden = $("cmNew").hidden = false;
     $("cmAction").hidden = $("cmToggleSources").hidden = $("cmStatus").hidden = true;
     $("cmTitle").textContent = target.name;
-    $("cmQueries").hidden = true;
-    for (const id of ["cmMeta", "cmQueries", "cmProgress", "cmStats", "cmHint"]) paint(id, "");
+    live = null;
+    lastEventId = 0;
+    frames.clear();
+    $("cmLiveWindows").dataset.key = "";
+    $("cmFeed").innerHTML = "";
+    $("cmPlan").hidden = true;
+    $("cmGoOutreach").disabled = true;
+    $("cmOutreachCount").textContent = "0";
+    for (const id of ["cmMeta", "cmQueries", "cmProgress", "cmStats", "cmHint", "cmLiveWindows"]) paint(id, "");
     for (const button of $("cmTabs").children) button.querySelector("b").textContent = "–";
     $("cmPager").hidden = $("cmFiltered").hidden = true;
     paint("cmTable", '<div class="cm-empty">正在加载结果…</div>');
@@ -880,6 +1178,7 @@
     $("cmThread").innerHTML = evidenceBlock(item);
     $("cmReason").value = drafts.get(item.id) || "";
     $("cmLead").hidden = !accepted;
+    $("cmOutreach").hidden = !accepted || !item.lead_id;
     $("cmMoreEvidence").hidden = true;
     $("cmIgnore").hidden = item.state !== "review";
     $("cmOverride").hidden = $("cmConfirm").hidden = accepted;
@@ -915,6 +1214,11 @@
     markCurrentRow();
   });
   $("cmMoreEvidence").onclick = moreEvidence;
+  $("cmOutreach").onclick = () => {
+    const lead = evidence.item.lead_id;
+    closeModal("cmEvidence");
+    window.openOutreachForLeads?.([lead]);
+  };
   $("cmLead").onclick = () => {
     const lead = evidence.item.lead_id;
     closeModal("cmEvidence");
