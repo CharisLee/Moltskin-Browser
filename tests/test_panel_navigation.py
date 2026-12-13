@@ -46,6 +46,7 @@ def test_sales_comments_default_workspace_and_round_trip(panel):
     expect(panel.locator("#cmStart")).to_be_visible()
     assert panel.url.endswith("#/sales-comments")
     panel.locator("#cmBrief").fill("包装盒")
+    panel.click('[data-cm-entry="manual"]')
     panel.select_option(".cm-kind", "import")
     panel.select_option(".cm-platform", "douyin")
     panel.fill(".cm-original", "https://www.douyin.com/video/sample")
@@ -98,6 +99,7 @@ def test_sales_comments_default_workspace_and_round_trip(panel):
 
 def test_sales_comments_create_in_background_and_keep_the_outreach_draft_empty(panel):
     panel.evaluate("go('sales-comments')")
+    panel.click('[data-cm-entry="manual"]')
     panel.select_option(".cm-kind", "import")
     panel.fill(".cm-content", "Customer | 怎么卖？【AI 建议破冰】原评不能成为私信")
     held = []
@@ -121,6 +123,7 @@ def test_sales_comments_create_in_background_and_keep_the_outreach_draft_empty(p
 
 def _import_sales_comments(panel, lines):
     panel.evaluate("go('sales-comments')")
+    panel.click('[data-cm-entry="manual"]')
     panel.select_option(".cm-kind", "import")
     panel.select_option("#cmMode", "local")
     panel.fill(".cm-content", "\n".join(lines))
@@ -221,6 +224,92 @@ def test_sales_comments_review_drafts_follow_their_rows(panel):
     panel.keyboard.press("Escape")
     expect(panel.locator("#cmTable [aria-current]")).to_have_count(0)
     expect(panel.locator("[data-cm-state=review] b")).to_have_text("2")
+
+
+def test_sales_comments_ai_auto_multi_window_and_post_author_filter(panel):
+    # Create two browser profiles and verify default AI auto mode selects windows with inferred platforms.
+    panel.evaluate("""(async () => {
+        await api('/profiles', { method: 'POST', body: JSON.stringify({ name: 'TikTok 轴承拓客' }) });
+        await api('/profiles', { method: 'POST', body: JSON.stringify({ name: '抖音 工业维修号' }) });
+    })()""")
+    panel.reload()
+    panel.evaluate("setWorkspaceMode('sales', true)")
+    expect(panel.locator("#cmStart")).to_be_visible()
+    expect(panel.locator('[data-cm-entry="auto"]')).to_have_attribute("aria-pressed", "true")
+    cards = panel.locator("#cmAutoWindows .cm-win-card")
+    expect(cards).to_have_count(2)
+    expect(cards.nth(0).locator(".cm-win-platform")).to_have_value("tiktok")
+    expect(cards.nth(1).locator(".cm-win-platform")).to_have_value("douyin")
+    panel.fill("#cmBrief", "给我找一下需要轴承的商家")
+    # Intercept job creation to verify multi-window auto payload without needing live social login.
+    captured = []
+
+    def intercept_post(route):
+        if route.request.method == "POST":
+            captured.append(json.loads(route.request.post_data))
+            route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps({
+                    "data": {
+                        "id": "cj_preview_auto",
+                        "name": "给我找一下需要轴承的商家",
+                        "brief": "给我找一下需要轴承的商家",
+                        "mode": "local",
+                        "parallel": 2,
+                        "per_post": 30,
+                        "post_limit": 40,
+                        "scope": "both",
+                        "pace": "standard",
+                        "target_leads": 20,
+                        "planned_queries": [
+                            {"channel": "tiktok", "query": "bearing supplier"},
+                            {"channel": "douyin", "query": "工业轴承采购"},
+                        ],
+                        "status": "completed",
+                        "created_at": "2026-12-13T14:50:00Z",
+                        "updated_at": "2026-12-13T14:51:00Z",
+                        "sources": [],
+                        "summary": {"total": 2, "analyzed": 2, "accepted": 2, "review": 0, "ignored": 0, "created": 2, "appended": 0, "known": 0, "duplicates": 0},
+                    }
+                }),
+            )
+            return
+        route.fallback()
+
+    def intercept_items(route):
+        url = urlsplit(route.request.url)
+        all_items = [
+            {"id": 1, "name": "华东电机维修厂", "channel": "douyin", "handle": "@hd_motor", "text": "急求 6205 精密轴承供应商", "item_type": "post_author", "state": "accepted", "intent": "发帖求购", "reason": "发帖人直接求购轴承。", "engine": "local", "lead_id": "sl_1", "count": 1},
+            {"id": 2, "name": "@buyer_tk", "channel": "tiktok", "handle": "@buyer_tk", "text": "How much for 500 bearings?", "item_type": "comment", "state": "accepted", "intent": "询价", "reason": "评论区明确询价。", "engine": "local", "lead_id": "sl_2", "count": 1},
+        ]
+        if "item_type=post_author" in url.query:
+            filtered = [x for x in all_items if x["item_type"] == "post_author"]
+        elif "item_type=comment" in url.query:
+            filtered = [x for x in all_items if x["item_type"] == "comment"]
+        else:
+            filtered = all_items
+        route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps({"data": {"items": filtered, "total": len(filtered), "page": 1, "limit": 40}}),
+        )
+
+    panel.route("**/sales-ops/comments/jobs", intercept_post)
+    panel.route("**/sales-ops/comments/jobs/cj_preview_auto/items*", intercept_items)
+    panel.click("#cmRun")
+    expect(panel.locator("#cmWorkspace")).to_be_visible()
+    assert len(captured) == 1
+    assert [s["kind"] for s in captured[0]["sources"]] == ["auto", "auto"]
+    assert {s["channel"] for s in captured[0]["sources"]} == {"tiktok", "douyin"}
+    assert captured[0]["scope"] == "both" and captured[0]["target_leads"] == 20
+    expect(panel.locator("#cmQueries")).to_contain_text("bearing supplier")
+    expect(panel.locator("#cmQueries")).to_contain_text("工业轴承采购")
+    expect(panel.locator("#cmTable tbody tr")).to_have_count(2)
+    panel.select_option("#cmItemType", "post_author")
+    expect(panel.locator("#cmTable tbody tr")).to_have_count(1)
+    expect(panel.locator("#cmTable tbody")).to_contain_text("华东电机维修厂")
+    expect(panel.locator("#cmTable tbody")).to_contain_text("发帖人")
 
 
 def test_team_sync_confirmations_target_the_displayed_owner_and_version(panel):

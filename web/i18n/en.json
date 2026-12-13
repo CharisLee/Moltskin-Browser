@@ -2166,7 +2166,7 @@
     "执行异常": "Execution error",
     "执行异常：": "Execution error: ",
     "执行权限": "Permissions",
-    "执行窗口": "Execution Profile",
+    "执行窗口": "Windows",
     "执行设置：自动分配非店铺小号轮换 · 自动滚屏 2 次 · 抓完休眠省内存": "Run settings: auto-rotate non-store alts · auto-scroll 2x · suspend on finish",
     "执行通道": "Execution Channel",
     "扩展": "Extensions",
@@ -5046,7 +5046,89 @@
     "评论详情": "Comment details",
     "任务设置": "Task settings",
     "当前筛选没有匹配的评论": "No comments match the current filters",
-    "导出失败，请检查任务状态": "Export failed; check the task status"
+    "导出失败，请检查任务状态": "Export failed; check the task status",
+    "AI 将自动拆解搜索词并同时判断发帖人与评论区买家，按当前 API 配置计费。": "AI expands search queries and evaluates both post authors and commenters; billed via your current API.",
+    "AI 搜索词": "AI queries",
+    "AI 自动找客": "AI Auto Discovery",
+    "AI 自动筛选潜在采购商与高意向评论录入客户表，含糊线索留给你核实。": "AI adds qualified buyers and high-intent comments to your customer table, leaving ambiguous leads for review.",
+    "AI 识别出对方是高频消耗轴承的下游商家，自动收录建档。": "AI recognizes a downstream business that routinely uses bearings and records the lead automatically.",
+    "什么样的人会进入客户表？": "Who gets added to the customer table?",
+    "仅发帖人": "Post authors only",
+    "仅发帖人与行业商家": "Post authors & businesses only",
+    "仅评论区": "Comments only",
+    "仅评论区买家": "Comment buyers only",
+    "例如：给我找一下需要轴承的商家；或我们做定制礼盒，寻找北美批发采购商和品牌方。": "e.g. Find businesses that need industrial bearings, or wholesale gift box buyers in North America.",
+    "全部线索": "All leads",
+    "写明产品和目标客户，AI 自动派发多窗口搜索社媒发帖人与评论区，把潜在买家和证据存进客户表。": "Describe your product and ideal buyers. AI dispatches multiple windows to scan posts and comments, saving verified leads with evidence.",
+    "分享我们电机维修厂日常更换深沟球轴承的流程…": "Sharing our motor repair shop’s daily deep-groove bearing replacement workflow…",
+    "切换开发任务": "Switch discovery task",
+    "加载更多证据": "Load more evidence",
+    "勾选几个窗口就同时派几个窗口出去搜索刷帖；每个窗口可独立指定目标社媒平台。": "Selected windows run in parallel to search and browse posts; each window can target its own platform.",
+    "原帖 / 评论内容": "Post / Comment",
+    "去指定链接 / 导入": "Use links / import",
+    "发帖人": "Post author",
+    "发帖人 + 评论区": "Authors + Comments",
+    "发帖人 + 评论区（推荐）": "Post authors + Comments (Recommended)",
+    "发帖人本人就是直接采购方，带原帖链接录入客户表。": "The post author is directly sourcing and gets added with the original post link.",
+    "发帖求购": "Sourcing post",
+    "取消全选": "Clear all",
+    "只问配送范围，尚未说明采购需求，留给你一键核实。": "Only asks about shipping coverage without buying details; kept for quick manual review.",
+    "同时识别「发帖人」与「评论区买家」": "Identifies both post authors and comment buyers",
+    "复制原文": "Copy original text",
+    "客户、原文或理由": "Lead, text, or reason",
+    "客户开发": "Lead Discovery",
+    "尚未检测到模型配置，请先在 AI 中控设置模型和 API Key，或切换本地规则。": "No AI model configured yet. Set up a model and API key in AI Control, or switch to local rules.",
+    "并行窗口上限": "Parallel windows",
+    "开发规模": "Discovery scale",
+    "开始开发": "Start discovery",
+    "当前筛选没有匹配的线索": "No leads match the current filters",
+    "快速扫描": "Fast scan",
+    "指定来源或导入": "Specific sources or import",
+    "指定链接 / 导入": "Links / Import",
+    "按当前筛选导出，每条证据一行": "Export current filter results, one evidence item per row",
+    "搜索客户、原文和理由": "Search leads, text, and reasons",
+    "新建客户开发任务": "New lead discovery task",
+    "本地规则仅按显性采购/询价词匹配，识别下游商家画像建议开启 AI 模型。不会调用模型 API。": "Local rules match explicit buying keywords only; enable AI to identify downstream business profiles. No API calls.",
+    "本次命中的潜在客户已自动同步到客户表。点「详情」核对原帖或原评，导出时每条证据一行。": "Matched leads are synced to your customer table automatically. Click Details to verify posts/comments; CSV exports one row per evidence item.",
+    "本次客户开发任务": "Current discovery task",
+    "本次客户开发结果": "Discovery results",
+    "查找对象": "Targets",
+    "查看原帖": "View original post",
+    "标准平衡": "Balanced",
+    "核对原文后，填写对方想购买什么、为什么值得联系。": "After reviewing the original text, note what they want to buy and why they are worth contacting.",
+    "正在多窗口自动搜索并筛选潜在客户，结果会陆续显示": "Searching and screening leads across windows; results will appear as they arrive",
+    "没有已忽略的记录": "No ignored records",
+    "没有需要核实的线索": "No leads waiting for review",
+    "浏览节奏": "Browsing pace",
+    "深度扫帖（最多 100 帖）": "Deep sweep (up to 100 posts)",
+    "潜在商家": "Target business",
+    "潜在客户": "Lead",
+    "留空由 AI 自动拆词；多词用逗号分隔": "Leave blank for AI auto-queries; separate custom terms with commas",
+    "目标 10 位客户（最多刷 20 帖）": "Goal: 10 leads (up to 20 posts)",
+    "目标 20 位客户（最多刷 40 帖）": "Goal: 20 leads (up to 40 posts)",
+    "目标 50 位客户（最多刷 80 帖）": "Goal: 50 leads (up to 80 posts)",
+    "稳健拟人": "Careful",
+    "稳健拟人（防风控）": "Careful (anti-rate-limit)",
+    "筛选开发结果": "Filter discovery results",
+    "筛选线索类型": "Filter by lead source type",
+    "线索数": "Leads",
+    "线索详情": "Lead details",
+    "自定义搜索词（选填）": "Custom search queries (optional)",
+    "证据": "Evidence",
+    "评论区": "Comment",
+    "请先填写产品和目标客户，AI 才能为你自动搜索开发": "Enter your product and target buyers so AI can search automatically",
+    "请至少勾选 1 个执行窗口": "Select at least 1 browser window",
+    "车间 CNC 主轴坏了，急求靠谱的精密轴承供货商。": "Our CNC spindle failed—urgently looking for a reliable precision bearing supplier.",
+    "输入产品和目标客户，AI 派发多窗口自动搜索发帖人与评论区买家并录入客户表": "Enter your product & ideal buyers; AI dispatches windows to find post authors and comment buyers",
+    "还没有可用于社媒开发浏览的指纹窗口，请先创建窗口或改用导入模式。": "No browser windows available for discovery yet. Create a window first or switch to Links / Import.",
+    "还没有明确的潜在客户，可到「待核实」查看其他线索": "No confirmed leads yet—check To review for other candidates",
+    "这些线索未自动录入。点开详情，可填写理由并确认录入。": "These leads were not added automatically. Open details to add a reason and confirm.",
+    "追加线索": "Evidence added",
+    "适合已有精确帖子、竞品主页、当前标签页或本地 CSV / JSON 记录时使用。": "Best when you already have exact post/profile URLs, an open tab, or local CSV / JSON files.",
+    "选择开发方式": "Choose discovery mode",
+    "选择执行找客的浏览器窗口": "Select browser windows for discovery",
+    "高级设置（任务名称与自定义搜索词）": "Advanced (task name & custom queries)",
+    "默认使用产品与目标客户描述": "Defaults to product & target customer description"
   },
   "tpl": [
     [
@@ -6768,6 +6850,38 @@
     [
       "并发上限 ${X}",
       "Up to ${1} in parallel"
+    ],
+    [
+      "${X} 个窗口",
+      "${1} windows"
+    ],
+    [
+      "并行 ${X} 窗",
+      "${1} windows parallel"
+    ],
+    [
+      "目标 ${X} 位客户",
+      "Goal: ${1} leads"
+    ],
+    [
+      "已选 ${X} 个窗口并行开发",
+      "${1} windows running in parallel"
+    ],
+    [
+      "请勾选 1 至 ${X} 个窗口",
+      "Select 1 to ${1} windows"
+    ],
+    [
+      "单次最多同时勾选 ${X} 个窗口",
+      "Select up to ${1} windows per task"
+    ],
+    [
+      "每次可添加 1 至 ${X} 个来源，多个链接按行计数",
+      "Add 1 to ${1} sources per task (one link per line)"
+    ],
+    [
+      "单个任务最多 ${X} 个来源",
+      "Up to ${1} sources per task"
     ]
   ]
 }

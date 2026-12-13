@@ -2,15 +2,40 @@
 from __future__ import annotations
 
 import json
+import random
+import re
 import time
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from .. import cdp, config, db, launcher, memory_governor
 from ..scraper_ops.site_hub import get_collect_policies
-from . import comment_data as data, comment_dom, radar
+from . import comment_data as data, comment_dom, comment_intent as intent, radar
 
-MAX_SOURCES = 24
+MAX_SOURCES = 48
 MAX_CONTENT = 5 * 1024 * 1024
+PACE_CONFIG = {
+    "careful": {"scroll_min": 1.15, "scroll_max": 2.1, "rounds": 36, "cooldown_min": 1.2, "cooldown_max": 2.4},
+    "standard": {"scroll_min": 0.45, "scroll_max": 0.85, "rounds": 30, "cooldown_min": 0.25, "cooldown_max": 0.65},
+    "fast": {"scroll_min": 0.25, "scroll_max": 0.45, "rounds": 24, "cooldown_min": 0.0, "cooldown_max": 0.15},
+}
+
+
+def _keyword_url(channel: str, query: str) -> str:
+    if channel == "douyin":
+        return "https://www.douyin.com/search/" + quote(query, safe="")
+    return radar.build_platform_radar_url(channel, "keyword_comments", keywords=query)
+
+
+def parse_seed_queries(raw: str) -> list[str]:
+    if not raw or not str(raw).strip():
+        return []
+    out, seen = [], set()
+    for part in re.split(r"[\r\n,，;；]+", str(raw)):
+        q = " ".join(part.split())[:80]
+        if q and q.lower() not in seen:
+            seen.add(q.lower())
+            out.append(q)
+    return out[:12]
 
 
 def check_access(pid, allowed):
@@ -118,13 +143,69 @@ def _import(source, pid):
     }, records
 
 
-def prepare(sources, allowed):
+def prepare(
+    sources,
+    allowed,
+    *,
+    brief: str = "",
+    mode: str = "ai",
+    scope: str = "both",
+    pace: str = "standard",
+    seed_queries: str = "",
+):
     """Validate the whole task before any launch, paid inference or lead write."""
     if not 1 <= len(sources) <= MAX_SOURCES:
         raise ValueError(f"每次请添加 1 至 {MAX_SOURCES} 个来源")
+    clean_scope = scope if scope in ("both", "authors", "comments") else "both"
+    clean_pace = pace if pace in PACE_CONFIG else "standard"
+    manual_seeds = parse_seed_queries(seed_queries)
+
+    # Expand AI auto-discovery windows into per-platform planned keyword sources.
+    auto_rows = [s for s in sources if s.get("kind") == "auto"]
+    planned_queries: list[dict[str, str]] = []
+    expanded: list[dict] = []
+    if auto_rows:
+        if not str(brief or "").strip() and not manual_seeds and not any(str(s.get("query") or "").strip() for s in auto_rows):
+            raise ValueError("请先填写产品和目标客户，AI 才能为你自动搜索开发")
+        by_channel: dict[str, list[dict]] = {}
+        for s in auto_rows:
+            pid = str(s.get("profile_id") or "").strip()
+            _profile(pid, allowed)
+            ch = str(s.get("channel") or "").strip()
+            if ch not in data.HOSTS:
+                raise ValueError("请为所选开发窗口指定目标社媒平台")
+            by_channel.setdefault(ch, []).append(s)
+        max_per_ch = max(3, min(6, max(len(v) for v in by_channel.values()) * 2))
+        qmap = intent.plan_search_queries(
+            brief, list(by_channel), mode=mode, seed_queries=manual_seeds, max_per_channel=max_per_ch
+        )
+        for ch, win_list in by_channel.items():
+            # Allow per-source manual seed override if supplied, else use AI/planned queries.
+            ch_queries = qmap.get(ch) or []
+            for q in ch_queries:
+                planned_queries.append({"channel": ch, "query": q})
+            for idx, q in enumerate(ch_queries):
+                win = win_list[idx % len(win_list)]
+                expanded.append({
+                    "kind": "keyword",
+                    "profile_id": str(win.get("profile_id") or "").strip(),
+                    "channel": ch,
+                    "query": q,
+                    "origin": "auto",
+                })
+                if len(expanded) >= MAX_SOURCES:
+                    break
+            if len(expanded) >= MAX_SOURCES:
+                break
+        for s in sources:
+            if s.get("kind") != "auto" and len(expanded) < MAX_SOURCES:
+                expanded.append(s)
+    else:
+        expanded = list(sources)
+
     ready, profile_ids = [], set()
     count = 0
-    for source in sources:
+    for source in expanded:
         kind = source["kind"]
         pid = source.get("profile_id", "").strip()
         if kind == "scraper":
@@ -143,11 +224,10 @@ def prepare(sources, allowed):
                     query = source.get("query", "").strip()
                     if channel not in data.HOSTS or not query or query in (".", ".."):
                         raise ValueError("请选择搜索平台并填写产品关键词")
-                    if channel == "douyin":
-                        url = "https://www.douyin.com/search/" + quote(query, safe="")
-                    else:
-                        url = radar.build_platform_radar_url(channel, "keyword_comments", keywords=query)
+                    url = _keyword_url(channel, query)
                     spec = {"kind": "keyword", "title": query, "channel": channel, "url": url}
+                    if source.get("origin") == "auto":
+                        spec["origin"] = "auto"
                 elif kind in ("tab", "url"):
                     url = _browser_url(source.get("url", "").strip())
                     spec = {"kind": data.link_type(url), "title": url, "url": url, "channel": data.platform(url)}
@@ -159,6 +239,8 @@ def prepare(sources, allowed):
                 else:
                     raise ValueError("不支持的来源类型")
                 spec["profile_id"] = pid
+                spec["scope"] = clean_scope
+                spec["pace"] = clean_pace
         if records:
             # Retain the empty binding in mixed jobs too. A token restricted to
             # selected windows must not inherit access to an unbound data set.
@@ -167,7 +249,7 @@ def prepare(sources, allowed):
         if count > data.MAX_IMPORT:
             raise ValueError(f"单任务导入上限为 {data.MAX_IMPORT} 条评论")
         ready.append((spec, records))
-    return ready, profile_ids
+    return ready, profile_ids, planned_queries
 
 
 def _matches(spec, current):
@@ -190,14 +272,21 @@ def _matches(spec, current):
 
 def _snapshot(path, tid, spec, limit, owned, stopped):
     discover = spec["kind"] in ("keyword", "profile")
+    scope = spec.get("scope", "comments" if not owned else "both")
+    pace_name = spec.get("pace", "standard")
+    pace = PACE_CONFIG.get(pace_name, PACE_CONFIG["standard"])
+    include_author = scope != "comments"
+    include_comments = scope != "authors"
     found = {}
+    author_captured = False
     title, first, idle = "", True, 0
-    for _ in range(24 if owned else 1):
+    rounds = (3 if (owned and not discover and not include_comments) else pace["rounds"]) if owned else 1
+    for _ in range(rounds):
         if stopped():
             return [], ""
         script = comment_dom.expression(
             channel=spec["channel"], discover=discover, advance=owned, first=first, limit=limit,
-            expected=spec["url"],
+            expected=spec["url"], include_author=include_author, include_comments=include_comments,
         )
         try:
             result = cdp.evaluate(path, script, target_id=tid, isolated=True)
@@ -221,36 +310,56 @@ def _snapshot(path, tid, spec, limit, owned, stopped):
             # Once a short share URL expands, pin both reading and cleanup
             # to that exact post, even if the user starts navigating the tab.
             spec["url"] = current
-        first = first and not (snap.get("opened") or snap.get("items"))
+        first = first and not (snap.get("opened") or snap.get("items") or snap.get("post_author"))
         title = str(snap.get("title") or "")[:320]
         before = len(found)
-        for item in snap.get("links" if discover else "items", []):
-            if discover:
+        if discover:
+            for item in snap.get("links", []):
                 url = data.post_url(item.get("url"))
                 if (url.startswith("https://") and data.platform(url) == spec["channel"]
                         and data.link_type(url) == "post"):
                     found.setdefault(data.canonical(url), {
                         "kind": "post", "channel": spec["channel"], "profile_id": spec["profile_id"],
                         "url": url, "title": data.text(item, "title", limit=120) or url,
+                        "scope": scope, "pace": pace_name,
                     })
-            else:
+                if len(found) >= limit:
+                    break
+        else:
+            if include_author and not author_captured and isinstance(snap.get("post_author"), dict):
                 try:
-                    record = data.normalize(
-                        item, channel=spec["channel"], profile_id=spec["profile_id"],
-                        source_url=current, context=snap.get("context") or title,
+                    author_rec = data.normalize(
+                        {**snap["post_author"], "item_type": "post_author"},
+                        channel=spec["channel"], profile_id=spec["profile_id"],
+                        source_url=current, context=title or snap.get("context") or "",
                     )
+                    found.setdefault(author_rec["key"], author_rec)
+                    author_captured = True
                 except ValueError:
-                    continue
-                found.setdefault(record["key"], record)
-            if len(found) >= limit:
-                break
+                    pass
+            if include_comments:
+                comment_cap = limit + (1 if author_captured else 0)
+                for item in snap.get("items", []):
+                    try:
+                        record = data.normalize(
+                            item, channel=spec["channel"], profile_id=spec["profile_id"],
+                            source_url=current, context=snap.get("context") or title,
+                        )
+                    except ValueError:
+                        continue
+                    found.setdefault(record["key"], record)
+                    if len(found) >= comment_cap:
+                        break
         idle = idle+1 if len(found) == before else 0
-        if not owned or len(found) >= limit or (found and idle >= 4):
+        target_cap = limit + (1 if (not discover and author_captured and include_comments) else 0)
+        if not owned or (not discover and not include_comments and author_captured) or len(found) >= target_cap or (found and idle >= 4):
             break
-        time.sleep(0.45)
+        time.sleep(random.uniform(pace["scroll_min"], pace["scroll_max"]))
     if not found:
         if discover:
-            raise ValueError("未读到可用作品链接，请检查登录状态或直接粘贴视频、帖子链接")
+            raise ValueError("未读到可用作品链接，请检查登录状态或换一组搜索词")
+        if not include_comments:
+            raise ValueError("未读到发帖人信息，请确认窗口已登录且能打开原帖")
         raise ValueError("未读到带作者和正文的评论，请确认原帖有评论、已登录并展开评论区，或改用导入")
     return list(found.values()), title
 

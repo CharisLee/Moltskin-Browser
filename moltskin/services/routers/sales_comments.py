@@ -16,7 +16,7 @@ router = APIRouter(prefix="/api/v1/sales-ops/comments", tags=["sales-ops"])
 
 class CommentSource(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["url", "tab", "keyword", "import", "scraper"]
+    kind: Literal["auto", "url", "tab", "keyword", "import", "scraper"]
     profile_id: str = Field("", max_length=100)
     channel: str = Field("", max_length=30)
     title: str = Field("", max_length=120)
@@ -35,7 +35,11 @@ class CommentTask(BaseModel):
     mode: Literal["ai", "local"] = "ai"
     parallel: int = Field(3, ge=1, le=comment_jobs.MAX_WORKERS)
     per_post: int = Field(100, ge=1, le=500)
-    post_limit: int = Field(5, ge=1, le=20)
+    post_limit: int = Field(15, ge=1, le=100)
+    scope: Literal["both", "authors", "comments"] = "both"
+    pace: Literal["careful", "standard", "fast"] = "standard"
+    target_leads: int = Field(0, ge=0, le=500)
+    seed_queries: str = Field("", max_length=400)
     sources: list[CommentSource] = Field(min_length=1, max_length=comment_sources.MAX_SOURCES)
 
 
@@ -99,11 +103,11 @@ def control_comments_job(request: Request, jid: str, action: Literal["pause", "r
 @router.get("/jobs/{jid}/items")
 def list_comment_results(
     request: Request, jid: str, state: str = "accepted", q: str = "", channel: str = "",
-    intent: str = "", lead_id: str = "", page: int = Query(1, ge=1), limit: int = Query(40, ge=1, le=100),
+    intent: str = "", lead_id: str = "", item_type: str = "", page: int = Query(1, ge=1), limit: int = Query(40, ge=1, le=100),
 ):
     with _checked(request, jid):
         return {"data": comment_store.results(
-            jid, state, page=page, limit=limit, q=q, channel=channel, intent=intent, lead_id=lead_id,
+            jid, state, page=page, limit=limit, q=q, channel=channel, intent=intent, lead_id=lead_id, item_type=item_type,
         )}
 
 
@@ -115,10 +119,10 @@ def review_comment(request: Request, jid: str, row_id: int, decision: CommentRev
 
 @router.get("/jobs/{jid}/export.csv")
 def export_comments(
-    request: Request, jid: str, state: str = "accepted", q: str = "", channel: str = "", intent: str = "",
+    request: Request, jid: str, state: str = "accepted", q: str = "", channel: str = "", intent: str = "", item_type: str = "",
 ):
     with _checked(request, jid):
-        csv = comment_store.export_csv(jid, state, q=q, channel=channel, intent=intent)
+        csv = comment_store.export_csv(jid, state, q=q, channel=channel, intent=intent, item_type=item_type)
         return Response(
             csv, media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{jid}-{state}.csv"'},
         )

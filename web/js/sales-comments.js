@@ -7,16 +7,35 @@
   const status = { running: "进行中", paused: "已暂停", completed: "已完成", failed: "需重试", queued: "等待中" };
   const names = { linkedin: "LinkedIn", douyin: "抖音", tiktok: "TikTok", instagram: "Instagram", youtube: "YouTube" };
   const sourceKinds = { url: "帖子 / 视频 / 主页", keyword: "关键词找作品", tab: "已打开的评论区", import: "粘贴 / 导入文件", scraper: "已有采集任务" };
+  const scopeLabels = { both: "发帖人 + 评论区", authors: "仅发帖人", comments: "仅评论区" };
+  const paceLabels = { careful: "稳健拟人", standard: "标准平衡", fast: "快速扫描" };
+  const scalePresets = {
+    quick: { target_leads: 10, post_limit: 20, per_post: 30 },
+    standard: { target_leads: 20, post_limit: 40, per_post: 30 },
+    deep: { target_leads: 50, post_limit: 80, per_post: 40 },
+    exhaustive: { target_leads: 0, post_limit: 100, per_post: 50 },
+  };
   const engines = { local: "本地规则", manual: "人工核实" };
   const sourceList = $("cmInputs");
   const pageSize = 40;
-  let job = null, history = [], modelReady = false, editing = false, creating = false;
+  let job = null, history = [], modelReady = false, maxParallel = 8, editing = false, creating = false;
+  let entryMode = "auto";
+  let autoSelectionInit = false;
+  const selectedWindows = new Map();
   let tab = "accepted", page = 1, items = [], evidence = null;
   let session = 0, refreshId = 0, timer, searchTimer;
   const profileName = id => {
     const p = state.profiles?.find(item => item.id === id);
     return p ? `#${profileSeq(id)} ${p.name}` : id;
   };
+  function inferPlatform(p) {
+    const hay = `${p.name || ""} ${p.group_name || ""} ${p.notes || ""} ${(p.tags || []).join(" ")}`.toLowerCase();
+    if (/douyin|抖音/.test(hay)) return "douyin";
+    if (/linkedin|领英/.test(hay)) return "linkedin";
+    if (/instagram|\bins\b/.test(hay)) return "instagram";
+    if (/youtube|油管|\byt\b/.test(hay)) return "youtube";
+    return "tiktok";
+  }
   const options = choices => Object.entries(choices)
     .map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join("");
   const post = (url, data = {}) => api(url, { method: "POST", body: JSON.stringify(data) });
@@ -31,9 +50,68 @@
     return /^https?:\/\//i.test(url) ? `<a href="${esc(url)}" rel="noopener noreferrer" target="_blank">${esc(label)}${icon("arrow-up-right")}</a>` : "";
   }
 
-  function syncProfiles() {
-    const profiles = (state.profiles || []).filter(p => !p.store_guard_enabled)
+  function eligibleProfiles() {
+    return (state.profiles || []).filter(p => !p.store_guard_enabled)
       .toSorted((a, b) => profileSeq(a.id) - profileSeq(b.id));
+  }
+
+  function updateSelectedWinSummary(profiles) {
+    const count = selectedWindows.size;
+    const total = profiles.length;
+    $("cmSelectedWinCount").textContent = !total
+      ? "暂无可用窗口"
+      : count ? `已选 ${count} 个窗口并行开发` : "请勾选 1 至 " + Math.min(maxParallel, total) + " 个窗口";
+    $("cmSelectAllWin").hidden = !total;
+    if (total) {
+      $("cmSelectAllWin").textContent = count >= Math.min(maxParallel, total) ? "取消全选" : "全选";
+    }
+  }
+
+  function renderAutoWindows() {
+    const box = $("cmAutoWindows");
+    if (!box) return;
+    const profiles = eligibleProfiles();
+    for (const id of [...selectedWindows.keys()]) {
+      if (!profiles.some(p => p.id === id)) selectedWindows.delete(id);
+    }
+    if (!autoSelectionInit && !selectedWindows.size && profiles.length) {
+      const running = profiles.filter(p => p.status === "running");
+      const defaults = (running.length ? running : profiles).slice(0, Math.min(3, maxParallel));
+      for (const p of defaults) selectedWindows.set(p.id, inferPlatform(p));
+      autoSelectionInit = true;
+    }
+    if (!profiles.length) {
+      box.innerHTML = `<div class="cm-win-empty">
+        <span>还没有可用于社媒开发浏览的指纹窗口，请先创建窗口或改用导入模式。</span>
+        <button type="button" class="btn small" data-cm-goto-manual="1">去指定链接 / 导入</button>
+      </div>`;
+      updateSelectedWinSummary(profiles);
+      return;
+    }
+    box.innerHTML = profiles.map(p => {
+      const checked = selectedWindows.has(p.id);
+      const ch = selectedWindows.get(p.id) || inferPlatform(p);
+      const running = p.status === "running";
+      return `<div class="cm-win-card" data-win-id="${esc(p.id)}" data-selected="${checked}">
+        <input type="checkbox" aria-label="${esc(profileName(p.id))}" ${checked ? "checked" : ""}>
+        <div class="cm-win-info">
+          <span class="cm-win-name" title="${esc(profileName(p.id))}" translate="no">${esc(profileName(p.id))}</span>
+          <span class="cm-win-state" data-running="${running}">${running ? "运行中" : "未启动"}</span>
+        </div>
+        <select class="select cm-win-platform" aria-label="${esc(profileName(p.id))} 目标平台">${options(names)}</select>
+      </div>`;
+    }).join("");
+    for (const card of box.querySelectorAll(".cm-win-card")) {
+      const pid = card.dataset.winId;
+      const p = profiles.find(x => x.id === pid);
+      const sel = card.querySelector(".cm-win-platform");
+      sel.value = selectedWindows.get(pid) || (p ? inferPlatform(p) : "tiktok");
+    }
+    updateSelectedWinSummary(profiles);
+  }
+
+  function syncProfiles() {
+    const profiles = eligibleProfiles();
     const list = `<option value="">${profiles.length ? "选择浏览器窗口" : "暂无可用窗口"}</option>` +
       profiles.map(p => `<option value="${esc(p.id)}">${esc(profileName(p.id))}${p.status === "running" ? " · 运行中" : ""}</option>`).join("");
     for (const select of sourceList.querySelectorAll(".cm-profile")) {
@@ -43,6 +121,7 @@
       if (profiles.some(p => p.id === current)) select.value = current;
       else if (current) selected(select.closest(".cm-source"), "cm-tab").replaceChildren();
     }
+    renderAutoWindows();
   }
 
   async function readTabs(row) {
@@ -79,7 +158,7 @@
   }
 
   function addSource() {
-    if (sourceList.children.length >= 24) return toast("单个任务最多 24 个来源", true);
+    if (sourceList.children.length >= 48) return toast("单个任务最多 48 个来源", true);
     const row = document.createElement("div");
     row.className = "cm-source";
     row.innerHTML = `
@@ -159,11 +238,22 @@
       .map(url => ({ kind, profile_id, url }));
   }
 
+  function syncEntryMode() {
+    for (const button of $("cmEntryMode").children) {
+      const active = button.dataset.cmEntry === entryMode;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+    }
+    for (const node of $("cmForm").querySelectorAll("[data-cm-entry-only]")) {
+      node.hidden = node.dataset.cmEntryOnly !== entryMode;
+    }
+  }
+
   function modeHelp() {
     $("cmModelNote").textContent = $("cmMode").value === "ai"
-      ? modelReady ? "模型将收到产品描述、原帖摘要和评论正文，按当前 API 配置计费。"
-        : "尚未检测到模型配置，请先在 AI 中控设置模型和 API Key，或选择本地规则。"
-      : "本地规则只按评论关键词判断，无法按产品范围筛选。不会调用模型 API。";
+      ? modelReady ? "AI 将自动拆解搜索词并同时判断发帖人与评论区买家，按当前 API 配置计费。"
+        : "尚未检测到模型配置，请先在 AI 中控设置模型和 API Key，或切换本地规则。"
+      : "本地规则仅按显性采购/询价词匹配，识别下游商家画像建议开启 AI 模型。不会调用模型 API。";
   }
 
   function compose() {
@@ -178,13 +268,71 @@
       $("cmForm").reset();
       $("cmMode").value = modelReady ? "ai" : "local";
       $("cmBrief").value = job?.brief || "";
+      autoSelectionInit = false;
+      selectedWindows.clear();
       addSource();
     }
+    syncEntryMode();
     syncProfiles();
     modeHelp();
   }
 
-  $("cmWindow").onclick = () => openProfileModal();
+  $("cmEntryMode").onclick = e => {
+    const btn = e.target.closest("[data-cm-entry]");
+    if (!btn || btn.dataset.cmEntry === entryMode) return;
+    entryMode = btn.dataset.cmEntry;
+    error();
+    syncEntryMode();
+  };
+  $("cmAutoWindows").onclick = e => {
+    if (e.target.closest("[data-cm-goto-manual]")) {
+      entryMode = "manual";
+      syncEntryMode();
+      return;
+    }
+    if (e.target.closest("select")) return;
+    const card = e.target.closest(".cm-win-card");
+    if (!card) return;
+    const pid = card.dataset.winId;
+    const cb = card.querySelector('input[type="checkbox"]');
+    const sel = card.querySelector(".cm-win-platform");
+    const want = e.target === cb ? cb.checked : !selectedWindows.has(pid);
+    if (want) {
+      if (selectedWindows.size >= maxParallel) {
+        cb.checked = false;
+        return toast(`单次最多同时勾选 ${maxParallel} 个窗口`, true);
+      }
+      selectedWindows.set(pid, sel.value);
+    } else {
+      selectedWindows.delete(pid);
+    }
+    cb.checked = want;
+    card.dataset.selected = String(want);
+    updateSelectedWinSummary(eligibleProfiles());
+  };
+  $("cmAutoWindows").onchange = e => {
+    const sel = e.target.closest(".cm-win-platform");
+    if (!sel) return;
+    const card = sel.closest(".cm-win-card");
+    const pid = card.dataset.winId;
+    if (selectedWindows.has(pid)) selectedWindows.set(pid, sel.value);
+  };
+  $("cmSelectAllWin").onclick = () => {
+    const profiles = eligibleProfiles();
+    const limit = Math.min(maxParallel, profiles.length);
+    if (selectedWindows.size >= limit) {
+      selectedWindows.clear();
+    } else {
+      selectedWindows.clear();
+      for (const p of profiles.slice(0, limit)) {
+        const card = $("cmAutoWindows").querySelector(`[data-win-id="${CSS.escape(p.id)}"]`);
+        const ch = card?.querySelector(".cm-win-platform")?.value || inferPlatform(p);
+        selectedWindows.set(p.id, ch);
+      }
+    }
+    renderAutoWindows();
+  };
+  $("cmWindow").onclick = $("cmWindowManual").onclick = () => openProfileModal();
   $("cmMode").onchange = modeHelp;
   $("cmAdd").onclick = () => addSource()?.querySelector("select")?.focus();
   $("cmNew").onclick = compose;
@@ -195,14 +343,43 @@
     error();
     creating = $("cmRun").disabled = true;
     try {
-      const sources = [...sourceList.children].flatMap(parseSource);
-      if (!sources.length || sources.length > 24) throw new Error("每次可添加 1 至 24 个来源，多个链接按行计数");
-      const result = await post(base + "/jobs", {
-        name: $("cmName").value.trim(), brief: $("cmBrief").value.trim(), mode: $("cmMode").value,
-        parallel: Number($("cmParallel").value), per_post: Number($("cmPerPost").value),
-        post_limit: Number($("cmPostLimit").value), sources,
-      });
+      let payload;
+      const brief = $("cmBrief").value.trim();
+      const name = $("cmName").value.trim();
+      const mode = $("cmMode").value;
+      const scope = $("cmScope").value;
+      const pace = $("cmPace").value;
+      if (entryMode === "auto") {
+        const seed_queries = $("cmSeedQueries").value.trim();
+        if (!brief && !seed_queries) throw new Error("请先填写产品和目标客户，AI 才能为你自动搜索开发");
+        if (!selectedWindows.size) throw new Error("请至少勾选 1 个执行窗口");
+        const sources = [...selectedWindows.entries()].map(([profile_id, channel]) => ({
+          kind: "auto", profile_id, channel,
+        }));
+        const preset = scalePresets[$("cmScale").value] || scalePresets.standard;
+        payload = {
+          name, brief, mode, scope, pace, seed_queries,
+          parallel: Math.min(maxParallel, Math.max(1, sources.length)),
+          per_post: preset.per_post,
+          post_limit: preset.post_limit,
+          target_leads: preset.target_leads,
+          sources,
+        };
+      } else {
+        const sources = [...sourceList.children].flatMap(parseSource);
+        if (!sources.length || sources.length > 48) throw new Error("每次可添加 1 至 48 个来源，多个链接按行计数");
+        payload = {
+          name, brief, mode, scope, pace,
+          parallel: Number($("cmParallel").value),
+          per_post: Number($("cmPerPost").value),
+          post_limit: Number($("cmPostLimit").value),
+          target_leads: 0,
+          sources,
+        };
+      }
+      const result = await post(base + "/jobs", payload);
       sourceList.replaceChildren();
+      autoSelectionInit = false;
       // The POST may finish after the user switches workspaces. Remember the
       // task now, and let refresh() wait for the page to be visible again.
       history = [result, ...history.filter(h => h.id !== result.id)];
@@ -229,7 +406,7 @@
     results.style.setProperty("--cm-tools-height", entry.target.offsetHeight + "px");
   }).observe(root.querySelector(".cm-tools"));
   const drafts = new Map();
-  const intents = ["询价", "订单咨询", "定制需求", "批量采购", "询起订量", "购买渠道", "交付咨询", "其他购买需求", "人工确认"];
+  const intents = ["发帖求购", "潜在商家", "询价", "订单咨询", "定制需求", "批量采购", "询起订量", "购买渠道", "交付咨询", "其他购买需求", "人工确认"];
 
   function paint(id, markup) {
     const node = $(id);
@@ -241,11 +418,17 @@
     return meta ? `<span aria-hidden="true" class="cm-brand" style="background:${meta.color}">${brandIcon(meta.icon)}</span>` : "";
   }
 
+  function sourceTag(r) {
+    const isAuthor = r.item_type === "post_author";
+    return `<span class="cm-source-tag" data-kind="${isAuthor ? "post_author" : "comment"}">${isAuthor ? "发帖人" : "评论区"}</span>`;
+  }
+
   function author(r) {
     const handle = r.handle && r.handle !== r.name ? ` · ${esc(r.handle)}` : "";
+    const kind = r.item_type === "post_author" ? "发帖人" : "评论区";
     return `<div class="cm-author">
       ${platform(r.channel)}
-      <div class="cm-author-body"><span class="cm-clip cm-author-name" title="${esc(r.name)}" translate="no">${esc(r.name)}</span><small><span>${esc(names[r.channel] || r.channel)}</span><span class="cm-clip" translate="no">${handle}</span></small></div>
+      <div class="cm-author-body"><span class="cm-clip cm-author-name" title="${esc(r.name)}" translate="no">${esc(r.name)}</span><small><span>${esc(names[r.channel] || r.channel)}</span><span class="cm-source-tag" data-kind="${r.item_type === "post_author" ? "post_author" : "comment"}">${kind}</span><span class="cm-clip" translate="no">${handle}</span></small></div>
     </div>`;
   }
 
@@ -300,9 +483,23 @@
     $("cmStatus").textContent = saving ? "正在保存当前批次" : status[job.status];
     const dupes = s.duplicates + s.known;
     const mode = job.mode === "ai" ? "AI 判断" : "本地规则";
+    const scopeTxt = scopeLabels[job.scope] || scopeLabels.both;
+    const paceTxt = paceLabels[job.pace] || "";
+    const goalTxt = job.target_leads ? `目标 ${job.target_leads} 位客户` : "";
     paint("cmMeta", `<span>${icon(job.mode === "ai" ? "brain" : "sliders")}<span>${mode}</span></span>
-      <span>并发上限 ${job.parallel}</span><time>${esc(fmtTime(job.created_at))}</time>
+      <span>${esc(scopeTxt)}</span>
+      <span>并行 ${job.parallel} 窗</span>
+      ${paceTxt ? `<span>${esc(paceTxt)}</span>` : ""}
+      ${goalTxt ? `<span>${esc(goalTxt)}</span>` : ""}
+      <time>${esc(fmtTime(job.created_at))}</time>
       ${dupes ? `<span>重复 ${dupes} 条</span>` : ""}`);
+    const planned = Array.isArray(job.planned_queries) ? job.planned_queries : [];
+    $("cmQueries").hidden = !planned.length;
+    if (planned.length) {
+      paint("cmQueries", `<span class="cm-queries-label">AI 搜索词</span>` + planned.map(q =>
+        `<span class="cm-query-chip" title="${esc(q.query)}">${platform(q.channel)}<span translate="no">${esc(q.query)}</span></span>`
+      ).join(""));
+    }
     const control = controls[job.status];
     $("cmAction").hidden = !control;
     if (control) $("cmAction").textContent = control[1];
@@ -310,7 +507,7 @@
     paint("cmStats", `<div class="cm-sr" role="status"><span>已分析 ${s.analyzed} 条评论</span>
       <span>新录入 ${s.created} 人</span> <span>追加 ${s.appended} 条原评</span> <span>待核实</span> ${s.review}</div>
       <div class="cm-metrics" aria-hidden="true">${stat("analyzed", "已分析", s.analyzed)}
-      ${stat("created", "新录入", s.created)}${stat("appended", "追加原评", s.appended)}${stat("review", "待核实", s.review)}</div>`);
+      ${stat("created", "新录入", s.created)}${stat("appended", "追加线索", s.appended)}${stat("review", "待核实", s.review)}</div>`);
     for (const button of $("cmTabs").children) {
       button.querySelector("b").textContent = s[button.dataset.cmState];
     }
@@ -329,8 +526,8 @@
   function renderItems(result) {
     items = result.items;
     const accepted = tab === "accepted";
-    const action = accepted ? "原评" : tab === "review" ? "核实" : "查看";
-    const columns = ["评论用户", "评论原文", "意向类型", accepted ? "录入理由" : "判断理由", "来源"];
+    const action = accepted ? "详情" : tab === "review" ? "核实" : "查看";
+    const columns = ["潜在客户", "原帖 / 评论内容", "意向类型", accepted ? "录入理由" : "判断理由", "证据"];
     const rows = items.map((r, i) => `
       <tr data-cm-row="${i}">
         <td>${author(r)}</td>
@@ -340,22 +537,22 @@
         <td><button type="button" class="cm-evidence-btn" data-cm-evidence="${i}" aria-label="${esc(r.name)} · ${action}"><span>${action}</span>${r.count > 1 ? `<b>×${r.count}</b>` : ""}${icon("right")}</button></td>
       </tr>`).join("");
     const filtered = hasFilters();
-    const empty = filtered ? "当前筛选没有匹配的评论" :
-      job.status === "running" ? "正在读取和判断评论，结果会陆续显示" :
+    const empty = filtered ? "当前筛选没有匹配的线索" :
+      job.status === "running" ? "正在多窗口自动搜索并筛选潜在客户，结果会陆续显示" :
       job.status === "failed" ? "此分类暂无结果，请查看上方的来源提示" :
-      accepted ? "还没有明确的购买需求，可到「待核实」查看其他评论" :
-      tab === "review" ? "没有需要核实的评论" : "没有已忽略的评论";
-    paint("cmTable", `<table aria-label="本次找客结果">
+      accepted ? "还没有明确的潜在客户，可到「待核实」查看其他线索" :
+      tab === "review" ? "没有需要核实的线索" : "没有已忽略的记录";
+    paint("cmTable", `<table aria-label="本次客户开发结果">
       <colgroup><col><col><col><col><col></colgroup>
       <thead><tr>${columns.map(c => `<th scope="col">${c}</th>`).join("")}</tr></thead><tbody>${rows}</tbody>
       </table>${rows ? "" : `<div class="cm-empty">${icon(filtered ? "search" : "list")}<span>${empty}</span></div>`}`);
     $("cmTable").setAttribute("aria-busy", "false");
     if (evidence) markCurrentRow();
     $("cmFiltered").hidden = !filtered;
-    paint("cmMatches", `<span>${accepted ? "客户表" : "评论数"}</span> <strong>${result.total}</strong>`);
+    paint("cmMatches", `<span>${accepted ? "客户表" : "线索数"}</span> <strong>${result.total}</strong>`);
     $("cmExport").disabled = !result.total;
-    paint("cmHint", accepted ? "本次命中的客户均在原客户表中。点「原评」核对来源，导出时每条评论一行。" :
-      "这些评论未自动录入。点开原评，可填写理由并确认录入。");
+    paint("cmHint", accepted ? "本次命中的潜在客户已自动同步到客户表。点「详情」核对原帖或原评，导出时每条证据一行。" :
+      "这些线索未自动录入。点开详情，可填写理由并确认录入。");
     $("cmPager").hidden = result.total <= pageSize;
     $("cmPrev").disabled = page <= 1;
     $("cmNext").disabled = page * pageSize >= result.total;
@@ -365,12 +562,13 @@
   function filters() {
     return new URLSearchParams({
       state: tab, q: $("cmSearch").value.trim(), channel: $("cmChannel").value,
+      item_type: $("cmItemType").value,
       intent: tab === "accepted" ? $("cmIntent").value : "",
     });
   }
 
   function hasFilters() {
-    return $("cmSearch").value.trim() || $("cmChannel").value || (tab === "accepted" && $("cmIntent").value);
+    return $("cmSearch").value.trim() || $("cmChannel").value || $("cmItemType").value || (tab === "accepted" && $("cmIntent").value);
   }
 
   function stopRefresh() {
@@ -418,7 +616,7 @@
   }
 
   function clearFilters() {
-    $("cmChannel").value = $("cmIntent").value = $("cmSearch").value = "";
+    $("cmChannel").value = $("cmIntent").value = $("cmItemType").value = $("cmSearch").value = "";
   }
 
   function selectJob(jid, initial) {
@@ -438,7 +636,8 @@
     $("cmWorkspace").hidden = $("cmNew").hidden = false;
     $("cmAction").hidden = $("cmToggleSources").hidden = $("cmStatus").hidden = true;
     $("cmTitle").textContent = target.name;
-    for (const id of ["cmMeta", "cmProgress", "cmStats", "cmHint"]) paint(id, "");
+    $("cmQueries").hidden = true;
+    for (const id of ["cmMeta", "cmQueries", "cmProgress", "cmStats", "cmHint"]) paint(id, "");
     for (const button of $("cmTabs").children) button.querySelector("b").textContent = "–";
     $("cmPager").hidden = $("cmFiltered").hidden = true;
     paint("cmTable", '<div class="cm-empty">正在加载结果…</div>');
@@ -462,7 +661,7 @@
   $("cmNext").onclick = () => changePage(page + 1);
   $("cmChannel").innerHTML = '<option value="">全部平台</option>' + options(names);
   $("cmIntent").innerHTML = '<option value="">全部意向</option>' + options(Object.fromEntries(intents.map(v => [v, v])));
-  $("cmChannel").onchange = $("cmIntent").onchange = () => changePage();
+  $("cmChannel").onchange = $("cmIntent").onchange = $("cmItemType").onchange = () => changePage();
   $("cmReset").onclick = () => {
     clearFilters();
     changePage();
@@ -506,18 +705,19 @@
   };
 
   function evidenceBlock(r) {
+    const isAuthor = r.item_type === "post_author";
     const meta = [r.posted_at, r.profile_id && profileName(r.profile_id), engines[r.engine] || r.engine]
       .filter(Boolean).map(value => `<span>${esc(value)}</span>`).join("");
-    const links = link(r.source_url, "原帖") + link(r.comment_url, "评论链接");
+    const links = link(r.source_url, isAuthor ? "查看原帖" : "原帖") + link(r.comment_url, "评论链接");
     return `<article data-cm-id="${r.id}">
       <div class="cm-between">
-        ${badge(r)}
-        <button class="btn ghost small cm-copy" type="button">${icon("copy")}<span>复制原评</span></button>
+        <div class="cm-line">${badge(r)}${sourceTag(r)}</div>
+        <button class="btn ghost small cm-copy" type="button">${icon("copy")}<span>${isAuthor ? "复制原文" : "复制原评"}</span></button>
       </div>
       <blockquote translate="no" dir="auto">${esc(r.text)}</blockquote>
       <div class="cm-caption">${r.state === "accepted" ? "录入理由" : "判断理由"}</div>
       <p class="cm-decision">${esc(r.reason)}</p>
-      ${r.context ? `<div class="cm-caption">原帖摘要</div><p translate="no" dir="auto">${esc(r.context)}</p>` : ""}
+      ${r.context && !isAuthor ? `<div class="cm-caption">原帖摘要</div><p translate="no" dir="auto">${esc(r.context)}</p>` : ""}
       <div class="cm-proof-meta cm-note">${meta}</div>
       ${links ? `<div class="cm-line cm-proof-links">${links}</div>` : ""}
     </article>`;
@@ -650,6 +850,7 @@
         if (session !== revision) return;
         history = data.jobs;
         modelReady = data.model_ready;
+        maxParallel = Number(data.max_parallel || 8);
         renderHistory();
         if (editing || !history.length) compose();
         else if (job && history.some(h => h.id === job.id)) refresh();

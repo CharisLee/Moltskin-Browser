@@ -2166,7 +2166,7 @@
     "执行异常": "Lỗi thực thi",
     "执行异常：": "Lỗi thực thi:",
     "执行权限": "Quyền thực thi",
-    "执行窗口": "Execution Profile",
+    "执行窗口": "Cửa sổ thực thi",
     "执行设置：自动分配非店铺小号轮换 · 自动滚屏 2 次 · 抓完休眠省内存": "Thiết lập chạy: Tự động xoay vòng cửa sổ phụ không phải gian hàng · Tự cuộn trang 2 lần · Ngủ đông sau khi thu thập để tiết kiệm RAM",
     "执行通道": "Execution Channel",
     "扩展": "Tiện ích",
@@ -5043,7 +5043,89 @@
     "评论详情": "Chi tiết bình luận",
     "任务设置": "Cài đặt tác vụ",
     "当前筛选没有匹配的评论": "Không có bình luận nào khớp với bộ lọc hiện tại",
-    "导出失败，请检查任务状态": "Xuất thất bại; hãy kiểm tra trạng thái tác vụ"
+    "导出失败，请检查任务状态": "Xuất thất bại; hãy kiểm tra trạng thái tác vụ",
+    "AI 将自动拆解搜索词并同时判断发帖人与评论区买家，按当前 API 配置计费。": "AI tự tách từ khóa tìm kiếm và đánh giá cả người đăng bài lẫn người bình luận; tính phí theo API hiện tại.",
+    "AI 搜索词": "Từ khóa AI",
+    "AI 自动找客": "AI tự tìm khách",
+    "AI 自动筛选潜在采购商与高意向评论录入客户表，含糊线索留给你核实。": "AI tự đưa người mua tiềm năng và bình luận có nhu cầu rõ vào bảng khách hàng, giữ lại các đầu mối chưa rõ để bạn kiểm tra.",
+    "AI 识别出对方是高频消耗轴承的下游商家，自动收录建档。": "AI nhận diện đây là doanh nghiệp hạ nguồn thường xuyên tiêu thụ vòng bi và tự động lưu hồ sơ.",
+    "什么样的人会进入客户表？": "Ai sẽ được đưa vào bảng khách hàng?",
+    "仅发帖人": "Chỉ người đăng bài",
+    "仅发帖人与行业商家": "Chỉ người đăng bài & doanh nghiệp",
+    "仅评论区": "Chỉ bình luận",
+    "仅评论区买家": "Chỉ người mua trong bình luận",
+    "例如：给我找一下需要轴承的商家；或我们做定制礼盒，寻找北美批发采购商和品牌方。": "VD: Tìm các xưởng/doanh nghiệp cần vòng bi, hoặc nhà mua sỉ hộp quà đặt làm tại Bắc Mỹ.",
+    "全部线索": "Tất cả đầu mối",
+    "写明产品和目标客户，AI 自动派发多窗口搜索社媒发帖人与评论区，把潜在买家和证据存进客户表。": "Mô tả sản phẩm và khách hàng mục tiêu; AI tự điều phối nhiều cửa sổ quét cả người đăng bài và bình luận, lưu kèm bằng chứng.",
+    "分享我们电机维修厂日常更换深沟球轴承的流程…": "Chia sẻ quy trình thay vòng bi cầu rãnh sâu hằng ngày tại xưởng sửa động cơ của chúng tôi…",
+    "切换开发任务": "Chuyển tác vụ tìm khách",
+    "加载更多证据": "Tải thêm bằng chứng",
+    "勾选几个窗口就同时派几个窗口出去搜索刷帖；每个窗口可独立指定目标社媒平台。": "Chọn bao nhiêu cửa sổ sẽ chạy song song bấy nhiêu cửa sổ; mỗi cửa sổ chọn nền tảng riêng.",
+    "原帖 / 评论内容": "Bài đăng / Bình luận",
+    "去指定链接 / 导入": "Dùng liên kết / nhập tệp",
+    "发帖人": "Người đăng",
+    "发帖人 + 评论区": "Người đăng + Bình luận",
+    "发帖人 + 评论区（推荐）": "Người đăng bài + Bình luận (Khuyên dùng)",
+    "发帖人本人就是直接采购方，带原帖链接录入客户表。": "Chính người đăng bài là bên mua trực tiếp, được lưu kèm liên kết bài gốc.",
+    "发帖求购": "Đăng bài tìm mua",
+    "取消全选": "Bỏ chọn tất cả",
+    "只问配送范围，尚未说明采购需求，留给你一键核实。": "Chỉ hỏi phạm vi giao hàng chưa rõ nhu cầu mua, giữ lại để bạn xác minh nhanh.",
+    "同时识别「发帖人」与「评论区买家」": "Nhận diện cả người đăng bài và người mua trong bình luận",
+    "复制原文": "Sao chép nội dung gốc",
+    "客户、原文或理由": "Khách, nội dung hoặc lý do",
+    "客户开发": "Tìm kiếm khách hàng",
+    "尚未检测到模型配置，请先在 AI 中控设置模型和 API Key，或切换本地规则。": "Chưa cấu hình mô hình AI. Hãy thiết lập mô hình và API Key trong AI Control hoặc chuyển sang quy tắc cục bộ.",
+    "并行窗口上限": "Giới hạn cửa sổ song song",
+    "开发规模": "Quy mô tìm kiếm",
+    "开始开发": "Bắt đầu tìm khách",
+    "当前筛选没有匹配的线索": "Không có đầu mối nào khớp bộ lọc hiện tại",
+    "快速扫描": "Quét nhanh",
+    "指定来源或导入": "Chỉ định nguồn hoặc nhập tệp",
+    "指定链接 / 导入": "Liên kết / Nhập",
+    "按当前筛选导出，每条证据一行": "Xuất theo bộ lọc hiện tại, mỗi dòng một bằng chứng",
+    "搜索客户、原文和理由": "Tìm khách hàng, nội dung và lý do",
+    "新建客户开发任务": "Tạo tác vụ tìm khách mới",
+    "本地规则仅按显性采购/询价词匹配，识别下游商家画像建议开启 AI 模型。不会调用模型 API。": "Quy tắc cục bộ chỉ khớp từ khóa hỏi mua rõ ràng; hãy bật AI để nhận diện doanh nghiệp hạ nguồn. Không gọi API.",
+    "本次命中的潜在客户已自动同步到客户表。点「详情」核对原帖或原评，导出时每条证据一行。": "Khách tiềm năng đã được đồng bộ vào bảng khách hàng. Nhấn «Chi tiết» để xem bài/bình luận gốc; xuất CSV mỗi dòng một bằng chứng.",
+    "本次客户开发任务": "Tác vụ tìm khách hiện tại",
+    "本次客户开发结果": "Kết quả tìm khách",
+    "查找对象": "Đối tượng tìm",
+    "查看原帖": "Xem bài gốc",
+    "标准平衡": "Cân bằng tiêu chuẩn",
+    "核对原文后，填写对方想购买什么、为什么值得联系。": "Sau khi kiểm tra nội dung gốc, ghi rõ nhu cầu mua và lý do nên liên hệ.",
+    "正在多窗口自动搜索并筛选潜在客户，结果会陆续显示": "Đang tự động tìm kiếm và sàng lọc trên nhiều cửa sổ, kết quả sẽ hiển thị dần",
+    "没有已忽略的记录": "Không có bản ghi đã bỏ qua",
+    "没有需要核实的线索": "Không có đầu mối cần xác minh",
+    "浏览节奏": "Tốc độ duyệt",
+    "深度扫帖（最多 100 帖）": "Quét sâu (tối đa 100 bài)",
+    "潜在商家": "Doanh nghiệp tiềm năng",
+    "潜在客户": "Khách tiềm năng",
+    "留空由 AI 自动拆词；多词用逗号分隔": "Để trống để AI tự tách từ; nhập nhiều từ cách nhau bằng dấu phẩy",
+    "目标 10 位客户（最多刷 20 帖）": "Mục tiêu 10 khách (tối đa 20 bài)",
+    "目标 20 位客户（最多刷 40 帖）": "Mục tiêu 20 khách (tối đa 40 bài)",
+    "目标 50 位客户（最多刷 80 帖）": "Mục tiêu 50 khách (tối đa 80 bài)",
+    "稳健拟人": "Ổn định tự nhiên",
+    "稳健拟人（防风控）": "Ổn định tự nhiên (chống chặn)",
+    "筛选开发结果": "Lọc kết quả tìm khách",
+    "筛选线索类型": "Lọc theo loại đầu mối",
+    "线索数": "Số đầu mối",
+    "线索详情": "Chi tiết đầu mối",
+    "自定义搜索词（选填）": "Từ khóa tùy chỉnh (không bắt buộc)",
+    "证据": "Bằng chứng",
+    "评论区": "Bình luận",
+    "请先填写产品和目标客户，AI 才能为你自动搜索开发": "Hãy nhập sản phẩm và khách hàng mục tiêu để AI tự động tìm kiếm",
+    "请至少勾选 1 个执行窗口": "Hãy chọn ít nhất 1 cửa sổ thực thi",
+    "车间 CNC 主轴坏了，急求靠谱的精密轴承供货商。": "Trục chính CNC tại xưởng bị hỏng, cần gấp nhà cung cấp vòng bi chính xác uy tín.",
+    "输入产品和目标客户，AI 派发多窗口自动搜索发帖人与评论区买家并录入客户表": "Nhập sản phẩm & khách mục tiêu; AI điều phối nhiều cửa sổ tìm người đăng và người mua",
+    "还没有可用于社媒开发浏览的指纹窗口，请先创建窗口或改用导入模式。": "Chưa có cửa sổ trình duyệt để tìm khách. Hãy tạo cửa sổ trước hoặc chuyển sang Liên kết / Nhập.",
+    "还没有明确的潜在客户，可到「待核实」查看其他线索": "Chưa có khách tiềm năng rõ ràng, hãy xem thêm tại mục Cần xác minh",
+    "这些线索未自动录入。点开详情，可填写理由并确认录入。": "Các đầu mối này chưa tự động nhập. Mở chi tiết để ghi lý do và xác nhận thêm.",
+    "追加线索": "Bổ sung bằng chứng",
+    "适合已有精确帖子、竞品主页、当前标签页或本地 CSV / JSON 记录时使用。": "Phù hợp khi bạn đã có sẵn liên kết bài viết/trang đối thủ, tab đang mở hoặc tệp CSV/JSON.",
+    "选择开发方式": "Chọn cách tìm khách",
+    "选择执行找客的浏览器窗口": "Chọn cửa sổ trình duyệt để tìm khách",
+    "高级设置（任务名称与自定义搜索词）": "Nâng cao (tên tác vụ & từ khóa tùy chỉnh)",
+    "默认使用产品与目标客户描述": "Mặc định dùng mô tả sản phẩm và khách hàng mục tiêu"
   },
   "tpl": [
     [
@@ -6765,6 +6847,38 @@
     [
       "并发上限 ${X}",
       "Tối đa ${1} nguồn song song"
+    ],
+    [
+      "${X} 个窗口",
+      "${1} cửa sổ"
+    ],
+    [
+      "并行 ${X} 窗",
+      "Song song ${1} cửa sổ"
+    ],
+    [
+      "目标 ${X} 位客户",
+      "Mục tiêu ${1} khách"
+    ],
+    [
+      "已选 ${X} 个窗口并行开发",
+      "Đã chọn ${1} cửa sổ song song"
+    ],
+    [
+      "请勾选 1 至 ${X} 个窗口",
+      "Chọn từ 1 đến ${1} cửa sổ"
+    ],
+    [
+      "单次最多同时勾选 ${X} 个窗口",
+      "Tối đa ${1} cửa sổ cho mỗi tác vụ"
+    ],
+    [
+      "每次可添加 1 至 ${X} 个来源，多个链接按行计数",
+      "Thêm 1 đến ${1} nguồn mỗi tác vụ (mỗi dòng một liên kết)"
+    ],
+    [
+      "单个任务最多 ${X} 个来源",
+      "Tối đa ${1} nguồn mỗi tác vụ"
     ]
   ]
 }

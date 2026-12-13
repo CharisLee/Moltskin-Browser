@@ -4,12 +4,14 @@ from __future__ import annotations
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import json
+import random
 from threading import Event, Lock
+import time
 
 from .. import agent_providers, db
 from . import comment_data, comment_intent as intent, comment_sources, comment_store as store
 
-MAX_WORKERS = 4
+MAX_WORKERS = 8
 LOCAL_BATCH_SIZE = 128
 
 
@@ -69,12 +71,18 @@ def _work(job, source, stopped, release_window):
     if not source["fetched"]:
         discover = source["kind"] in ("keyword", "profile")
         limit = job["post_limit"] if discover else job["per_post"]
-        items, title = comment_sources.collect(json.loads(source["spec"]), limit, stopped)
+        spec = json.loads(source["spec"])
+        spec.setdefault("scope", job.get("scope", "both"))
+        spec.setdefault("pace", job.get("pace", "standard"))
+        items, title = comment_sources.collect(spec, limit, stopped)
         if not items:
             return "queued"  # cooperatively paused inside the page reader
         _save_input(jid, sid, discover, items, title)
         if discover:
             return "completed"
+        pace = comment_sources.PACE_CONFIG.get(spec.get("pace", "standard"), comment_sources.PACE_CONFIG["standard"])
+        if pace["cooldown_max"] > 0 and source["kind"] == "post" and not stopped():
+            time.sleep(random.uniform(pace["cooldown_min"], pace["cooldown_max"]))
         release_window()
     while not stopped():
         batch = _pending(sid, job["mode"])
@@ -113,10 +121,27 @@ class CommentRunner:
                 conn.execute("UPDATE sales_comment_jobs SET status='paused',updated_at=? WHERE status='running'", (db.now(),))
         self._pool.shutdown(wait=True, cancel_futures=False)
 
-    def start(self, *, name, brief, mode, parallel, per_post, post_limit, sources, allowed):
-        prepared, profile_ids = comment_sources.prepare(sources, allowed)
+    def start(
+        self,
+        *,
+        name,
+        brief,
+        mode,
+        parallel,
+        per_post,
+        post_limit,
+        sources,
+        allowed,
+        scope="both",
+        pace="standard",
+        target_leads=0,
+        seed_queries="",
+    ):
         if mode == "ai" and not intent.model_available():
             raise ValueError("请先在 AI 中控配置模型和 API Key，或明确选择本地规则")
+        prepared, profile_ids, planned_queries = comment_sources.prepare(
+            sources, allowed, brief=brief, mode=mode, scope=scope, pace=pace, seed_queries=seed_queries,
+        )
         name = name.strip() or brief.strip()[:45] or prepared[0][0]["title"][:60]
         with self._lock:
             if self._closed.is_set():
@@ -125,6 +150,7 @@ class CommentRunner:
                 jid = store.new_job(
                     conn, name=name, brief=brief.strip(), mode=mode, parallel=parallel, per_post=per_post,
                     post_limit=post_limit, sources=prepared, profile_ids=profile_ids, scoped=allowed is not None,
+                    scope=scope, pace=pace, target_leads=target_leads, planned_queries=planned_queries,
                 )
             self._pump()
         return jid
@@ -158,11 +184,37 @@ class CommentRunner:
         with db.session() as conn:
             conn.execute("BEGIN IMMEDIATE")
             jobs = {j["id"]: dict(j) for j in conn.execute("SELECT * FROM sales_comment_jobs WHERE status='running'")}
+            reached_jobs = set()
+            for jid, jdata in list(jobs.items()):
+                goal = int(jdata.get("target_leads") or 0)
+                if goal > 0:
+                    acc = conn.execute(
+                        "SELECT COUNT(DISTINCT lead_id) FROM sales_comment_items WHERE job_id=? AND state='accepted'",
+                        (jid,),
+                    ).fetchone()[0]
+                    if acc >= goal:
+                        reached_jobs.add(jid)
+                        conn.execute(
+                            "UPDATE sales_comment_sources SET status='completed' WHERE job_id=? AND status='queued'",
+                            (jid,),
+                        )
+                        still_running = conn.execute(
+                            "SELECT 1 FROM sales_comment_sources WHERE job_id=? AND status='running' LIMIT 1",
+                            (jid,),
+                        ).fetchone()
+                        if not still_running:
+                            conn.execute(
+                                "UPDATE sales_comment_jobs SET status='completed',updated_at=? WHERE id=?",
+                                (db.now(), jid),
+                            )
+                            del jobs[jid]
             for row in conn.execute("""
                 SELECT s.* FROM sales_comment_sources s JOIN sales_comment_jobs j ON j.id=s.job_id
                 WHERE j.status='running' AND s.status='queued' ORDER BY s.id
             """):
                 jid = row["job_id"]
+                if jid in reached_jobs or jid not in jobs:
+                    continue
                 pid = row["profile_id"] if not row["fetched"] else ""
                 if counts[jid] >= jobs[jid]["parallel"] or pid in busy:
                     continue

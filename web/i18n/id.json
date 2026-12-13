@@ -2166,7 +2166,7 @@
     "执行异常": "Kesalahan eksekusi",
     "执行异常：": "Kesalahan eksekusi:",
     "执行权限": "Izin eksekusi",
-    "执行窗口": "Execution Profile",
+    "执行窗口": "Jendela",
     "执行设置：自动分配非店铺小号轮换 · 自动滚屏 2 次 · 抓完休眠省内存": "Pengaturan jalan: rotasi otomatis akun cadangan non-toko · gulir otomatis 2x · tidur otomatis setelah selesai untuk hemat memori",
     "执行通道": "Execution Channel",
     "扩展": "Ekstensi",
@@ -5043,7 +5043,89 @@
     "评论详情": "Detail komentar",
     "任务设置": "Pengaturan tugas",
     "当前筛选没有匹配的评论": "Tidak ada komentar yang cocok dengan filter saat ini",
-    "导出失败，请检查任务状态": "Ekspor gagal; periksa status tugas"
+    "导出失败，请检查任务状态": "Ekspor gagal; periksa status tugas",
+    "AI 将自动拆解搜索词并同时判断发帖人与评论区买家，按当前 API 配置计费。": "AI menyusun kata kunci pencarian dan menilai penulis postingan maupun komentator; ditagih sesuai API saat ini.",
+    "AI 搜索词": "Kata kunci AI",
+    "AI 自动找客": "Cari otomatis AI",
+    "AI 自动筛选潜在采购商与高意向评论录入客户表，含糊线索留给你核实。": "AI memasukkan calon pembeli dan komentar berniat tinggi ke tabel pelanggan, serta menyimpan yang belum jelas untuk ditinjau.",
+    "AI 识别出对方是高频消耗轴承的下游商家，自动收录建档。": "AI mengenali bisnis hilir yang rutin memakai bantalan dan mencatatnya otomatis.",
+    "什么样的人会进入客户表？": "Siapa yang masuk ke tabel pelanggan?",
+    "仅发帖人": "Hanya penulis",
+    "仅发帖人与行业商家": "Hanya penulis & bisnis",
+    "仅评论区": "Hanya komentar",
+    "仅评论区买家": "Hanya pembeli di komentar",
+    "例如：给我找一下需要轴承的商家；或我们做定制礼盒，寻找北美批发采购商和品牌方。": "Mis.: Cari bisnis yang membutuhkan bearing, atau pembeli grosir kotak hadiah kustom.",
+    "全部线索": "Semua prospek",
+    "写明产品和目标客户，AI 自动派发多窗口搜索社媒发帖人与评论区，把潜在买家和证据存进客户表。": "Tuliskan produk dan target pelanggan; AI mengerahkan beberapa jendela untuk memindai penulis dan komentar lalu menyimpannya beserta bukti.",
+    "分享我们电机维修厂日常更换深沟球轴承的流程…": "Berbagi proses harian penggantian bantalan bola di bengkel motor kami…",
+    "切换开发任务": "Ganti tugas pencarian",
+    "加载更多证据": "Muat bukti lainnya",
+    "勾选几个窗口就同时派几个窗口出去搜索刷帖；每个窗口可独立指定目标社媒平台。": "Jendela yang dicentang berjalan paralel; tiap jendela dapat memilih platform sendiri.",
+    "原帖 / 评论内容": "Postingan / Komentar",
+    "去指定链接 / 导入": "Gunakan tautan / impor",
+    "发帖人": "Penulis",
+    "发帖人 + 评论区": "Penulis + Komentar",
+    "发帖人 + 评论区（推荐）": "Penulis + Komentar (Disarankan)",
+    "发帖人本人就是直接采购方，带原帖链接录入客户表。": "Penulis postingan adalah pembeli langsung dan disimpan bersama tautan postingan.",
+    "发帖求购": "Postingan cari barang",
+    "取消全选": "Batalkan semua",
+    "只问配送范围，尚未说明采购需求，留给你一键核实。": "Hanya menanyakan area pengiriman tanpa detail pembelian; disimpan untuk tinjauan cepat.",
+    "同时识别「发帖人」与「评论区买家」": "Mengenali penulis postingan sekaligus pembeli di komentar",
+    "复制原文": "Salin teks asli",
+    "客户、原文或理由": "Pelanggan, teks, atau alasan",
+    "客户开发": "Pencarian Pelanggan",
+    "尚未检测到模型配置，请先在 AI 中控设置模型和 API Key，或切换本地规则。": "Model AI belum dikonfigurasi. Atur model & API Key di Kontrol AI atau beralih ke aturan lokal.",
+    "并行窗口上限": "Batas jendela paralel",
+    "开发规模": "Skala pencarian",
+    "开始开发": "Mulai pencarian",
+    "当前筛选没有匹配的线索": "Tidak ada prospek yang cocok dengan filter saat ini",
+    "快速扫描": "Pindai cepat",
+    "指定来源或导入": "Sumber spesifik atau impor",
+    "指定链接 / 导入": "Tautan / Impor",
+    "按当前筛选导出，每条证据一行": "Ekspor hasil filter saat ini, satu bukti per baris",
+    "搜索客户、原文和理由": "Cari pelanggan, teks, dan alasan",
+    "新建客户开发任务": "Tugas pencarian pelanggan baru",
+    "本地规则仅按显性采购/询价词匹配，识别下游商家画像建议开启 AI 模型。不会调用模型 API。": "Aturan lokal hanya mencocokkan kata beli eksplisit; aktifkan AI untuk mengenali profil bisnis. Tanpa panggilan API.",
+    "本次命中的潜在客户已自动同步到客户表。点「详情」核对原帖或原评，导出时每条证据一行。": "Prospek yang ditemukan otomatis masuk ke tabel pelanggan. Klik Detail untuk verifikasi; ekspor CSV satu bukti per baris.",
+    "本次客户开发任务": "Tugas pencarian saat ini",
+    "本次客户开发结果": "Hasil pencarian pelanggan",
+    "查找对象": "Target pencarian",
+    "查看原帖": "Lihat postingan asli",
+    "标准平衡": "Seimbang",
+    "核对原文后，填写对方想购买什么、为什么值得联系。": "Setelah memeriksa teks asli, tulis kebutuhan pembelian dan alasan layak dihubungi.",
+    "正在多窗口自动搜索并筛选潜在客户，结果会陆续显示": "Sedang mencari dan menyaring prospek di beberapa jendela; hasil akan muncul bertahap",
+    "没有已忽略的记录": "Tidak ada catatan yang diabaikan",
+    "没有需要核实的线索": "Tidak ada prospek yang perlu ditinjau",
+    "浏览节奏": "Kecepatan jelajah",
+    "深度扫帖（最多 100 帖）": "Pindai mendalam (hingga 100 postingan)",
+    "潜在商家": "Bisnis potensial",
+    "潜在客户": "Calon pelanggan",
+    "留空由 AI 自动拆词；多词用逗号分隔": "Kosongkan agar AI membuat otomatis; pisahkan beberapa kata dengan koma",
+    "目标 10 位客户（最多刷 20 帖）": "Target 10 pelanggan (maks. 20 postingan)",
+    "目标 20 位客户（最多刷 40 帖）": "Target 20 pelanggan (maks. 40 postingan)",
+    "目标 50 位客户（最多刷 80 帖）": "Target 50 pelanggan (maks. 80 postingan)",
+    "稳健拟人": "Hati-hati",
+    "稳健拟人（防风控）": "Hati-hati (anti-batas)",
+    "筛选开发结果": "Filter hasil pencarian",
+    "筛选线索类型": "Filter menurut jenis prospek",
+    "线索数": "Jumlah prospek",
+    "线索详情": "Detail prospek",
+    "自定义搜索词（选填）": "Kata kunci khusus (opsional)",
+    "证据": "Bukti",
+    "评论区": "Komentar",
+    "请先填写产品和目标客户，AI 才能为你自动搜索开发": "Isi produk dan target pelanggan terlebih dahulu agar AI dapat mencari otomatis",
+    "请至少勾选 1 个执行窗口": "Pilih setidaknya 1 jendela",
+    "车间 CNC 主轴坏了，急求靠谱的精密轴承供货商。": "Spindel CNC kami rusak—sedang mencari pemasok bantalan presisi tepercaya segera.",
+    "输入产品和目标客户，AI 派发多窗口自动搜索发帖人与评论区买家并录入客户表": "Masukkan produk & target; AI mengerahkan jendela untuk menemukan penulis dan pembeli",
+    "还没有可用于社媒开发浏览的指纹窗口，请先创建窗口或改用导入模式。": "Belum ada jendela tersedia. Buat jendela terlebih dahulu atau beralih ke Tautan / Impor.",
+    "还没有明确的潜在客户，可到「待核实」查看其他线索": "Belum ada prospek pasti—periksa kandidat lain di Perlu ditinjau",
+    "这些线索未自动录入。点开详情，可填写理由并确认录入。": "Prospek ini tidak ditambahkan otomatis. Buka detail untuk mengisi alasan dan konfirmasi.",
+    "追加线索": "Bukti ditambahkan",
+    "适合已有精确帖子、竞品主页、当前标签页或本地 CSV / JSON 记录时使用。": "Cocok bila sudah memiliki tautan postingan/profil spesifik, tab terbuka, atau file CSV/JSON.",
+    "选择开发方式": "Pilih mode pencarian",
+    "选择执行找客的浏览器窗口": "Pilih jendela browser untuk pencarian",
+    "高级设置（任务名称与自定义搜索词）": "Lanjutan (nama tugas & kata kunci khusus)",
+    "默认使用产品与目标客户描述": "Default menggunakan deskripsi produk & target pelanggan"
   },
   "tpl": [
     [
@@ -6765,6 +6847,38 @@
     [
       "并发上限 ${X}",
       "Maksimal ${1} bersamaan"
+    ],
+    [
+      "${X} 个窗口",
+      "${1} jendela"
+    ],
+    [
+      "并行 ${X} 窗",
+      "${1} jendela paralel"
+    ],
+    [
+      "目标 ${X} 位客户",
+      "Target ${1} pelanggan"
+    ],
+    [
+      "已选 ${X} 个窗口并行开发",
+      "${1} jendela dipilih paralel"
+    ],
+    [
+      "请勾选 1 至 ${X} 个窗口",
+      "Pilih 1 hingga ${1} jendela"
+    ],
+    [
+      "单次最多同时勾选 ${X} 个窗口",
+      "Maksimal ${1} jendela per tugas"
+    ],
+    [
+      "每次可添加 1 至 ${X} 个来源，多个链接按行计数",
+      "Tambahkan 1 hingga ${1} sumber per tugas (satu tautan per baris)"
+    ],
+    [
+      "单个任务最多 ${X} 个来源",
+      "Maksimal ${1} sumber per tugas"
     ]
   ]
 }

@@ -2166,7 +2166,7 @@
     "执行异常": "Errore di esecuzione",
     "执行异常：": "Errore di esecuzione:",
     "执行权限": "Permessi",
-    "执行窗口": "Execution Profile",
+    "执行窗口": "Finestre",
     "执行设置：自动分配非店铺小号轮换 · 自动滚屏 2 次 · 抓完休眠省内存": "Impostazioni: rotazione auto profili non negozio · scorrimento 2x · sospendi al termine",
     "执行通道": "Execution Channel",
     "扩展": "Estensioni",
@@ -5043,7 +5043,89 @@
     "评论详情": "Dettagli del commento",
     "任务设置": "Impostazioni attività",
     "当前筛选没有匹配的评论": "Nessun commento corrisponde ai filtri attuali",
-    "导出失败，请检查任务状态": "Esportazione non riuscita; controlla lo stato dell’attività"
+    "导出失败，请检查任务状态": "Esportazione non riuscita; controlla lo stato dell’attività",
+    "AI 将自动拆解搜索词并同时判断发帖人与评论区买家，按当前 API 配置计费。": "L’IA genera le ricerche e valuta sia gli autori dei post sia chi commenta; addebitato sulla tua API attuale.",
+    "AI 搜索词": "Ricerche IA",
+    "AI 自动找客": "Ricerca auto IA",
+    "AI 自动筛选潜在采购商与高意向评论录入客户表，含糊线索留给你核实。": "L’IA aggiunge buyer qualificati e commenti ad alta intenzione nella tabella clienti, lasciando i casi dubbi da verificare.",
+    "AI 识别出对方是高频消耗轴承的下游商家，自动收录建档。": "L’IA riconosce un’azienda che utilizza abitualmente cuscinetti e salva automaticamente il contatto.",
+    "什么样的人会进入客户表？": "Chi viene inserito nella tabella clienti?",
+    "仅发帖人": "Solo autori",
+    "仅发帖人与行业商家": "Solo autori e aziende",
+    "仅评论区": "Solo commenti",
+    "仅评论区买家": "Solo acquirenti nei commenti",
+    "例如：给我找一下需要轴承的商家；或我们做定制礼盒，寻找北美批发采购商和品牌方。": "Es.: Trova aziende che cercano cuscinetti, oppure grossisti di scatole regalo personalizzate.",
+    "全部线索": "Tutti i contatti",
+    "写明产品和目标客户，AI 自动派发多窗口搜索社媒发帖人与评论区，把潜在买家和证据存进客户表。": "Descrivi prodotto e clienti target: l’IA usa più finestre per cercare autori e commenti salvando i contatti con le prove.",
+    "分享我们电机维修厂日常更换深沟球轴承的流程…": "Condividiamo la nostra routine in officina motori per la sostituzione dei cuscinetti…",
+    "切换开发任务": "Cambia attività",
+    "加载更多证据": "Carica altre prove",
+    "勾选几个窗口就同时派几个窗口出去搜索刷帖；每个窗口可独立指定目标社媒平台。": "Le finestre selezionate operano in parallelo; ciascuna può puntare a una piattaforma diversa.",
+    "原帖 / 评论内容": "Post / Commento",
+    "去指定链接 / 导入": "Usa link / importa",
+    "发帖人": "Autore",
+    "发帖人 + 评论区": "Autori + Commenti",
+    "发帖人 + 评论区（推荐）": "Autori + Commenti (Consigliato)",
+    "发帖人本人就是直接采购方，带原帖链接录入客户表。": "L’autore del post è un acquirente diretto e viene salvato con il link originale.",
+    "发帖求购": "Post di acquisto",
+    "取消全选": "Deseleziona tutto",
+    "只问配送范围，尚未说明采购需求，留给你一键核实。": "Chiede solo la spedizione senza dettagli d’acquisto; lasciato per verifica rapida.",
+    "同时识别「发帖人」与「评论区买家」": "Identifica sia gli autori dei post sia gli acquirenti nei commenti",
+    "复制原文": "Copia testo originale",
+    "客户、原文或理由": "Contatto, testo o motivo",
+    "客户开发": "Ricerca clienti",
+    "尚未检测到模型配置，请先在 AI 中控设置模型和 API Key，或切换本地规则。": "Nessun modello configurato. Imposta modello e API Key in Controllo IA oppure usa le regole locali.",
+    "并行窗口上限": "Finestre in parallelo",
+    "开发规模": "Portata ricerca",
+    "开始开发": "Avvia ricerca",
+    "当前筛选没有匹配的线索": "Nessun contatto corrisponde ai filtri attuali",
+    "快速扫描": "Scansione rapida",
+    "指定来源或导入": "Fonti specifiche o importa",
+    "指定链接 / 导入": "Link / Importa",
+    "按当前筛选导出，每条证据一行": "Esporta i risultati filtrati, una prova per riga",
+    "搜索客户、原文和理由": "Cerca contatti, testi e motivi",
+    "新建客户开发任务": "Nuova attività di ricerca clienti",
+    "本地规则仅按显性采购/询价词匹配，识别下游商家画像建议开启 AI 模型。不会调用模型 API。": "Le regole locali rilevano solo parole d’acquisto esplicite; attiva l’IA per profili aziendali. Nessuna chiamata API.",
+    "本次命中的潜在客户已自动同步到客户表。点「详情」核对原帖或原评，导出时每条证据一行。": "I contatti trovati sono già sincronizzati nella tabella clienti. Clicca Dettagli per verificare; il CSV esporta una riga per prova.",
+    "本次客户开发任务": "Attività di ricerca corrente",
+    "本次客户开发结果": "Risultati ricerca clienti",
+    "查找对象": "Target",
+    "查看原帖": "Vedi post originale",
+    "标准平衡": "Bilanciato",
+    "核对原文后，填写对方想购买什么、为什么值得联系。": "Dopo aver verificato il testo, indica cosa vuole acquistare e perché contattarlo.",
+    "正在多窗口自动搜索并筛选潜在客户，结果会陆续显示": "Ricerca e filtro in corso su più finestre; i risultati appariranno progressivamente",
+    "没有已忽略的记录": "Nessun elemento ignorato",
+    "没有需要核实的线索": "Nessun contatto da verificare",
+    "浏览节奏": "Ritmo di navigazione",
+    "深度扫帖（最多 100 帖）": "Scansione profonda (fino a 100 post)",
+    "潜在商家": "Azienda target",
+    "潜在客户": "Potenziale cliente",
+    "留空由 AI 自动拆词；多词用逗号分隔": "Lascia vuoto per i termini automatici IA; separa più termini con virgole",
+    "目标 10 位客户（最多刷 20 帖）": "Obiettivo: 10 contatti (fino a 20 post)",
+    "目标 20 位客户（最多刷 40 帖）": "Obiettivo: 20 contatti (fino a 40 post)",
+    "目标 50 位客户（最多刷 80 帖）": "Obiettivo: 50 contatti (fino a 80 post)",
+    "稳健拟人": "Cauto",
+    "稳健拟人（防风控）": "Cauto (anti-blocco)",
+    "筛选开发结果": "Filtra risultati",
+    "筛选线索类型": "Filtra per tipo di fonte",
+    "线索数": "Elementi",
+    "线索详情": "Dettagli contatto",
+    "自定义搜索词（选填）": "Termini di ricerca personalizzati (opzionale)",
+    "证据": "Prova",
+    "评论区": "Commento",
+    "请先填写产品和目标客户，AI 才能为你自动搜索开发": "Inserisci prodotto e clienti target affinché l’IA possa cercare automaticamente",
+    "请至少勾选 1 个执行窗口": "Seleziona almeno 1 finestra",
+    "车间 CNC 主轴坏了，急求靠谱的精密轴承供货商。": "Il nostro mandrino CNC si è guastato: cerchiamo con urgenza un fornitore affidabile di cuscinetti di precisione.",
+    "输入产品和目标客户，AI 派发多窗口自动搜索发帖人与评论区买家并录入客户表": "Inserisci prodotto e target: l’IA cerca autori e acquirenti su più finestre",
+    "还没有可用于社媒开发浏览的指纹窗口，请先创建窗口或改用导入模式。": "Nessuna finestra disponibile. Crea prima una finestra o passa a Link / Importa.",
+    "还没有明确的潜在客户，可到「待核实」查看其他线索": "Nessun contatto confermato ancora: controlla altri candidati in Da verificare",
+    "这些线索未自动录入。点开详情，可填写理由并确认录入。": "Questi contatti non sono stati aggiunti automaticamente. Apri i dettagli per inserire il motivo e confermare.",
+    "追加线索": "Prove aggiunte",
+    "适合已有精确帖子、竞品主页、当前标签页或本地 CSV / JSON 记录时使用。": "Ideale quando hai già link precisi di post/profili, una scheda aperta o file CSV/JSON.",
+    "选择开发方式": "Scegli modalità di ricerca",
+    "选择执行找客的浏览器窗口": "Seleziona le finestre del browser per la ricerca",
+    "高级设置（任务名称与自定义搜索词）": "Avanzate (nome attività e termini personalizzati)",
+    "默认使用产品与目标客户描述": "Usa di default la descrizione di prodotto e target"
   },
   "tpl": [
     [
@@ -6765,6 +6847,38 @@
     [
       "并发上限 ${X}",
       "Fino a ${1} in parallelo"
+    ],
+    [
+      "${X} 个窗口",
+      "${1} finestre"
+    ],
+    [
+      "并行 ${X} 窗",
+      "${1} in parallelo"
+    ],
+    [
+      "目标 ${X} 位客户",
+      "Obiettivo: ${1} contatti"
+    ],
+    [
+      "已选 ${X} 个窗口并行开发",
+      "${1} finestre in parallelo"
+    ],
+    [
+      "请勾选 1 至 ${X} 个窗口",
+      "Seleziona da 1 a ${1} finestre"
+    ],
+    [
+      "单次最多同时勾选 ${X} 个窗口",
+      "Puoi selezionare fino a ${1} finestre per attività"
+    ],
+    [
+      "每次可添加 1 至 ${X} 个来源，多个链接按行计数",
+      "Aggiungi da 1 a ${1} fonti per attività (un link per riga)"
+    ],
+    [
+      "单个任务最多 ${X} 个来源",
+      "Fino a ${1} fonti per attività"
     ]
   ]
 }

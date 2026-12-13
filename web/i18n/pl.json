@@ -2166,7 +2166,7 @@
     "执行异常": "Błąd wykonania",
     "执行异常：": "Błąd wykonania:",
     "执行权限": "Uprawnienia",
-    "执行窗口": "Execution Profile",
+    "执行窗口": "Okna",
     "执行设置：自动分配非店铺小号轮换 · 自动滚屏 2 次 · 抓完休眠省内存": "Ustawienia wykonania: auto-rotacja kont spoza sklepów · auto-przewijanie 2× · uśpij po zakończeniu",
     "执行通道": "Execution Channel",
     "扩展": "Rozszerzenia",
@@ -5043,7 +5043,89 @@
     "评论详情": "Szczegóły komentarza",
     "任务设置": "Ustawienia zadania",
     "当前筛选没有匹配的评论": "Brak komentarzy pasujących do bieżących filtrów",
-    "导出失败，请检查任务状态": "Eksport nie powiódł się; sprawdź stan zadania"
+    "导出失败，请检查任务状态": "Eksport nie powiódł się; sprawdź stan zadania",
+    "AI 将自动拆解搜索词并同时判断发帖人与评论区买家，按当前 API 配置计费。": "AI dobiera zapytania i ocenia zarówno autorów postów, jak i komentujących; rozliczenie wg obecnego API.",
+    "AI 搜索词": "Zapytania AI",
+    "AI 自动找客": "Autoposzukiwanie AI",
+    "AI 自动筛选潜在采购商与高意向评论录入客户表，含糊线索留给你核实。": "AI dodaje potencjalnych kupców i trafne komentarze do tabeli klientów, a niejasne tropy zostawia do weryfikacji.",
+    "AI 识别出对方是高频消耗轴承的下游商家，自动收录建档。": "AI rozpoznaje firmę regularnie zużywającą łożyska i automatycznie zapisuje kontakt.",
+    "什么样的人会进入客户表？": "Kto trafia do tabeli klientów?",
+    "仅发帖人": "Tylko autorzy",
+    "仅发帖人与行业商家": "Tylko autorzy i firmy",
+    "仅评论区": "Tylko komentarze",
+    "仅评论区买家": "Tylko kupujący w komentarzach",
+    "例如：给我找一下需要轴承的商家；或我们做定制礼盒，寻找北美批发采购商和品牌方。": "Np. znajdź firmy potrzebujące łożysk albo hurtowych odbiorców pudełek prezentowych.",
+    "全部线索": "Wszystkie tropy",
+    "写明产品和目标客户，AI 自动派发多窗口搜索社媒发帖人与评论区，把潜在买家和证据存进客户表。": "Opisz produkt i klientów docelowych — AI uruchomi wiele okien, przeskanuje autorów i komentarze oraz zapisze kontakty z dowodami.",
+    "分享我们电机维修厂日常更换深沟球轴承的流程…": "Pokazujemy codzienną wymianę łożysk kulkowych w naszym warsztacie naprawy silników…",
+    "切换开发任务": "Przełącz zadanie",
+    "加载更多证据": "Wczytaj więcej dowodów",
+    "勾选几个窗口就同时派几个窗口出去搜索刷帖；每个窗口可独立指定目标社媒平台。": "Zaznaczone okna pracują równolegle; każde może obsługiwać inną platformę.",
+    "原帖 / 评论内容": "Post / Komentarz",
+    "去指定链接 / 导入": "Użyj linków / importu",
+    "发帖人": "Autor",
+    "发帖人 + 评论区": "Autorzy + Komentarze",
+    "发帖人 + 评论区（推荐）": "Autorzy + Komentarze (Zalecane)",
+    "发帖人本人就是直接采购方，带原帖链接录入客户表。": "Autor posta sam szuka dostawcy i trafia do tabeli z linkiem do wpisu.",
+    "发帖求购": "Post zakupowy",
+    "取消全选": "Odznacz wszystko",
+    "只问配送范围，尚未说明采购需求，留给你一键核实。": "Pyta wyłącznie o wysyłkę bez deklaracji zakupu — pozostawiono do weryfikacji.",
+    "同时识别「发帖人」与「评论区买家」": "Wykrywa zarówno autorów postów, jak i kupujących w komentarzach",
+    "复制原文": "Kopiuj oryginał",
+    "客户、原文或理由": "Klient, tekst lub powód",
+    "客户开发": "Pozyskiwanie klientów",
+    "尚未检测到模型配置，请先在 AI 中控设置模型和 API Key，或切换本地规则。": "Brak skonfigurowanego modelu. Ustaw model i klucz API w Centrum AI lub przełącz na reguły lokalne.",
+    "并行窗口上限": "Limit równoległych okien",
+    "开发规模": "Skala wyszukiwania",
+    "开始开发": "Rozpocznij szukanie",
+    "当前筛选没有匹配的线索": "Brak tropów pasujących do bieżących filtrów",
+    "快速扫描": "Szybkie skanowanie",
+    "指定来源或导入": "Wskaż źródła lub importuj",
+    "指定链接 / 导入": "Linki / Import",
+    "按当前筛选导出，每条证据一行": "Eksportuj bieżące wyniki, jeden dowód w wierszu",
+    "搜索客户、原文和理由": "Szukaj klientów, treści i powodów",
+    "新建客户开发任务": "Nowe zadanie pozyskiwania",
+    "本地规则仅按显性采购/询价词匹配，识别下游商家画像建议开启 AI 模型。不会调用模型 API。": "Reguły lokalne wykrywają tylko jawne słowa zakupowe; do profili firm włącz AI. Brak wywołań API.",
+    "本次命中的潜在客户已自动同步到客户表。点「详情」核对原帖或原评，导出时每条证据一行。": "Znalezieni klienci zostali zsynchronizowani z tabelą klientów. Kliknij Szczegóły, by zweryfikować dowody; CSV zapisuje jeden dowód w wierszu.",
+    "本次客户开发任务": "Bieżące zadanie pozyskiwania",
+    "本次客户开发结果": "Wyniki pozyskiwania",
+    "查找对象": "Cel skanowania",
+    "查看原帖": "Zobacz oryginalny post",
+    "标准平衡": "Zrównoważony",
+    "核对原文后，填写对方想购买什么、为什么值得联系。": "Po sprawdzeniu treści wpisz, czego szuka rozmówca i dlaczego warto się skontaktować.",
+    "正在多窗口自动搜索并筛选潜在客户，结果会陆续显示": "Trwa równoległe wyszukiwanie i selekcja — wyniki będą pojawiać się na bieżąco",
+    "没有已忽略的记录": "Brak zignorowanych wpisów",
+    "没有需要核实的线索": "Brak tropów do weryfikacji",
+    "浏览节奏": "Tempo przeglądania",
+    "深度扫帖（最多 100 帖）": "Głębokie skanowanie (do 100 postów)",
+    "潜在商家": "Potencjalna firma",
+    "潜在客户": "Potencjalny klient",
+    "留空由 AI 自动拆词；多词用逗号分隔": "Zostaw puste, by AI dobrało słowa; własne rozdziel przecinkami",
+    "目标 10 位客户（最多刷 20 帖）": "Cel: 10 klientów (do 20 postów)",
+    "目标 20 位客户（最多刷 40 帖）": "Cel: 20 klientów (do 40 postów)",
+    "目标 50 位客户（最多刷 80 帖）": "Cel: 50 klientów (do 80 postów)",
+    "稳健拟人": "Ostrożny",
+    "稳健拟人（防风控）": "Ostrożny (ochrona konta)",
+    "筛选开发结果": "Filtruj wyniki",
+    "筛选线索类型": "Filtruj wg typu źródła",
+    "线索数": "Wpisy",
+    "线索详情": "Szczegóły tropu",
+    "自定义搜索词（选填）": "Własne zapytania (opcjonalnie)",
+    "证据": "Dowód",
+    "评论区": "Komentarz",
+    "请先填写产品和目标客户，AI 才能为你自动搜索开发": "Podaj produkt i grupę docelową, aby AI mogło rozpocząć automatyczne szukanie",
+    "请至少勾选 1 个执行窗口": "Zaznacz co najmniej 1 okno",
+    "车间 CNC 主轴坏了，急求靠谱的精密轴承供货商。": "Wrzeciono CNC uległo awarii — pilnie szukamy rzetelnego dostawcy łożysk precyzyjnych.",
+    "输入产品和目标客户，AI 派发多窗口自动搜索发帖人与评论区买家并录入客户表": "Podaj produkt i cel — AI przeszuka autorów i komentujących w wielu oknach",
+    "还没有可用于社媒开发浏览的指纹窗口，请先创建窗口或改用导入模式。": "Brak dostępnych okien. Najpierw utwórz okno lub przełącz na Linki / Import.",
+    "还没有明确的潜在客户，可到「待核实」查看其他线索": "Brak potwierdzonych klientów — sprawdź pozostałe tropy w Do weryfikacji",
+    "这些线索未自动录入。点开详情，可填写理由并确认录入。": "Te tropy nie zostały dodane automatycznie. Otwórz szczegóły, wpisz powód i zatwierdź.",
+    "追加线索": "Dodane dowody",
+    "适合已有精确帖子、竞品主页、当前标签页或本地 CSV / JSON 记录时使用。": "Najlepsze, gdy masz już dokładne linki do postów/profili, otwartą kartę lub pliki CSV/JSON.",
+    "选择开发方式": "Wybierz tryb szukania",
+    "选择执行找客的浏览器窗口": "Wybierz okna przeglądarki do wyszukiwania",
+    "高级设置（任务名称与自定义搜索词）": "Zaawansowane (nazwa zadania i własne zapytania)",
+    "默认使用产品与目标客户描述": "Domyślnie używa opisu produktu i klientów"
   },
   "tpl": [
     [
@@ -6765,6 +6847,38 @@
     [
       "并发上限 ${X}",
       "Do ${1} równolegle"
+    ],
+    [
+      "${X} 个窗口",
+      "${1} okien"
+    ],
+    [
+      "并行 ${X} 窗",
+      "${1} równolegle"
+    ],
+    [
+      "目标 ${X} 位客户",
+      "Cel: ${1} klientów"
+    ],
+    [
+      "已选 ${X} 个窗口并行开发",
+      "Wybrano ${1} okien równolegle"
+    ],
+    [
+      "请勾选 1 至 ${X} 个窗口",
+      "Zaznacz od 1 do ${1} okien"
+    ],
+    [
+      "单次最多同时勾选 ${X} 个窗口",
+      "Można zaznaczyć maksymalnie ${1} okien"
+    ],
+    [
+      "每次可添加 1 至 ${X} 个来源，多个链接按行计数",
+      "Dodaj od 1 do ${1} źródeł (jeden link na wiersz)"
+    ],
+    [
+      "单个任务最多 ${X} 个来源",
+      "Do ${1} źródeł na zadanie"
     ]
   ]
 }

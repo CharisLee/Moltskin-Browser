@@ -158,11 +158,16 @@ def normalize(raw: dict, *, channel="", source_url="", context="", profile_id=""
     if permalink and channel in HOSTS and platform(permalink) != channel:
         permalink = ""
     posted_at = text(raw, "posted_at", "published_at", "timestamp", "评论时间", limit=64)
+    raw_kind = text(raw, "item_type", "来源类型", limit=32).lower()
+    item_type = "post_author" if raw_kind in ("post_author", "author", "post", "发帖人", "帖子作者") else "comment"
     normalized = " ".join(body.split())
     context = (context or text(raw, "context", "post_title", "title", "作品标题", "原帖摘要", limit=600))[:600]
     # Display names are evidence, never a cross-comment customer identity.
     scope = canonical(post) or text(raw, "post_id", "source_ref", "作品ID") or context[:160]
-    key = _digest([channel, scope, account or name, comment_id, normalized])
+    key_parts = [channel, scope, account or name, comment_id, normalized]
+    if item_type == "post_author":
+        key_parts = ["post_author", *key_parts]
+    key = _digest(key_parts)
     # Preserve explicitly supplied contact fields on import. Do not infer them
     # from a public comment or ask the classifier to fill missing details.
     extras = {k: v for k, label in CONTACT_COLUMNS.items() if (v := text(raw, k, label, limit=200))}
@@ -170,6 +175,7 @@ def normalize(raw: dict, *, channel="", source_url="", context="", profile_id=""
         **extras,
         "key": key, "account": account, "channel": channel, "name": name or handle or uid,
         "handle": handle[:100], "author_id": uid, "profile_url": home, "text": body,
+        "item_type": item_type,
         "comment_id": comment_id, "comment_url": permalink, "source_url": post, "posted_at": posted_at,
         "context": context,
         "profile_id": profile_id,

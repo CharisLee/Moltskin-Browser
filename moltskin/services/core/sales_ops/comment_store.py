@@ -23,6 +23,8 @@ def ensure_tables(conn):
         CREATE TABLE IF NOT EXISTS sales_comment_jobs(
             id TEXT PRIMARY KEY, name TEXT NOT NULL, brief TEXT NOT NULL, mode TEXT NOT NULL,
             parallel INTEGER NOT NULL, per_post INTEGER NOT NULL, post_limit INTEGER NOT NULL,
+            scope TEXT NOT NULL DEFAULT 'both', pace TEXT NOT NULL DEFAULT 'standard',
+            target_leads INTEGER NOT NULL DEFAULT 0, planned_queries TEXT NOT NULL DEFAULT '[]',
             profile_ids TEXT NOT NULL, scoped INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL,
             created_at TEXT NOT NULL, updated_at TEXT NOT NULL)
     """)
@@ -46,8 +48,16 @@ def ensure_tables(conn):
             effect TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, inference_key TEXT NOT NULL DEFAULT '',
             UNIQUE(job_id,fingerprint))
     """)
-    if "scoped" not in {row[1] for row in conn.execute("PRAGMA table_info(sales_comment_jobs)")}:
-        conn.execute("ALTER TABLE sales_comment_jobs ADD COLUMN scoped INTEGER NOT NULL DEFAULT 0")
+    job_cols = {row[1] for row in conn.execute("PRAGMA table_info(sales_comment_jobs)")}
+    for col, ddl in (
+        ("scoped", "INTEGER NOT NULL DEFAULT 0"),
+        ("scope", "TEXT NOT NULL DEFAULT 'both'"),
+        ("pace", "TEXT NOT NULL DEFAULT 'standard'"),
+        ("target_leads", "INTEGER NOT NULL DEFAULT 0"),
+        ("planned_queries", "TEXT NOT NULL DEFAULT '[]'"),
+    ):
+        if col not in job_cols:
+            conn.execute(f"ALTER TABLE sales_comment_jobs ADD COLUMN {col} {ddl}")
     if "inference_key" not in {row[1] for row in conn.execute("PRAGMA table_info(sales_comment_items)")}:
         conn.execute("ALTER TABLE sales_comment_items ADD COLUMN inference_key TEXT NOT NULL DEFAULT ''")
     conn.execute("""CREATE INDEX IF NOT EXISTS sales_comments_inference
@@ -59,13 +69,35 @@ def ensure_tables(conn):
         conn.execute(f"CREATE INDEX IF NOT EXISTS sales_comments_{name} ON sales_comment_items({columns})")
 
 
-def new_job(conn, *, name, brief, mode, parallel, per_post, post_limit, sources, profile_ids, scoped=False):
+def new_job(
+    conn,
+    *,
+    name,
+    brief,
+    mode,
+    parallel,
+    per_post,
+    post_limit,
+    sources,
+    profile_ids,
+    scoped=False,
+    scope="both",
+    pace="standard",
+    target_leads=0,
+    planned_queries=(),
+):
     jid = "cj_" + uuid4().hex[:16]
     now = db.now()
     conn.execute("""
-        INSERT INTO sales_comment_jobs(id,name,brief,mode,parallel,per_post,post_limit,profile_ids,scoped,status,created_at,updated_at)
-        VALUES(?,?,?,?,?,?,?,?,?,'running',?,?)
-    """, (jid, name, brief, mode, parallel, per_post, post_limit, encode(sorted(profile_ids)), scoped, now, now))
+        INSERT INTO sales_comment_jobs(
+            id,name,brief,mode,parallel,per_post,post_limit,scope,pace,target_leads,planned_queries,
+            profile_ids,scoped,status,created_at,updated_at
+        )
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'running',?,?)
+    """, (
+        jid, name, brief, mode, parallel, per_post, post_limit, scope, pace, int(target_leads or 0),
+        encode(list(planned_queries or ())), encode(sorted(profile_ids)), scoped, now, now,
+    ))
     for spec, records in sources:
         source_id = add_source(conn, jid, spec)
         if records is not None:
@@ -179,18 +211,22 @@ class LeadWriter:
         conn = self.conn
         pid = r["profile_id"]
         now = db.now()
+        is_author = r.get("item_type") == "post_author"
         summary = f"【{decision.intent}】{decision.reason}"
         source = r["comment_url"] or r["source_url"]
-        content = f"{summary}\n评论原文　{r['text']}"
+        body_label = "原帖内容" if is_author else "评论原文"
+        content = f"{summary}\n{body_label}　{r['text']}"
         if source:
             content += f"\n来源　{source}"
         if lead_id is None:
+            tags = ["客户开发", "发帖人", decision.intent] if is_author else ["评论区找客", decision.intent]
             lead_id = store._insert_lead(conn, {
                 **{k: r[k] for k in CONTACT_COLUMNS if k in r},
                 "name": r["name"], "channel": r["channel"], "social_handle": r["handle"],
-                "profile_url": r["profile_url"], "source_type": "comment", "source_ref": source,
+                "profile_url": r["profile_url"], "source_type": "post_author" if is_author else "comment",
+                "source_ref": source,
                 "profile_id": pid, "stage": "to_contact", "intent_tier": tier or "A",
-                "tags": ["评论区找客", decision.intent], "signal_reasons": [decision.reason],
+                "tags": tags, "signal_reasons": [decision.reason],
                 "notes": content[:2000],
             })
             if r["channel"] in self._by_channel:
@@ -201,7 +237,11 @@ class LeadWriter:
             # manual notes, customer stage, binding and send/reply timestamps intact.
             conn.execute("UPDATE sales_leads SET updated_at=? WHERE id=?", (now, lead_id))
         meta = {k: r[k] for k in ("key", "comment_id", "posted_at", "source_url", "comment_url")}
-        meta.update(source="sales_comment", intent=decision.intent, reason=decision.reason)
+        meta.update(
+            source="sales_post_author" if is_author else "sales_comment",
+            item_type="post_author" if is_author else "comment",
+            intent=decision.intent, reason=decision.reason,
+        )
         conn.execute("""
             INSERT INTO sales_activities(id,lead_id,kind,direction,content,profile_id,meta_json,created_at)
             VALUES(?,?,'note','internal',?,?,?,?)
@@ -294,6 +334,10 @@ def describe(jid):
         job = get_job(conn, jid)
         job.pop("profile_ids")
         job.pop("scoped")
+        try:
+            job["planned_queries"] = json.loads(job.get("planned_queries") or "[]")
+        except (TypeError, ValueError):
+            job["planned_queries"] = []
         sources = conn.execute("""
             SELECT s.id,s.kind,s.title,s.profile_id,s.status,s.seen,s.duplicates,s.error,s.attempts,s.spec,
                 COUNT(i.id) AS total,COUNT(CASE WHEN i.state!='pending' THEN 1 END) AS analyzed
@@ -323,13 +367,14 @@ def _serialize(row):
     item = json.loads(row["raw"])
     item.pop("key", None)
     item.pop("account", None)
+    item.setdefault("item_type", "comment")
     for k in ("id", "state", "intent", "reason", "engine", "effect", "lead_id", "created_at", "count"):
         if k in row.keys():
             item[k] = row[k]
     return item
 
 
-def _filter(jid, state, q="", channel="", intent="", lead_id=""):
+def _filter(jid, state, q="", channel="", intent="", lead_id="", item_type=""):
     if state not in ("accepted", "review", "ignored"):
         raise ValueError("筛选状态无效")
     conditions, params = ["job_id=?", "state=?"], [jid, state]
@@ -337,6 +382,9 @@ def _filter(jid, state, q="", channel="", intent="", lead_id=""):
         if value:
             conditions.append(name + "=?")
             params.append(value)
+    if item_type in ("post_author", "comment"):
+        conditions.append("COALESCE(json_extract(raw,'$.item_type'),'comment')=?")
+        params.append(item_type)
     if q.strip():
         conditions.append("""instr(lower(
             json_extract(raw,'$.name') || ' ' || json_extract(raw,'$.handle') || ' ' ||
@@ -365,7 +413,8 @@ def results(jid, state="accepted", *, page=1, limit=40, **filters):
 def export_csv(jid, state="accepted", **filters):
     where, params = _filter(jid, state, **filters)
     columns = {
-        "lead_id": "客户ID", "channel": "平台", "name": "评论用户", "handle": "账号", "author_id": "用户ID",
+        "lead_id": "客户ID", "channel": "平台", "item_type_label": "来源类型",
+        "name": "评论用户", "handle": "账号", "author_id": "用户ID",
         "profile_url": "用户主页", "text": "评论原文", "intent": "意向类型", "reason": "判断理由",
         "source_url": "原帖", "comment_url": "评论链接", "comment_id": "评论ID", "posted_at": "评论时间",
         "context": "原帖摘要", "profile_id": "窗口ID", "created_at": "发现时间", "engine": "判断方式",
@@ -378,6 +427,7 @@ def export_csv(jid, state="accepted", **filters):
     with db.session() as conn:
         for row in conn.execute(f"SELECT * FROM sales_comment_items WHERE {where} ORDER BY id", params):
             item = _serialize(row)
+            item["item_type_label"] = "发帖人" if item.get("item_type") == "post_author" else "评论区"
             cells = [str(item.get(k) or "") for k in columns]
             writer.writerow(["'" + value if value.lstrip().startswith(("=", "+", "-", "@")) else value for value in cells])
     return buffer.getvalue()

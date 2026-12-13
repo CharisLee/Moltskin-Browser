@@ -7,9 +7,9 @@ import json
 # permitted on a task-owned tab are scrolling and expanding a comment list.
 # On an existing tab both are disabled. No access to cookies or page scripts.
 _READ = r"""
-({platform, discover, advance, first, limit, hosts, expected}) => {
+({platform, discover, advance, first, limit, hosts, expected, include_author, include_comments}) => {
   const url = location.href;
-  const out = {url, title: '', items: [], links: [], ready: document.readyState !== 'loading'};
+  const out = {url, title: '', items: [], links: [], post_author: null, ready: document.readyState !== 'loading'};
   if (location.protocol !== 'https:' || !hosts.includes(location.hostname)) return out;
   // Before any scroll or expansion, ensure the tab is still showing this work.
   if (advance && expected) {
@@ -60,7 +60,7 @@ _READ = r"""
     };
     const seen = new Set();
     const add = (url, title) => {
-      if (!url || seen.has(url) || seen.size >= 100) return;
+      if (!url || seen.has(url) || seen.size >= 200) return;
       seen.add(url);
       out.links.push({url, title: title.slice(0, 100)});
     };
@@ -76,6 +76,70 @@ _READ = r"""
     if (out.links.length < limit) scroll(document.querySelector(selectors[platform]));
     return out;
   }
+  if (include_author) {
+    const authorDefs = {
+      linkedin: [
+        '.update-components-actor a[href*="/in/"],.update-components-actor a[href*="/company/"],.feed-shared-actor a[href*="/in/"],.feed-shared-actor a[href*="/company/"]',
+        '.update-components-actor__name,.feed-shared-actor__name,.update-components-actor__title',
+        '.update-components-actor__description,.feed-shared-actor__description',
+        '.feed-shared-update-v2__description,.update-components-update-v2__commentary'
+      ],
+      douyin: [
+        '[data-e2e="detail-video-info"] a[href*="/user/"],[data-e2e="video-author"] a[href*="/user/"],.author-info a[href*="/user/"]',
+        '[data-e2e="user-info-nickname"],[data-e2e="video-author-name"],[data-e2e="detail-video-info"] a[href*="/user/"]',
+        '[data-e2e="user-info-desc"]',
+        '[data-e2e="video-desc"],[data-e2e="detail-video-info"] h1'
+      ],
+      tiktok: [
+        '[data-e2e="browse-username"] a[href*="/@"],[data-e2e="video-author-uniqueid"] a[href*="/@"],a[data-e2e="video-author-avatar"]',
+        '[data-e2e="browse-username"],[data-e2e="video-author-nickname"],[data-e2e="video-author-uniqueid"]',
+        '',
+        '[data-e2e="browse-video-desc"],[data-e2e="video-desc"]'
+      ],
+      instagram: [
+        'article header a[href^="/"]:not([href*="/p/"]):not([href*="/reel/"])',
+        'article header a[href^="/"]:not([href*="/p/"]):not([href*="/reel/"])',
+        '',
+        'article h1,article ul li:first-child span[dir="auto"]'
+      ],
+      youtube: [
+        'ytd-video-owner-renderer a[href^="/@"],ytd-video-owner-renderer a[href^="/channel/"],#owner #channel-name a',
+        '#owner #channel-name a,#owner #channel-name',
+        '',
+        'ytd-watch-metadata h1,#description-inline-expander'
+      ]
+    };
+    const [aLinkSel, aNameSel, aBioSel, aBodySel] = authorDefs[platform] || [];
+    const pickOut = sel => sel ? [...document.querySelectorAll(sel)].find(n =>
+      visible(n) && !n.closest('[data-e2e="comment-item"],[data-e2e="comment-reply-item"],.comments-comment-item,.comments-comment-entity,ytd-comment-renderer,ytd-comment-view-model')
+    ) : null;
+    const aLink = pickOut(aLinkSel);
+    const aNameEl = pickOut(aNameSel);
+    const aBioEl = pickOut(aBioSel);
+    const aBodyEl = pickOut(aBodySel);
+    let aName = (txt(aNameEl) || txt(aLink) || '').split('\n')[0].trim();
+    let aUrl = href(aLink);
+    if (!aName && platform === 'tiktok' && aBodyEl) {
+      const m = location.pathname.match(/^\/(@[^/]+)\/(?:video|photo)\//);
+      if (m) {
+        aName = m[1];
+        aUrl = location.origin + '/' + m[1];
+      }
+    }
+    const postText = (txt(aBodyEl) || '').trim();
+    const bio = txt(aBioEl).slice(0, 200);
+    const fullText = (bio ? `${bio} | ${postText}` : postText).slice(0, 8000);
+    if (aName && fullText) {
+      const timeEl = pickOut('article time,time');
+      out.post_author = {
+        author: aName.slice(0, 120),
+        profile_url: aUrl,
+        text: fullText,
+        posted_at: timeEl?.getAttribute('datetime') || txt(timeEl),
+      };
+    }
+  }
+  if (!include_comments) return out;
   const definitions = {
     linkedin: [
       '.comments-comment-entity,.comments-comment-item,[data-urn^="urn:li:comment:"]',
@@ -171,11 +235,12 @@ _READ = r"""
 """
 
 
-def expression(*, channel, discover, advance, first, limit, expected=""):
+def expression(*, channel, discover, advance, first, limit, expected="", include_author=True, include_comments=True):
     from .comment_data import HOSTS
 
     options = {
         "platform": channel, "discover": discover, "advance": advance,
         "first": first, "limit": limit, "hosts": HOSTS[channel], "expected": expected,
+        "include_author": bool(include_author), "include_comments": bool(include_comments),
     }
     return "(" + _READ + ")(" + json.dumps(options) + ")"

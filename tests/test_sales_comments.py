@@ -609,3 +609,145 @@ def test_memory_governor_atomic_lease_never_drops_other_owner():
         assert pid not in memory_governor.active_leases_snapshot()
     finally:
         memory_governor.release_lease(pid)
+
+
+def test_auto_multi_window_query_planner_and_post_author_discovery(client, monkeypatch):
+    tk_a = profile(client, "TikTok 拓客A")
+    tk_b = profile(client, "TikTok 拓客B")
+    dy_a = profile(client, "抖音 拓客A")
+    target = {"protocol": "openai", "base_url": "https://stub.invalid", "model": "planner-v1", "api_key": "fake"}
+    monkeypatch.setattr(agent_providers, "resolve_model_target", lambda: target)
+
+    def fake_llm(system, content, **kwargs):
+        data_in = json.loads(content)
+        if "platforms" in data_in:
+            return json.dumps({
+                "queries": {
+                    "tiktok": ["industrial bearings wholesale", "CNC spindle bearing repair", "bearing supplier needed"],
+                    "douyin": ["工业轴承采购", "电机维修换轴承"],
+                }
+            }), "stub"
+        out = []
+        for item in data_in["comments"]:
+            if item.get("kind") == "post_author" and "维修厂" in item["comment"]:
+                out.append({"id": item["id"], "state": "accepted", "intent": "潜在商家", "reason": "电机维修厂高频消耗轴承。"})
+            elif item.get("kind") == "post_author" and "厂家直销" in item["comment"]:
+                out.append({"id": item["id"], "state": "ignored", "intent": "供方推广", "reason": "上游轴承厂家自卖广告。"})
+            else:
+                out.append({"id": item["id"], "state": "accepted", "intent": "询价", "reason": "评论区明确询价。"})
+        return json.dumps({"items": out}), "stub"
+
+    monkeypatch.setattr(intent.assist, "_call_active_llm", fake_llm)
+
+    def fake_collect(spec, limit, stopped):
+        if spec["kind"] == "keyword":
+            base_url = "https://www.douyin.com/video/9001" if spec["channel"] == "douyin" else f"https://www.tiktok.com/@shop/video/{abs(hash(spec['title'])) % 99999}"
+            return [{"kind": "post", "channel": spec["channel"], "profile_id": spec["profile_id"], "url": base_url, "title": spec["title"], "scope": spec["scope"], "pace": spec["pace"]}], spec["title"]
+        if spec["channel"] == "douyin":
+            return [
+                data.normalize({"author": "华东电机维修厂", "text": "电机维修厂日常更换深沟球轴承流程", "item_type": "post_author"}, channel="douyin", source_url=spec["url"], profile_id=spec["profile_id"]),
+                data.normalize({"author": "老王采购", "text": "6205 轴承 1000 套怎么卖？"}, channel="douyin", source_url=spec["url"], profile_id=spec["profile_id"]),
+            ], "抖音视频"
+        return [
+            data.normalize({"author": "PrecisionBuyer", "text": "Looking for industrial bearing supplier 500 pcs", "item_type": "post_author"}, channel="tiktok", source_url=spec["url"], profile_id=spec["profile_id"]),
+        ], "TikTok Post"
+
+    monkeypatch.setattr(sources, "collect", fake_collect)
+
+    resp = client.post(JOBS, json={
+        "brief": "给我找一下需要轴承的商家",
+        "mode": "ai",
+        "parallel": 3,
+        "scope": "both",
+        "pace": "fast",
+        "post_limit": 20,
+        "per_post": 30,
+        "sources": [
+            {"kind": "auto", "profile_id": tk_a, "channel": "tiktok"},
+            {"kind": "auto", "profile_id": tk_b, "channel": "tiktok"},
+            {"kind": "auto", "profile_id": dy_a, "channel": "douyin"},
+        ],
+    })
+    assert resp.status_code == 200, resp.text
+    path = JOBS + "/" + resp.json()["data"]["id"]
+    job = wait(client, path)
+    assert len(job["planned_queries"]) == 5
+    assert job["scope"] == "both" and job["pace"] == "fast"
+    # Verify round-robin spread across both TikTok windows
+    tk_profiles = {s["profile_id"] for s in job["sources"] if s["kind"] == "keyword" and s["channel"] == "tiktok"}
+    assert tk_profiles == {tk_a, tk_b}
+
+    authors = client.get(path + "/items", params={"item_type": "post_author"}).json()["data"]
+    comments = client.get(path + "/items", params={"item_type": "comment"}).json()["data"]
+    assert authors["total"] >= 2 and all(i["item_type"] == "post_author" for i in authors["items"])
+    assert comments["total"] == 1 and comments["items"][0]["item_type"] == "comment"
+
+    exported = client.get(path + "/export.csv", params={"item_type": "post_author"}).content.decode("utf-8-sig")
+    rows = list(csv.DictReader(io.StringIO(exported)))
+    assert rows and all(r["来源类型"] == "发帖人" for r in rows)
+    # Re-import exported post_author CSV under the same AI brief should deduplicate all rows as known
+    replay = wait(client, submit(client, {"kind": "import", "content": exported}, mode="ai", brief="给我找一下需要轴承的商家"))
+    assert replay["summary"]["created"] == 0 and replay["summary"]["known"] == len(rows)
+
+
+def test_target_leads_auto_stops_remaining_queued_sources(client, monkeypatch):
+    pid = profile(client, "目标停机窗")
+    visited = []
+
+    def fake_collect(spec, limit, stopped):
+        visited.append(spec["url"])
+        return [
+            data.normalize({"author": f"Buyer-{len(visited)}", "text": "这个怎么卖？要 500 套", "item_type": "post_author"},
+                           source_url=spec["url"], profile_id=pid),
+        ], "帖子"
+
+    monkeypatch.setattr(sources, "collect", fake_collect)
+    path = submit(
+        client,
+        *[{"kind": "url", "profile_id": pid, "url": URL + str(i)} for i in range(6)],
+        parallel=1,
+        target_leads=2,
+        pace="fast",
+    )
+    job = wait(client, path)
+    assert job["target_leads"] == 2
+    assert job["summary"]["accepted"] == 2
+    assert len(visited) == 2
+
+
+def test_post_author_dom_extraction_and_authors_only_scope(client, monkeypatch):
+    from moltskin.services.core.sales_ops import comment_dom
+
+    expr = comment_dom.expression(channel="tiktok", discover=False, advance=True, first=True, limit=20, include_author=True, include_comments=False)
+    assert "out.post_author" in expr and '"include_comments": false' in expr
+    pid = profile(client, "仅发帖人窗")
+    with db.session() as conn:
+        conn.execute("UPDATE profiles SET status='running' WHERE id=?", (pid,))
+    eval_calls = []
+
+    def fake_eval(path, script, target_id, isolated):
+        eval_calls.append(script)
+        return {
+            "target_id": target_id,
+            "result": {
+                "url": "https://www.tiktok.com/@cnc_shop/video/7400001",
+                "title": "CNC bearing change",
+                "post_author": {
+                    "author": "CNC Machine Shop",
+                    "profile_url": "https://www.tiktok.com/@cnc_shop",
+                    "text": "Urgently looking for 500 precision bearings wholesale",
+                },
+                "items": [{"author": "Commenter", "text": "How much?"}],
+            },
+        }
+
+    monkeypatch.setattr(sources.cdp, "new_page", lambda *a, **kw: {"target_id": "t9"})
+    monkeypatch.setattr(sources.cdp, "list_pages", lambda *a, **kw: [])
+    monkeypatch.setattr(sources.cdp, "evaluate", fake_eval)
+    rows, _ = sources.collect(
+        {"kind": "post", "profile_id": pid, "channel": "tiktok", "url": "https://www.tiktok.com/@cnc_shop/video/7400001", "scope": "authors", "pace": "fast"},
+        20,
+        lambda: False,
+    )
+    assert len(eval_calls) == 1
+    assert len(rows) == 1 and rows[0]["item_type"] == "post_author" and rows[0]["name"] == "CNC Machine Shop"

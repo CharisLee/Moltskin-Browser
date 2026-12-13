@@ -2166,7 +2166,7 @@
     "执行异常": "Çalıştırma hatası",
     "执行异常：": "Çalıştırma hatası:",
     "执行权限": "İzinler",
-    "执行窗口": "Execution Profile",
+    "执行窗口": "Pencereler",
     "执行设置：自动分配非店铺小号轮换 · 自动滚屏 2 次 · 抓完休眠省内存": "Çalıştırma ayarları: mağaza dışı yan hesapları otomatik döndür · 2x otomatik kaydır · bitince uyut",
     "执行通道": "Execution Channel",
     "扩展": "Uzantılar",
@@ -5043,7 +5043,89 @@
     "评论详情": "Yorum ayrıntıları",
     "任务设置": "Görev ayarları",
     "当前筛选没有匹配的评论": "Mevcut filtrelerle eşleşen yorum yok",
-    "导出失败，请检查任务状态": "Dışa aktarma başarısız oldu; görev durumunu kontrol edin"
+    "导出失败，请检查任务状态": "Dışa aktarma başarısız oldu; görev durumunu kontrol edin",
+    "AI 将自动拆解搜索词并同时判断发帖人与评论区买家，按当前 API 配置计费。": "YZ arama terimlerini oluşturur, hem gönderi sahiplerini hem yorumcuları değerlendirir; mevcut API üzerinden ücretlendirilir.",
+    "AI 搜索词": "YZ aramaları",
+    "AI 自动找客": "YZ otomatik keşif",
+    "AI 自动筛选潜在采购商与高意向评论录入客户表，含糊线索留给你核实。": "YZ nitelikli alıcıları ve yüksek niyetli yorumları müşteri tablosuna ekler, belirsiz adayları incelemeye bırakır.",
+    "AI 识别出对方是高频消耗轴承的下游商家，自动收录建档。": "YZ düzenli rulman tüketen bir işletme olduğunu belirler ve kaydı otomatik oluşturur.",
+    "什么样的人会进入客户表？": "Müşteri tablosuna kimler eklenir?",
+    "仅发帖人": "Yalnızca gönderi sahipleri",
+    "仅发帖人与行业商家": "Yalnızca gönderi sahipleri ve işletmeler",
+    "仅评论区": "Yalnızca yorumlar",
+    "仅评论区买家": "Yalnızca yorumdaki alıcılar",
+    "例如：给我找一下需要轴承的商家；或我们做定制礼盒，寻找北美批发采购商和品牌方。": "Örn: Rulman ihtiyacı olan işletmeleri veya özel hediye kutusu toptan alıcılarını bul.",
+    "全部线索": "Tüm adaylar",
+    "写明产品和目标客户，AI 自动派发多窗口搜索社媒发帖人与评论区，把潜在买家和证据存进客户表。": "Ürününüzü ve hedef müşteriyi yazın; YZ birden fazla pencereyle gönderi sahiplerini ve yorumları tarayıp kanıtıyla kaydeder.",
+    "分享我们电机维修厂日常更换深沟球轴承的流程…": "Motor tamir atölyemizde günlük rulman değişim sürecimizi paylaşıyoruz…",
+    "切换开发任务": "Görevi değiştir",
+    "加载更多证据": "Daha fazla kanıt yükle",
+    "勾选几个窗口就同时派几个窗口出去搜索刷帖；每个窗口可独立指定目标社媒平台。": "Seçilen pencereler paralel çalışır; her pencere için ayrı platform seçilebilir.",
+    "原帖 / 评论内容": "Gönderi / Yorum",
+    "去指定链接 / 导入": "Bağlantı / içe aktarmaya git",
+    "发帖人": "Gönderi sahibi",
+    "发帖人 + 评论区": "Yazarlar + Yorumlar",
+    "发帖人 + 评论区（推荐）": "Gönderi sahipleri + Yorumlar (Önerilen)",
+    "发帖人本人就是直接采购方，带原帖链接录入客户表。": "Gönderi sahibi doğrudan alıcıdır ve orijinal gönderi bağlantısıyla kaydedilir.",
+    "发帖求购": "Alım gönderisi",
+    "取消全选": "Seçimi kaldır",
+    "只问配送范围，尚未说明采购需求，留给你一键核实。": "Yalnızca kargo kapsamını soruyor, alım net değil; hızlı incelemeye bırakılır.",
+    "同时识别「发帖人」与「评论区买家」": "Hem gönderi sahiplerini hem yorumdaki alıcıları tespit eder",
+    "复制原文": "Orijinal metni kopyala",
+    "客户、原文或理由": "Müşteri, metin veya neden",
+    "客户开发": "Müşteri bulma",
+    "尚未检测到模型配置，请先在 AI 中控设置模型和 API Key，或切换本地规则。": "Henüz model yapılandırılmadı. YZ Kontrolünde model ve API anahtarı ayarlayın veya yerel kurallara geçin.",
+    "并行窗口上限": "Paralel pencere sınırı",
+    "开发规模": "Keşif ölçeği",
+    "开始开发": "Keşfi başlat",
+    "当前筛选没有匹配的线索": "Mevcut filtrelerle eşleşen aday yok",
+    "快速扫描": "Hızlı tarama",
+    "指定来源或导入": "Belirli kaynaklar veya içe aktar",
+    "指定链接 / 导入": "Bağlantı / İçe aktar",
+    "按当前筛选导出，每条证据一行": "Mevcut filtre sonuçlarını her satırda bir kanıt olacak şekilde dışa aktar",
+    "搜索客户、原文和理由": "Müşteri, metin ve neden ara",
+    "新建客户开发任务": "Yeni müşteri bulma görevi",
+    "本地规则仅按显性采购/询价词匹配，识别下游商家画像建议开启 AI 模型。不会调用模型 API。": "Yerel kurallar yalnızca açık alım ifadelerini eşleştirir; işletme profilleri için YZ açın. API çağrısı yapılmaz.",
+    "本次命中的潜在客户已自动同步到客户表。点「详情」核对原帖或原评，导出时每条证据一行。": "Bulunan adaylar müşteri tablosuna otomatik aktarıldı. Doğrulamak için Ayrıntılar’a tıklayın; CSV her kanıtı ayrı satırda verir.",
+    "本次客户开发任务": "Mevcut müşteri bulma görevi",
+    "本次客户开发结果": "Müşteri bulma sonuçları",
+    "查找对象": "Hedef kitle",
+    "查看原帖": "Orijinal gönderiyi gör",
+    "标准平衡": "Dengeli",
+    "核对原文后，填写对方想购买什么、为什么值得联系。": "Metni inceledikten sonra ne almak istediğini ve neden iletişime geçileceğini yazın.",
+    "正在多窗口自动搜索并筛选潜在客户，结果会陆续显示": "Birden fazla pencerede arama ve eleme sürüyor; sonuçlar geldikçe gösterilecek",
+    "没有已忽略的记录": "Yoksayılan kayıt yok",
+    "没有需要核实的线索": "İncelenecek aday yok",
+    "浏览节奏": "Gezinme hızı",
+    "深度扫帖（最多 100 帖）": "Derin tarama (en fazla 100 gönderi)",
+    "潜在商家": "Potansiyel işletme",
+    "潜在客户": "Potansiyel müşteri",
+    "留空由 AI 自动拆词；多词用逗号分隔": "YZ otomatik üretimi için boş bırakın; birden fazla terimi virgülle ayırın",
+    "目标 10 位客户（最多刷 20 帖）": "Hedef: 10 müşteri (en fazla 20 gönderi)",
+    "目标 20 位客户（最多刷 40 帖）": "Hedef: 20 müşteri (en fazla 40 gönderi)",
+    "目标 50 位客户（最多刷 80 帖）": "Hedef: 50 müşteri (en fazla 80 gönderi)",
+    "稳健拟人": "Temkinli",
+    "稳健拟人（防风控）": "Temkinli (engel korumalı)",
+    "筛选开发结果": "Sonuçları filtrele",
+    "筛选线索类型": "Aday türüne göre filtrele",
+    "线索数": "Kayıt sayısı",
+    "线索详情": "Aday ayrıntıları",
+    "自定义搜索词（选填）": "Özel arama terimleri (isteğe bağlı)",
+    "证据": "Kanıt",
+    "评论区": "Yorum",
+    "请先填写产品和目标客户，AI 才能为你自动搜索开发": "YZ’nin otomatik arayabilmesi için ürününüzü ve hedef müşteriyi yazın",
+    "请至少勾选 1 个执行窗口": "En az 1 pencere seçin",
+    "车间 CNC 主轴坏了，急求靠谱的精密轴承供货商。": "CNC iş milimiz arızalandı—acilen güvenilir hassas rulman tedarikçisi arıyoruz.",
+    "输入产品和目标客户，AI 派发多窗口自动搜索发帖人与评论区买家并录入客户表": "Ürün ve hedefi yazın; YZ birden çok pencereyle yazarları ve alıcıları bulsun",
+    "还没有可用于社媒开发浏览的指纹窗口，请先创建窗口或改用导入模式。": "Keşif için uygun pencere yok. Önce pencere oluşturun veya Bağlantı / İçe aktar’a geçin.",
+    "还没有明确的潜在客户，可到「待核实」查看其他线索": "Henüz netleşen müşteri yok; diğer adaylar için İncelenecek sekmesine bakın",
+    "这些线索未自动录入。点开详情，可填写理由并确认录入。": "Bu adaylar otomatik eklenmedi. Neden yazıp onaylamak için ayrıntıları açın.",
+    "追加线索": "Eklenen kanıt",
+    "适合已有精确帖子、竞品主页、当前标签页或本地 CSV / JSON 记录时使用。": "Elinde belirli gönderi/profil bağlantıları, açık sekme veya yerel CSV/JSON dosyaları olduğunda idealdir.",
+    "选择开发方式": "Keşif modunu seç",
+    "选择执行找客的浏览器窗口": "Keşif için tarayıcı pencerelerini seçin",
+    "高级设置（任务名称与自定义搜索词）": "Gelişmiş (görev adı ve özel aramalar)",
+    "默认使用产品与目标客户描述": "Varsayılan olarak ürün ve hedef müşteri açıklamasını kullanır"
   },
   "tpl": [
     [
@@ -6765,6 +6847,38 @@
     [
       "并发上限 ${X}",
       "En fazla ${1} eşzamanlı"
+    ],
+    [
+      "${X} 个窗口",
+      "${1} pencere"
+    ],
+    [
+      "并行 ${X} 窗",
+      "${1} paralel"
+    ],
+    [
+      "目标 ${X} 位客户",
+      "Hedef: ${1} müşteri"
+    ],
+    [
+      "已选 ${X} 个窗口并行开发",
+      "${1} pencere paralel seçildi"
+    ],
+    [
+      "请勾选 1 至 ${X} 个窗口",
+      "1 ile ${1} arasında pencere seçin"
+    ],
+    [
+      "单次最多同时勾选 ${X} 个窗口",
+      "Görev başına en fazla ${1} pencere seçilebilir"
+    ],
+    [
+      "每次可添加 1 至 ${X} 个来源，多个链接按行计数",
+      "Görev başına 1 ile ${1} kaynak ekleyin (her satırda bir bağlantı)"
+    ],
+    [
+      "单个任务最多 ${X} 个来源",
+      "Görev başına en fazla ${1} kaynak"
     ]
   ]
 }
