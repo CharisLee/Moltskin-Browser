@@ -12,7 +12,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .. import cdp, config, db
-from . import store
+from . import comment_data, comment_intent, comment_store, store
 
 _EMAIL_RE = re.compile(r"\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b")
 _URL_RE = re.compile(r"https?://[^\s<>\"'()]+", re.I)
@@ -39,6 +39,8 @@ def _infer_channel_from_url(url: str) -> str:
         return "instagram"
     if "tiktok." in host:
         return "tiktok"
+    if "douyin." in host:
+        return "douyin"
     if "youtube." in host or "youtu.be" in host:
         return "youtube"
     if "wa.me" in host or "whatsapp." in host:
@@ -274,6 +276,7 @@ def import_from_scraper_job(
     skipped_dup = 0
     skipped_filter = 0
     created_ids: list[str] = []
+    comments = []
 
     for rec in records:
         try:
@@ -310,6 +313,19 @@ def import_from_scraper_job(
             continue
         if min_followers > 0 and followers < min_followers:
             skipped_filter += 1
+            continue
+        if comment_data.is_comment(data, src_url):
+            # This existing explicit import keeps all selected rows. Unlike a profile,
+            # a post URL never identifies an individual commenter.
+            try:
+                info = dict(data, company=company, role_title=role_title, email=email, whatsapp=whatsapp,
+                            phone=phone, followers_count=followers)
+                comments.append(comment_data.normalize(
+                    info, source_url=data.get("post_url") or src_url,
+                    profile_id=profile_id or str(rec["profile_id"] or ""),
+                ))
+            except ValueError:
+                skipped_filter += 1
             continue
         if not name and not has_contact:
             skipped_filter += 1
@@ -358,11 +374,30 @@ def import_from_scraper_job(
         created += 1
         created_ids.append(lead["id"])
 
+    appended = 0
+    if comments:
+        with db.session() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            comment_store.ensure_tables(conn)
+            writer = comment_store.LeadWriter(conn)
+            for item in comments:
+                rule = comment_intent.local_decision(item["text"])
+                if rule.state != "accepted":
+                    rule = comment_intent.Decision("accepted", "采集导入", "手工从采集任务导入，购买意向未核实。", "manual")
+                lead_id, effect = comment_store.import_comment(writer, item, rule, default_tier or "B")
+                if effect == "created":
+                    created_ids.append(lead_id)
+                    created += 1
+                elif effect == "appended":
+                    appended += 1
+                else:
+                    skipped_dup += 1
     return {
         "job_id": job_id,
         "job_name": str(job["name"] or ""),
         "scanned": len(records),
         "created": created,
+        "appended": appended,
         "skipped_duplicate": skipped_dup,
         "skipped_filtered": skipped_filter,
         "lead_ids": created_ids,

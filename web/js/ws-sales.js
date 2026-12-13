@@ -4,6 +4,7 @@
     x: "X / Twitter",
     instagram: "Instagram",
     tiktok: "TikTok",
+    douyin: "抖音",
     youtube: "YouTube",
     whatsapp: "WhatsApp",
     email: "邮件",
@@ -1252,7 +1253,9 @@
     resetSuggestions(true);
     if (!draft.initialized) {
       draft.initialized = true;
-      draft.text = (cur?.notes || "").match(/【AI 建议破冰】(.+)/)?.[1]?.trim() || "";
+      // A public comment may quote the legacy opener marker. Never turn it into a draft.
+      draft.text = cur?.source_type === "comment" ? "" :
+        (cur?.notes || "").match(/【AI 建议破冰】(.+)/)?.[1]?.trim() || "";
     }
     box.value = draft.text;
     $("oqOfferHint").value = draft.offer;
@@ -1336,6 +1339,12 @@
   }
 
   window.loadSalesHub = loadSalesHub;
+  window.openCommentCustomer = (leadId) => {
+    filterInbox({ reset: true });
+    go("sales-hub");
+    switchMainTab("chat");
+    selectChatLead(leadId, { openDrawer: true });
+  };
   window.addEventListener("hashchange", () => {
     if (location.hash !== "#/sales-hub") _slTeardown();
   });
@@ -2251,7 +2260,7 @@
         }),
       });
       closeModal("salesScraperMask");
-      toast(`已导入 ${res.created} 位高净值客户（跳过重复 ${res.skipped_duplicate} 条）`);
+      toast(`已导入 ${res.created} 位客户，追加 ${res.appended || 0} 条原评，跳过重复 ${res.skipped_duplicate} 条`);
       loadSalesHub();
     } catch (err) { toast(err.message, true); }
   });

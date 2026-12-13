@@ -15,6 +15,7 @@ from .kernels import router as kernels_router
 from .memory_pool import router as memory_pool_router
 from .page_control import router as page_control_router
 from .proxies import router as proxies_router
+from .sales_comments import router as sales_comments_router
 from .sales_ops import router as sales_ops_router
 from .schedules import router as schedules_router
 from .scraper_ops import router as scraper_ops_router
@@ -51,6 +52,7 @@ ALL_ROUTERS = (
     scraper_ops_router,
     ecommerce_ops_router,
     ai_web_router,
+    sales_comments_router,
     sales_ops_router,
 )
 
@@ -69,6 +71,7 @@ __all__ = [
     "memory_pool_router",
     "page_control_router",
     "proxies_router",
+    "sales_comments_router",
     "sales_ops_router",
     "schedules_router",
     "scraper_ops_router",

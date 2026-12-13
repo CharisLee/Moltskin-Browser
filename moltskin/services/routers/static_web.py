@@ -165,14 +165,14 @@ I18N_LANGS = frozenset({
     "de", "es", "fr", "it", "pl", "tr", "id", "fa", "ar",
 })
 STYLE_FILES = frozenset({
-    "tokens", "layout", "sales", "modals", "agent", "rtl",
+    "tokens", "layout", "sales", "sales-comments", "modals", "agent", "rtl",
 })
 JS_FILES = frozenset({
     "core", "profiles", "profiles-list", "profiles-actions", "profiles-batch",
     "table-import", "proxies", "settings", "team-sync",
     "social-suite", "agent-state", "agent-monitor", "agent-history", "agent-cards", "agent",
     "live-view", "workspaces",
-    "ws-scraper", "ws-ecommerce", "ws-ai-web", "sales-state", "ws-sales",
+    "ws-scraper", "ws-ecommerce", "ws-ai-web", "sales-state", "ws-sales", "sales-comments",
     "i18n-patterns", "appearance-usage",
 })
 

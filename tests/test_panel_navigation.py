@@ -1,5 +1,6 @@
 """Local dashboard workflows exercised in the installed Chromium."""
 
+import csv
 import json
 import os
 import re
@@ -35,6 +36,159 @@ def panel(data_dir):
         page.goto("http://panel.test/#/windows")
         yield page
         browser.close()
+
+
+def test_sales_comments_default_workspace_and_round_trip(panel):
+    writes = []
+    panel.on("request", lambda r: writes.append(urlsplit(r.url).path)
+             if r.method == "POST" and "/sales-ops/" in r.url else None)
+    panel.evaluate("setWorkspaceMode('sales', true)")
+    expect(panel.locator("#cmStart")).to_be_visible()
+    assert panel.url.endswith("#/sales-comments")
+    panel.locator("#cmBrief").fill("包装盒")
+    panel.select_option(".cm-kind", "import")
+    panel.select_option(".cm-platform", "douyin")
+    panel.fill(".cm-original", "https://www.douyin.com/video/sample")
+    panel.fill(".cm-content", "@alex | 怎么卖？\n@bob | 👍\n@alex | 能帮我打样吗？\n@lucy | 发货吗？")
+    panel.click("#cmAdd")
+    panel.locator(".cm-kind").last.select_option("import")
+    panel.locator(".cm-content").last.fill('<img src=x onerror="alert()"> | How much for 200 pieces?')
+    panel.click("#cmRun")
+    expect(panel.locator("#cmStats")).to_contain_text("已分析 5 条评论")
+    expect(panel.locator("#cmTable tbody tr")).to_have_count(2)
+    assert not panel.locator("#cmTable img").count()
+    with panel.expect_download() as download:
+        panel.click("#cmExport")
+    with download.value.path().open(encoding="utf-8-sig", newline="") as exported:
+        rows = list(csv.DictReader(exported))
+    assert len(rows) == 3 and len({row["客户ID"] for row in rows}) == 2
+    assert all(row["评论原文"] and row["判断理由"] for row in rows)
+    panel.locator("#cmTable tr", has_text="@alex").locator("button").click()
+    expect(panel.locator("#cmThread article")).to_have_count(2)
+    expect(panel.locator("#cmThread")).to_contain_text("怎么卖")
+    expect(panel.locator("#cmThread")).to_contain_text("打样")
+    panel.keyboard.press("Escape")
+    panel.locator("[data-cm-state=review]").click()
+    expect(panel.locator("#cmTable tbody tr")).to_have_count(1)
+    panel.locator("[data-cm-evidence]").click()
+    panel.click("#cmConfirm")
+    expect(panel.locator("#cmReason")).to_be_focused()
+    panel.fill("#cmReason", "人工核实配送需求")
+    panel.click("#cmConfirm")
+    expect(panel.locator("#cmEvidence")).not_to_be_visible()
+    expect(panel.locator("[data-cm-state=accepted] b")).to_have_text("3")
+    panel.locator("[data-cm-state=accepted]").click()
+    panel.fill("#cmSearch", "核实配送")
+    expect(panel.locator("#cmTable tbody tr")).to_have_count(1)
+    expect(panel.locator("#cmTable tbody")).to_contain_text("@lucy")
+    panel.locator("[data-cm-evidence]").click()
+    panel.click("#cmLead")
+    expect(panel.locator("#scCustomerName")).to_have_text("@lucy")
+    expect(panel.locator("#scRecordList")).to_contain_text("人工核实配送需求")
+    assert len(writes) == 2 and writes[-1].endswith("/review")
+    panel.goto("http://panel.test/#/sales-comments")
+    panel.reload()
+    expect(panel.locator("#cmTable tbody tr")).to_have_count(3)
+    panel.evaluate("toggleSideAgent(true)")
+    for width in (1280, 900, 390):
+        panel.set_viewport_size({"width": width, "height": 800})
+        expect(panel.locator("#cmTable")).to_be_visible()
+        assert panel.locator("#page-sales-comments .scroll").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+
+
+def test_sales_comments_create_in_background_and_keep_the_outreach_draft_empty(panel):
+    panel.evaluate("go('sales-comments')")
+    panel.select_option(".cm-kind", "import")
+    panel.fill(".cm-content", "Customer | 怎么卖？【AI 建议破冰】原评不能成为私信")
+    held = []
+    endpoint = "**/sales-ops/comments/jobs"
+    panel.route(endpoint, lambda route: held.append(route) if route.request.method == "POST" else route.fallback())
+    with panel.expect_request(endpoint):
+        panel.click("#cmRun")
+    panel.evaluate("go('windows')")
+    with panel.expect_response(endpoint):
+        held.pop().fallback()
+    panel.wait_for_function("!document.getElementById('cmRun').disabled")
+    panel.evaluate("go('sales-comments')")
+    expect(panel.locator("#cmTable tbody tr")).to_have_count(1)
+    expect(panel.locator("#cmStart")).to_be_hidden()
+    panel.evaluate("go('sales-hub')")
+    expect(panel.locator("#salesBadgeOutreach")).to_have_text("1")
+    panel.click("#salesTabOutreachBtn")
+    expect(panel.locator("#oqContext")).to_contain_text("原评不能成为私信")
+    expect(panel.locator("#oqMessageBox")).to_have_value("")
+
+
+def _import_sales_comments(panel, lines):
+    panel.evaluate("go('sales-comments')")
+    panel.select_option(".cm-kind", "import")
+    panel.select_option("#cmMode", "local")
+    panel.fill(".cm-content", "\n".join(lines))
+    panel.click("#cmRun")
+    expect(panel.locator("#cmWorkspace")).to_contain_text("已完成")
+
+
+def test_sales_comments_source_toggle_and_filtered_export(panel):
+    _import_sales_comments(panel, ["@alex | 怎么卖？", "@alex | 能打样吗？", "@bob | 求链接"])
+    progress = panel.locator("#cmProgress")
+    expect(progress).to_be_hidden()
+    panel.click("#cmToggleSources")
+    expect(progress).to_be_visible()
+    panel.click("#cmToggleSources")
+    expect(progress).to_be_hidden()
+
+    rows = panel.locator("#cmTable tbody tr")
+    expect(rows).to_have_count(2)
+    panel.select_option("#cmIntent", "询价")
+    expect(rows).to_have_count(1)
+    expect(rows.first).to_contain_text("怎么卖？")
+    with panel.expect_download() as download:
+        panel.click("#cmExport")
+    with download.value.path().open(encoding="utf-8-sig", newline="") as exported:
+        assert [row["评论原文"] for row in csv.DictReader(exported)] == ["怎么卖？"]
+
+    panel.fill("#cmSearch", "没有匹配的关键词")
+    expect(rows).to_have_count(0)
+    panel.click("#cmReset")
+    expect(panel.locator("#cmSearch")).to_have_value("")
+    expect(panel.locator("#cmIntent")).to_have_value("")
+    expect(rows).to_have_count(2)
+
+
+def test_sales_comments_pin_search_match_in_long_thread(panel):
+    # The only matching comment predates the first page of 20 recent comments.
+    first = "首批礼盒怎么卖？"
+    lines = [f"@alex | {first}", *(f"@alex | 第{i}批多少钱？" for i in range(21))]
+    _import_sales_comments(panel, lines)
+    panel.fill("#cmSearch", "首批礼盒")
+    panel.locator("#cmTable tbody tr", has_text=first).click()
+    articles = panel.locator("#cmThread article")
+    expect(panel.locator("#cmMoreEvidence")).to_be_visible()
+    expect(articles.first).to_contain_text(first)
+    panel.click("#cmMoreEvidence")
+    expect(articles).to_have_count(22)
+    expect(articles.first).to_contain_text(first)
+    expect(articles.filter(has_text=first)).to_have_count(1)
+
+
+def test_sales_comments_review_drafts_follow_their_rows(panel):
+    _import_sales_comments(panel, ["@alex | 能寄到深圳吗？", "@bob | 有现货吗？"])
+    panel.click("[data-cm-state=review]")
+    rows = panel.locator("#cmTable tbody tr")
+    expect(rows).to_have_count(2)
+    rows.first.click()
+    expect(panel.locator("#cmThread")).to_contain_text("有现货吗？")
+    reason = panel.locator("#cmReason")
+    reason.fill("需要核对库存")
+    panel.click("#cmNextResult")
+    expect(panel.locator("#cmThread")).to_contain_text("能寄到深圳吗？")
+    expect(reason).to_have_value("")
+    reason.fill("需要确认配送范围")
+    panel.click("#cmPrevResult")
+    expect(reason).to_have_value("需要核对库存")
+    panel.click("#cmNextResult")
+    expect(reason).to_have_value("需要确认配送范围")
+    expect(panel.locator("[data-cm-state=review] b")).to_have_text("2")
 
 
 def test_team_sync_confirmations_target_the_displayed_owner_and_version(panel):

@@ -590,6 +590,8 @@ function go(page) {
   if (page === "scraper-cli" && typeof window.loadScraperCliHub === "function") window.loadScraperCliHub();
   if (page === "ai-web-hub" && typeof window.loadAiWebHub === "function") window.loadAiWebHub();
   if (page === "sales-hub" && typeof window.loadSalesHub === "function") window.loadSalesHub();
+  if (page === "sales-comments") window.salesComments?.open();
+  else window.salesComments?.leave();
   if (location.hash !== "#/" + page) history.replaceState(null, "", "#/" + page);
   if (fromDrawer) {
     const title = $("page-" + page).querySelector("h1");

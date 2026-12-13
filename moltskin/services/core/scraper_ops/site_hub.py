@@ -536,6 +536,8 @@ def save_site_cli_result_to_records(payload: dict[str, Any]) -> dict[str, Any]:
             "query": query,
             **{k: v for k, v in item.items() if v not in (None, "")},
         }
+        if action == "comments":
+            clean_data["post_url"] = source_url
         rec = create_record_manual(
             job_id,
             {"source_url": item_url, "profile_id": profile_id, "data": clean_data},

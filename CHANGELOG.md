@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Sales & Inquiries now opens on comment discovery. Run several sources in parallel, review ambiguous comments and export evidence. The existing customer list and first-contact views remain available.
+- Comments from different authors on one post now import separately. Repeat sightings of an identified buyer add evidence without changing their notes, reminders or conversation state.
+
 ## 1.0.6 — 2026-12-11
 
 ### Kernel Stealth Upgrades (`0005`/`0007`/`0010`), Security Hardening, AdsPower `.txt` Migration & Modularization

@@ -322,19 +322,25 @@ def fill_reply_to_window(lead_id: str, text: str, *, override_profile_id: str = 
     }
 
 
-def _call_active_llm(system_prompt: str, user_prompt: str, *, max_tokens: int = 700) -> tuple[str, str]:
+def _call_active_llm(
+    system_prompt: str, user_prompt: str, *, max_tokens: int = 700, required: bool = False,
+    target: dict[str, str] | None = None,
+) -> tuple[str, str]:
     """Invoke the configured active LLM provider cleanly; returns (text, provider_name) or ('', '')."""
-    target = agent_providers.resolve_model_target()
+    if target is None:
+        target = agent_providers.resolve_model_target()
     api_key = target.get("api_key", "")
     model = target.get("model", "")
     base_url = target.get("base_url", "")
     protocol = target.get("protocol", "openai")
     provider_label = target.get("provider_name", "")
     if not (api_key and base_url and model):
+        if required:
+            raise ValueError("请先在 AI 中控配置可用的模型和 API Key")
         return "", ""
     try:
         trust_env = agent_providers._should_trust_env(base_url)
-        with httpx.Client(timeout=22.0, trust_env=trust_env) as client:
+        with httpx.Client(timeout=45.0 if required else 22.0, trust_env=trust_env) as client:
             if protocol == "anthropic":
                 resp = client.post(
                     agent_providers._anthropic_messages_url(base_url),
@@ -364,7 +370,7 @@ def _call_active_llm(system_prompt: str, user_prompt: str, *, max_tokens: int = 
                     },
                     json={
                         "model": model,
-                        "temperature": 0.65,
+                        "temperature": 0.1 if required else 0.65,
                         "max_tokens": max_tokens,
                         "messages": [
                             {"role": "system", "content": system_prompt},
@@ -378,8 +384,12 @@ def _call_active_llm(system_prompt: str, user_prompt: str, *, max_tokens: int = 
                         out = str((choices[0].get("message") or {}).get("content") or "").strip()
                         if out:
                             return out, provider_label
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        if required:
+            raise ValueError("模型请求失败，请检查网络和模型配置后重试") from exc
+    else:
+        if required:
+            raise ValueError(f"模型未返回有效内容（HTTP {resp.status_code}），请检查模型、密钥与可用额度")
     return "", ""
 
 

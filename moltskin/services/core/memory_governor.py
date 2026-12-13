@@ -70,8 +70,23 @@ def acquire_lease(profile_id: str, reason: str = "timeslice") -> None:
         _last_activity[profile_id] = now_ts
 
 
-def release_lease(profile_id: str) -> None:
+def try_acquire_lease(profile_id: str, reason: str = "timeslice") -> bool:
+    """Atomically acquire a background lease only if no other lease currently owns this profile."""
+    now_ts = time.time()
     with _lock:
+        if profile_id in _active_leases:
+            return False
+        _active_leases[profile_id] = {"reason": reason, "acquired_at": now_ts}
+        _last_activity[profile_id] = now_ts
+        return True
+
+
+def release_lease(profile_id: str, *, reason: str | None = None) -> None:
+    with _lock:
+        if reason is not None:
+            current = _active_leases.get(profile_id)
+            if not current or current.get("reason") != reason:
+                return
         _active_leases.pop(profile_id, None)
         _last_activity[profile_id] = time.time()
 

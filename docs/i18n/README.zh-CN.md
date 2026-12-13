@@ -153,7 +153,7 @@ flowchart TB
         AgentUI["可选多窗口 LLM 助手<br/>审批 / 自动 / Solo 三档模式"]
     end
 
-    subgraph Core["本地守护服务 · FastAPI 127.0.0.1（27 个模块化 APIRouter）"]
+    subgraph Core["本地守护服务 · FastAPI 127.0.0.1（28 个模块化 APIRouter）"]
         direction LR
         Security["Host 白名单 · Origin 校验<br/>恒定时间 Bearer Token 鉴权"]
         CDP["Python CDP 控制层 (cdp.py)<br/>Isolated World · 分段输入模拟"]
@@ -185,9 +185,10 @@ flowchart TB
 
 ### 内置工作台模块（Experimental · 实验扩展）
 
-> **维护说明**：以下垂直业务工作台（社媒运营、跨境电商、数据采集、销售与询盘占位等）现明确归类为 **Experimental / 社区共建模块**，核心团队优先保障浏览器内核、隔离底座与通用 Agent 原语的稳定性。
+> 社媒运营、跨境电商、数据采集、销售与询盘等垂直工作台属于 **Experimental / 社区共建模块**。核心团队优先保障浏览器内核、隔离底座与通用 Agent 原语的稳定性。
 
 在环境与内核管理之上，控制台内置了以下常用模块：
+- **[评论区找客](../SALES_COMMENTS.md)** 支持用多个窗口并行查找公开评论，或导入已有评论。AI 或本地规则识别采购意向，把客户、原话和理由写进原客户表。有疑问的评论留给人工核实，不自动发送消息。
 - **代理池与命令解析**：支持常规代理格式及主流代理商 `curl` 命令直接粘贴解析、测速探针与按出口 IP 对齐时区/语言。
 - **本地凭证库与 2FA**：按环境加密存储账密、生成 6 位 TOTP 动态码与表单自动填充。
 - **窗口排列与同步器**：网格/横向/层叠窗口排布，以及主控到从控窗口的点击、滚动与跳转广播。
@@ -467,7 +468,7 @@ Moltskin/
 │   ├── _chromium/            # 打包随 PyPI 分发的命名空间化内核目录与校验工具
 │   ├── _platforms/           # 跨平台进程、窗口与目录锁适配层（macOS / Windows / Linux）
 │   ├── services/core/        # FastAPI 核心服务、ProxyBridge、Fernet/系统密钥库、Sans-I/O cdp_ops、Python CDP 与 MCP（63 工具）
-│   ├── services/routers/     # 27 个模块化业务域 FastAPI APIRouter
+│   ├── services/routers/     # 28 个模块化业务域 FastAPI APIRouter
 │   └── client.py             # Python SDK 客户端
 ├── packages/js/              # 零依赖 Node.js / TypeScript SDK 与 CLI
 ├── release/                  # macOS 公证 DMG 打包脚本与 Windows 启动器 / Inno Setup 脚本

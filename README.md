@@ -154,7 +154,7 @@ flowchart TB
         AgentUI["Optional Multi-Window LLM Assistant<br/>Approval / Auto / Solo Modes"]
     end
 
-    subgraph Core["Local Daemon · FastAPI on 127.0.0.1 (27 Modular APIRouters)"]
+    subgraph Core["Local Daemon · FastAPI on 127.0.0.1 (28 Modular APIRouters)"]
         direction LR
         Security["Host Allowlist · Origin Check<br/>Constant-Time Bearer Auth"]
         CDP["Python CDP Layer (cdp.py)<br/>Isolated World · Input Simulation"]
@@ -189,6 +189,7 @@ flowchart TB
 > **Maintenance Note**: Vertical workspaces (Social Ops, E-Commerce, Scraper, Sales & Inquiry preview) are classified as **Experimental / Community-Maintained**. Core maintenance prioritizes the patched Chromium `159` kernel, profile/proxy/credential isolation, and generic Agent/MCP browser primitives.
 
 Beyond core profile and kernel management, the local panel includes modular workspaces:
+- **[Find buyers in comments](docs/API.md#comment-discovery)** reads visible comments in selected windows or imports a file. AI or local rules identify purchase requests. Buyers, original comments and reasons go into the existing customer list. Uncertain comments wait for review. Discovery never sends messages.
 - **Proxy Pool & Parser**: Parses standard proxy strings and vendor `curl` snippets (Decodo, Oxylabs, Bright Data, etc.), checks latency/exit IP, and aligns profile timezone/locale to the proxy exit.
 - **Local Credential Vault & TOTP**: Encrypted per-profile credentials, 6-digit TOTP generation, and optional form autofill.
 - **Window Tiling & Synchronizer**: Grid/horizontal/cascade window arrangement and master-to-follower click/scroll/URL broadcast.
@@ -472,7 +473,7 @@ Moltskin/
 │   ├── _chromium/            # Namespaced standalone kernel catalog & helpers shipped inside PyPI wheels
 │   ├── _platforms/           # Host OS process, window & directory-lock adapters (macOS / Windows / Linux)
 │   ├── services/core/        # FastAPI core, ProxyBridge, Fernet/OS secret store, Sans-I/O cdp_ops, Python CDP & MCP server (63 tools)
-│   ├── services/routers/     # 27 modular FastAPI domain APIRouters
+│   ├── services/routers/     # 28 modular FastAPI domain APIRouters
 │   └── client.py             # Python SDK client
 ├── packages/js/              # Zero-dependency Node.js / TypeScript SDK & CLI
 ├── release/                  # macOS notarized DMG packager & Windows launcher/Inno Setup scripts

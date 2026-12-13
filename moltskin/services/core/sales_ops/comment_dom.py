@@ -1,0 +1,181 @@
+"""Read rendered comment blocks, never infer a comment from page-level prose."""
+from __future__ import annotations
+
+import json
+
+# Evaluated by the project's isolated-world CDP reader. The only interactions
+# permitted on a task-owned tab are scrolling and expanding a comment list.
+# On an existing tab both are disabled. No access to cookies or page scripts.
+_READ = r"""
+({platform, discover, advance, first, limit, hosts, expected}) => {
+  const url = location.href;
+  const out = {url, title: '', items: [], links: [], ready: document.readyState !== 'loading'};
+  if (location.protocol !== 'https:' || !hosts.includes(location.hostname)) return out;
+  // Before any scroll or expansion, ensure the tab is still showing this work.
+  if (advance && expected) {
+    const wanted = new URL(expected);
+    if (wanted.pathname.replace(/\/+$/, '') !== location.pathname.replace(/\/+$/, '') ||
+        ['v', 'modal_id'].some(key => wanted.searchParams.get(key) !== new URL(url).searchParams.get(key))) {
+      advance = false;
+    }
+  }
+  if (/^\/(?:login|authwall|checkpoint|accounts\/login|challenge|captcha|verify)(?:\/|$)/.test(location.pathname)
+      || document.querySelector('iframe[src*="captcha" i],#captcha-verify-container,[data-e2e="captcha"]')) {
+    out.blocked = true;
+    return out;
+  }
+  const txt = e => (e?.innerText || e?.textContent || '').trim();
+  const visible = e => e && e.getClientRects().length && getComputedStyle(e).visibility === 'visible' &&
+    !e.closest('[hidden],[aria-hidden="true"]');
+  const href = e => e?.href || '';
+  const pick = (root, selector) => [...root.querySelectorAll(selector)].find(visible);
+  const scroll = el => {
+    if (!advance) return;
+    let area = el?.parentElement;
+    while (area && area !== document.body) {
+      if (area.scrollHeight > area.clientHeight + 8 && /auto|scroll/.test(getComputedStyle(area).overflowY)) {
+        area.scrollBy(0, Math.max(300, area.clientHeight * 0.85));
+        return;
+      }
+      area = area.parentElement;
+    }
+    window.scrollBy(0, Math.max(400, innerHeight * 0.85));
+  };
+  out.title = (document.querySelector('meta[property="og:title"]')?.content || document.title).slice(0, 320);
+  const summary = pick(document, {
+    linkedin:'.feed-shared-update-v2__description,.update-components-update-v2__commentary',
+    douyin:'[data-e2e="video-desc"],[data-e2e="detail-video-info"] h1',
+    tiktok:'[data-e2e="browse-video-desc"],[data-e2e="video-desc"]',
+    instagram:'article h1',
+    youtube:'ytd-watch-metadata h1'
+  }[platform]);
+  out.context = (txt(summary) || document.querySelector('meta[property="og:description"]')?.content || out.title).slice(0, 320);
+  if (discover) {
+    const selectors = {
+      linkedin:'a[href*="/posts/"],a[href*="/feed/update/"],a[href*="/pulse/"]',
+      douyin:'a[href*="/video/"],a[href*="/note/"],a[href*="modal_id="]',
+      tiktok:'a[href*="/video/"],a[href*="/photo/"]',
+      instagram:'a[href*="/p/"],a[href*="/reel/"]',
+      youtube:'a[href*="/watch?"],a[href*="/shorts/"],a[href*="/post/"]'
+    };
+    const seen = new Set();
+    const add = (url, title) => {
+      if (!url || seen.has(url) || seen.size >= 100) return;
+      seen.add(url);
+      out.links.push({url, title: title.slice(0, 100)});
+    };
+    for (const el of document.querySelectorAll(selectors[platform])) {
+      if (visible(el)) add(href(el), txt(el) || el.getAttribute('aria-label') || el.title || '');
+    }
+    if (platform === 'linkedin') {
+      for (const block of document.querySelectorAll('[data-urn*="urn:li:activity:"],[data-id*="urn:li:activity:"]')) {
+        const urn = (block.dataset.urn || block.dataset.id || '').match(/^urn:li:activity:\d+$/);
+        if (urn && visible(block)) add('https://www.linkedin.com/feed/update/' + urn[0] + '/', txt(block));
+      }
+    }
+    if (out.links.length < limit) scroll(document.querySelector(selectors[platform]));
+    return out;
+  }
+  const definitions = {
+    linkedin: [
+      '.comments-comment-entity,.comments-comment-item,[data-urn^="urn:li:comment:"]',
+      'a[href*="/in/"],a[href*="/company/"]',
+      '.comments-comment-item__main-content,.comments-comment-entity__main-content,.comments-comment-item-content-body,.comments-comment-entity__comment-text,.update-components-text,[data-test-id="comment-text"]',
+      '.comments-post-meta__name-text,.comments-comment-meta__description-title,.comments-comment-meta__description-title-text',
+      'a[href*="commentUrn="],a[href*="commentId="]'
+    ],
+    douyin: [
+      '[data-e2e="comment-item"],[data-e2e="comment-reply-item"]',
+      'a[href*="/user/"]',
+      '[data-e2e="comment-content"],[data-e2e="comment-item-text"],[data-e2e="comment-item-content"],[data-e2e="comment-text"],[class*="comment-content"],[class*="commentContent"]',
+      '[data-e2e="comment-user-name"],[data-e2e="comment-author"]',
+      'a[href*="comment_id="]'
+    ],
+    tiktok: [
+      '[class*="DivCommentContentContainer"],[class*="DivCommentContentWrapper"],[data-e2e="comment-item"],[class*="DivCommentObjectWrapper"]',
+      'a[href*="/@"]',
+      '[data-e2e="comment-level-1"],[data-e2e="comment-level-2"],[data-e2e="comment-content"]',
+      '[data-e2e="comment-username-1"],[data-e2e="comment-username-2"]',
+      'a[href*="comment_id="]'
+    ],
+    instagram: [
+      'article ul li,div[role="dialog"] ul li',
+      'a[href^="/"]:not([href*="/p/"]):not([href*="/reel/"])',
+      'span[dir="auto"]:not(a *):not(button *):not(h3 *):not(h2 *)',
+      'h3,h4',
+      'a[href*="/c/"]'
+    ],
+    youtube: [
+      'ytd-comment-view-model,ytd-comment-renderer,yt-comment-view-model,ytd-comment-thread-renderer',
+      'a#author-text,a[href^="/@"],a[href^="/channel/"]',
+      '#content-text',
+      '#author-text',
+      '#published-time-text a,a#published-time-text,a[href*="lc="]'
+    ]
+  };
+  const [root, author, content, name, link] = definitions[platform];
+  const selector = root + ',[data-comment-id]';
+  let anchor;
+  for (const block of document.querySelectorAll(selector)) {
+    if (out.items.length >= limit || !visible(block)) continue;
+    // Own fields only: a nested reply cannot supply its parent's body or author.
+    const inside = sel => [...block.querySelectorAll(sel)].find(n =>
+      visible(n) && n.closest(selector) === block && !n.querySelector(selector));
+    const user = inside('a[data-comment-author]') || inside(author);
+    const label = inside('[data-comment-author]') || inside(name);
+    let body = inside('[data-comment-text]') || inside(content);
+    if (!body && platform === 'douyin' && user) {
+      // Some Douyin layouts expose a content span with an emoji-text marker only.
+      body = [...block.querySelectorAll('span[data-e2e="comment-content-text"],span[data-emoji-text]')]
+        .find(n => visible(n) && !n.closest('a,button') && n.closest(selector) === block);
+    }
+    const by = (txt(label) || txt(user) || user?.getAttribute('aria-label') || user?.title ||
+      (user && [...block.querySelectorAll(author)].find(n => visible(n) && href(n) === href(user)
+        && n.closest(selector) === block && txt(n))?.innerText) || '').trim().split('\n')[0];
+    const text = txt(body);
+    const permalink = href(inside(link));
+    if (!by || !text || body?.contains(user) || user?.contains(body)) continue;
+    if (platform === 'instagram' && !permalink && !inside('button')) continue;
+    const time = inside('time');
+    let cid = block.dataset.commentId || block.dataset.urn || '';
+    if (!cid && permalink) {
+      try {
+        const sp = new URL(permalink).searchParams;
+        cid = ['commentUrn','commentId','comment_id','lc'].map(k => sp.get(k)).find(Boolean) || '';
+      } catch {}
+    }
+    out.items.push({
+      author: by.slice(0, 120), text: text.slice(0, 8000), profile_url: href(user),
+      posted_at: time?.getAttribute('datetime') || txt(time),
+      comment_id: cid, comment_url: permalink
+    });
+    anchor = block;
+  }
+  if (advance && out.ready && out.items.length < limit) {
+    const toggle = first && !anchor && pick(document, {
+      linkedin:'button.comment-button,button[data-control-name="comment"]',
+      douyin:'[data-e2e="feed-comment-icon"],[data-e2e="comment-icon"]',
+      tiktok:'[data-e2e="comment-icon"]',
+      youtube:'ytd-reel-video-renderer[is-active] #comments-button button',
+      instagram:'button[aria-label="View comments"]'
+    }[platform]);
+    const more = pick(document, '.comments-comments-list__load-more-comments-button,.comments-comments-list__load-more-comments-button--cr,[data-e2e="view-more-1"]');
+    if (toggle && !toggle.closest('form,a')) {
+      toggle.click();
+      out.opened = true;
+    } else if (more && !more.closest('form,a')) more.click();
+    else scroll(anchor || document.querySelector('ytd-comments,[data-e2e="comment-list"]'));
+  }
+  return out;
+}
+"""
+
+
+def expression(*, channel, discover, advance, first, limit, expected=""):
+    from .comment_data import HOSTS
+
+    options = {
+        "platform": channel, "discover": discover, "advance": advance,
+        "first": first, "limit": limit, "hosts": HOSTS[channel], "expected": expected,
+    }
+    return "(" + _READ + ")(" + json.dumps(options) + ")"

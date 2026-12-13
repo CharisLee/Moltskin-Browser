@@ -53,12 +53,15 @@ The core packages `social_ops/`, `ecommerce_ops/`, `scraper_ops/` and `sales_ops
 
 ### Sales and inquiries
 
-`moltskin/services/routers/sales_ops.py` serves the API documented in [Sales & Inquiries](API.md#sales--inquiries-experimental). The implementation lives in `moltskin/services/core/sales_ops/`.
+`moltskin/services/routers/sales_ops.py` and `moltskin/services/routers/sales_comments.py` serve the API documented in [Sales & Inquiries](API.md#sales--inquiries-experimental). The implementation lives in `moltskin/services/core/sales_ops/`.
 
 | Module | Responsibility |
 | --- | --- |
 | `store.py` | Creates the sales tables on first use through `_ensure_tables` using sessions from `db.py`. Owns leads, activity history, duplicate checks and candidate lists. |
 | `intake.py` | Parses inquiries and imports CSV files or collection jobs. |
+| `comment_sources.py`, `comment_dom.py` | Validate selected sources and read author/text pairs in a single comment container. Existing tabs are read in place. |
+| `comment_data.py`, `comment_intent.py` | Normalize the author, post and comment separately. Classify comments with local rules or the configured model. |
+| `comment_jobs.py`, `comment_store.py` | Schedule work, checkpoint input and persist decisions, customers and internal notes. The service lifespan pauses interrupted jobs on startup. |
 | `radar.py` | Provides search presets and extracts candidates. |
 | `assist.py` | Previews conversations, prepares replies and records confirmed actions. |
 | `terminal.py` | Dispatches sales window commands. |
@@ -81,6 +84,7 @@ The inbox uses the overview row for customer fields, conflict warnings and time-
 | `web/partials/pages/sales.html` | Sales desk, radar and first contact queue |
 | `web/js/sales-state.js` | Inbox filters and in-memory drafts scoped to a lead and window |
 | `web/js/ws-sales.js` | Sales page events, data loading and the embedded live view |
+| `web/js/sales-comments.js` | Comment task editor, progress, result filters, evidence review and customer links |
 | `web/styles/sales.css` | Sales workspace layout |
 | `web/js/ws-scraper.js` | Scraper Hub & 14-Platform CLI Acquisition Marketplace |
 | `web/js/ws-ecommerce.js` | Cross-Border E-Commerce Workbench |

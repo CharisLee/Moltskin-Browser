@@ -547,6 +547,53 @@ All page endpoints reject `Runtime.enable`, `Debugger.enable`, and `Console.enab
 
 ## Sales & Inquiries (experimental)
 
+### Comment discovery
+
+Open `#/sales-comments` in the dashboard. Requests below use the `/api/v1/sales-ops/comments` prefix and a bearer token with browser control. A restricted token must be allowed to access every window in a job. The local service stores the original comments and analysis in SQLite. This workflow never sends replies.
+
+`POST /jobs` creates a background job. Try this self-contained payload with local rules.
+
+```json
+{
+  "name": "Gift boxes",
+  "brief": "Customers asking about custom gift box orders",
+  "mode": "local",
+  "parallel": 3,
+  "per_post": 100,
+  "post_limit": 5,
+  "sources": [
+    {
+      "kind": "import",
+      "channel": "linkedin",
+      "content": "Alex | How much for 500 sets?\nSam | Nice work!\nLee | Can you ship to Canada?"
+    }
+  ]
+}
+```
+
+The returned `data.id` is the job ID. `mode` defaults to `ai` and requires the active AI provider. The provider receives the product brief, a short post excerpt and the comment text under batch-local numeric IDs. Any personal details inside those texts also go to the provider. Local mode only matches comment text against keyword rules. `parallel` is 1–4, `per_post` is 1–500, and `post_limit` is 1–20 per keyword or profile. Defaults are shown above. At most 24 sources can be submitted in a request.
+
+| Source kind | Input |
+| --- | --- |
+| `url` | `profile_id` and an HTTPS post, video or profile `url` on LinkedIn, Douyin, TikTok, Instagram or YouTube. A profile yields a limited set of visible post links. |
+| `keyword` | `profile_id`, `channel` and `query`. Supported channels are `linkedin`, `douyin`, `tiktok`, `instagram` and `youtube`. |
+| `tab` | `profile_id` plus the `target_id` and `url` returned by `GET /tabs?profile_id=…`. Reads loaded comments without scrolling or closing the selected tab. |
+| `scraper` | `job_id` from `GET /api/v1/sales-ops/overview?view=import`. Only comment-shaped records with a named author and a body qualify. |
+| `import` | UTF-8 `content` as a JSON array, CSV, TSV or one `author \| comment` pair per line. Optional `channel`, `url`, `context` and `profile_id`. Limit 5 MiB per file and 5,000 imported comments per job. |
+
+Structured input supports `author`, `text`, `author_id`, `handle`, `profile_url`, `post_url`, `comment_id`, `comment_url`, `posted_at`, `platform` and `context`. Optional existing contact fields include `company`, `role_title`, `email`, `phone`, `whatsapp` and `followers_count` (integer). A post URL identifies the discussion. Matching uses platform account or contact keys within the same channel. Preserve the original profile URL or account ID whenever possible. A source-level URL or context overrides the corresponding fields in individual records.
+
+| Method and path | Result |
+| --- | --- |
+| `GET /jobs` | Up to 100 recent accessible jobs, `model_ready` and `max_parallel`. |
+| `GET /jobs/{id}` | Status, per-source counts and errors, and a job summary. `accepted` counts distinct customers, `created` counts newly added customers and `appended` counts new comments added to existing customers. `known` counts previously saved comments and `duplicates` counts duplicates within this run. |
+| `POST /jobs/{id}/pause`, `/resume`, `/retry` | Pause after the current batch, resume a paused job, or retry failed sources. Completed batches stay committed. A service restart leaves interrupted tasks paused. |
+| `GET /jobs/{id}/items` | Filter by `state` (`accepted`, `review` or `ignored`), `channel`, `intent` and `q`. Accepted results group by customer. Supply `lead_id` for their individual comments in this job. Pagination starts at `page=1` with `limit=40` and at most 100 rows per page. |
+| `POST /jobs/{id}/items/{row_id}/review` | Submit `{"action":"accept","reason":"Confirmed a wholesale inquiry"}` or `{"action":"ignore"}`. Manual acceptance records the supplied reason. |
+| `GET /jobs/{id}/export.csv` | Same state, channel, intent and text filters. UTF-8 with BOM, one row per original comment. |
+
+Collection depends on rendered pages. Login prompts and missing or changed comment markup can require manual action. A completed job reports the visible records it processed. There is no guarantee of exhaustive platform coverage. See the [Chinese usage guide and test procedure](SALES_COMMENTS.md).
+
 ### Loading the workspace
 
 `GET /sales-ops/overview` accepts an optional `view` query parameter. All responses use the standard `data` envelope.

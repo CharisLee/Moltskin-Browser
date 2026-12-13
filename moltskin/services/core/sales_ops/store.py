@@ -18,6 +18,7 @@ SALES_CHANNELS = (
     "x",
     "instagram",
     "tiktok",
+    "douyin",
     "youtube",
     "whatsapp",
     "email",
@@ -150,11 +151,15 @@ def _clean_url(raw: str) -> str:
 def normalize_channel(value: str) -> str:
     raw = (value or "").strip().lower()
     aliases = {
+        "领英": "linkedin",
+        "領英": "linkedin",
         "twitter": "x",
         "x.com": "x",
         "ig": "instagram",
         "insta": "instagram",
         "tt": "tiktok",
+        "dy": "douyin",
+        "抖音": "douyin",
         "yt": "youtube",
         "wa": "whatsapp",
         "mail": "email",
@@ -684,7 +689,9 @@ def _insert_lead(conn, payload: dict[str, Any]) -> str:
 
     channel = normalize_channel(str(payload.get("channel") or "linkedin"))
     profile_url = _clean_url(str(payload.get("profile_url") or ""))
-    conversation_url = _clean_url(str(payload.get("conversation_url") or "")) or profile_url
+    conversation_url = _clean_url(str(payload.get("conversation_url") or ""))
+    if payload.get("source_type") != "comment":
+        conversation_url = conversation_url or profile_url
     tier = normalize_tier(str(payload.get("intent_tier") or "A"))
     stage = normalize_stage(str(payload.get("stage") or "new"))
     tags = normalize_tags(payload.get("tags"))

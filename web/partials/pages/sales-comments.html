@@ -1,0 +1,167 @@
+<section class="page" id="page-sales-comments" data-page="sales-comments">
+      <header class="page-head">
+        <div class="page-title">
+          <h1>评论区找客</h1>
+          <p>从社媒评论中识别买家，把原评和录入理由一起存进客户表。</p>
+        </div>
+        <div class="head-actions">
+          <label class="btn cm-history" hidden>
+            <svg class="i"><use href="#i-history"/></svg>历史任务<svg class="i"><use href="#i-chev"/></svg>
+            <select id="cmHistory" aria-label="切换找客任务"></select>
+          </label>
+          <button class="btn primary" type="button" id="cmNew" hidden><svg class="i"><use href="#i-plus"/></svg>新建任务</button>
+          <button class="btn agent-trigger" type="button" title="从右侧展开 AI 中控栏 (⌘J)"><svg class="i" aria-hidden="true"><use href="#i-panel-open"/></svg><span>AI 中控</span><kbd>⌘J</kbd></button>
+        </div>
+      </header>
+      <div class="scroll">
+        <div class="cm-error" id="cmError" role="alert" hidden></div>
+        <div class="cm-start" id="cmStart" hidden>
+          <form id="cmForm" class="cm-card">
+            <div class="cm-between cm-top">
+              <h2>新建找客任务</h2>
+              <button class="btn small" id="cmCancel" type="button" hidden>返回任务</button>
+            </div>
+            <div class="cm-setup">
+              <label class="cm-label"><span class="cm-section"><span>1</span>产品和目标客户</span>
+                <textarea class="input" id="cmBrief" rows="2" maxlength="600" placeholder="例如，我们做定制礼盒，找询价、需要打样或有订单想找工厂的人。"></textarea>
+              </label>
+              <div>
+                <div class="cm-between">
+                  <h3 class="cm-section"><span>2</span>评论来源</h3>
+                  <button class="cm-text" type="button" id="cmWindow"><svg class="i"><use href="#i-window"/></svg>创建窗口</button>
+                </div>
+                <div id="cmInputs"></div>
+                <div class="cm-line cm-add">
+                  <button class="btn small" type="button" id="cmAdd"><svg class="i"><use href="#i-plus"/></svg>添加来源</button>
+                  <span>不同窗口可同时找客，同一窗口依次读取。</span>
+                </div>
+              </div>
+              <h3 class="cm-section"><span>3</span>任务设置</h3>
+              <div class="cm-fields">
+                <label class="cm-label">判断方式
+                  <select class="select" id="cmMode">
+                    <option value="ai">AI 中控 · 当前模型</option>
+                    <option value="local">本地规则</option>
+                  </select>
+                </label>
+                <label class="cm-label">同时执行
+                  <select class="select" id="cmParallel">
+                    <option value="1">1 个来源</option><option value="2">2 个来源</option>
+                    <option value="3" selected>3 个来源</option><option value="4">4 个来源</option>
+                  </select>
+                </label>
+                <label class="cm-label">每个作品最多读取
+                  <select class="select" id="cmPerPost">
+                    <option value="20">20 条评论</option><option value="50">50 条评论</option>
+                    <option value="100" selected>100 条评论</option><option value="200">200 条评论</option><option value="500">500 条评论</option>
+                  </select>
+                </label>
+              </div>
+              <p id="cmModelNote" class="cm-note"></p>
+              <details id="cmMore">
+                <summary>任务名称与搜索范围</summary>
+                <div class="cm-fields">
+                  <label class="cm-label">任务名称<input class="input" id="cmName" maxlength="100" placeholder="默认使用产品或来源名称"></label>
+                  <label class="cm-label">每个关键词或主页最多查找
+                    <select class="select" id="cmPostLimit">
+                      <option value="1">1 个作品</option><option value="3">3 个作品</option>
+                      <option value="5" selected>5 个作品</option><option value="10">10 个作品</option><option value="20">20 个作品</option>
+                    </select>
+                  </label>
+                </div>
+              </details>
+            </div>
+            <div class="cm-between cm-bottom">
+              <span class="cm-note">明确的购买需求自动入表，含糊的评论留给你核实。</span>
+              <button class="btn primary" type="submit" id="cmRun"><svg class="i"><use href="#i-play"/></svg>开始找客</button>
+            </div>
+          </form>
+          <aside class="cm-card cm-guide">
+            <h2><svg class="i"><use href="#i-bolt"/></svg>什么样的评论会入表？</h2>
+            <p class="cm-note">以定制礼盒为例</p>
+            <div class="cm-sample"><span class="cm-badge">询价</span><q>这款怎么卖？500 套有优惠吗？</q><p>买家给出了数量，想确认批量价格。</p></div>
+            <div class="cm-sample"><span class="cm-badge" data-tone="order">订单咨询</span><q>我们有一单要印自己的 logo，能接吗？</q><p>买家希望找能承接定制订单的供应商。</p></div>
+            <div class="cm-sample"><span class="cm-badge" data-tone="review">待核实</span><q>能寄到澳洲吗？</q><p>只问配送范围，尚未说明采购需求。</p></div>
+            <div class="cm-note cm-safety"><svg class="i"><use href="#i-shield"/></svg>仅录入线索，不发送消息。</div>
+          </aside>
+        </div>
+        <div id="cmWorkspace" hidden>
+          <section aria-label="本次找客任务" class="cm-card cm-summary">
+            <div class="cm-between cm-task-head">
+              <div class="cm-task-title">
+                <div class="cm-task-name">
+                  <h2 id="cmTitle" translate="no"></h2>
+                  <span id="cmStatus" hidden></span>
+                </div>
+                <div class="cm-note" id="cmMeta"></div>
+              </div>
+              <div class="cm-line cm-task-actions">
+                <button class="btn ghost" id="cmToggleSources" type="button" aria-controls="cmProgress" aria-expanded="false">
+                  <span id="cmPlatforms" aria-hidden="true"></span><span>来源进度</span><span id="cmSourceCount"></span>
+                  <svg class="i"><use href="#i-chev"/></svg>
+                </button>
+                <button class="btn icon" id="cmRefresh" type="button" title="刷新任务" aria-label="刷新任务"><svg class="i"><use href="#i-refresh"/></svg></button>
+                <button class="btn" id="cmAction" type="button" hidden></button>
+              </div>
+            </div>
+            <div id="cmProgress" hidden></div>
+            <div id="cmStats"></div>
+          </section>
+
+          <section class="cm-card cm-results" aria-label="本次找客结果">
+            <div class="cm-between cm-tools">
+              <nav id="cmTabs" aria-label="筛选评论结果">
+                <button type="button" data-cm-state="accepted" aria-pressed="true">客户表 <b>0</b></button>
+                <button type="button" data-cm-state="review" aria-pressed="false">待核实 <b>0</b></button>
+                <button type="button" data-cm-state="ignored" aria-pressed="false">已忽略 <b>0</b></button>
+              </nav>
+              <div class="cm-line cm-filters">
+                <label><svg class="i"><use href="#i-search"/></svg><input class="input" id="cmSearch" type="search" aria-label="搜索用户、原评和理由" placeholder="用户、原评或理由" maxlength="160"></label>
+                <select class="select" id="cmChannel" aria-label="筛选来源平台"></select>
+                <select class="select" id="cmIntent" aria-label="意向类型"></select>
+                <button class="btn" type="button" id="cmExport" title="按当前筛选导出，每条评论一行"><svg class="i"><use href="#i-export"/></svg>导出 CSV</button>
+              </div>
+              <div id="cmFiltered" class="cm-line" hidden>
+                <span id="cmMatches" role="status"></span>
+                <button type="button" id="cmReset" class="cm-text"><svg class="i"><use href="#i-x"/></svg>重置筛选</button>
+              </div>
+            </div>
+            <div id="cmTable"></div>
+            <div class="cm-between cm-footer">
+              <span id="cmHint" class="cm-note"></span>
+              <div id="cmPager" class="cm-line" hidden>
+                <button class="btn small" id="cmPrev" type="button">上一页</button>
+                <span id="cmRange"></span>
+                <button class="btn small" id="cmNext" type="button">下一页</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+      <dialog class="mask" id="cmEvidence" aria-labelledby="cmPerson">
+        <div class="modal">
+          <div class="head">
+            <span>评论详情</span>
+            <div class="cm-line cm-switch">
+              <button type="button" class="btn icon small" id="cmPrevResult" title="上一条" aria-label="上一条"><svg class="i"><use href="#i-left"/></svg></button>
+              <span id="cmPosition" dir="ltr"></span>
+              <button type="button" class="btn icon small" id="cmNextResult" title="下一条" aria-label="下一条"><svg class="i"><use href="#i-right"/></svg></button>
+            </div>
+            <button class="x" type="button" aria-label="关闭" data-close="cmEvidence"><svg class="i"><use href="#i-x"/></svg></button>
+          </div>
+          <div id="cmPerson"></div>
+          <div class="body single">
+            <div id="cmThread"></div>
+            <button type="button" class="cm-text" id="cmMoreEvidence" hidden>加载更多原评</button>
+            <label class="cm-label" id="cmOverride" hidden>确认录入的理由
+              <textarea class="input" id="cmReason" rows="3" maxlength="300" placeholder="核对原评后，填写对方想购买什么、为什么值得联系。"></textarea>
+            </label>
+          </div>
+          <div class="foot">
+            <button type="button" class="btn" id="cmIgnore">忽略</button>
+            <button type="button" class="btn primary" id="cmConfirm"><svg class="i"><use href="#i-check"/></svg>确认录入</button>
+            <button type="button" class="btn primary" id="cmLead">打开客户档案<svg class="i"><use href="#i-right"/></svg></button>
+          </div>
+        </div>
+      </dialog>
+    </section>
