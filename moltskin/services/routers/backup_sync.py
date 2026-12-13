@@ -15,7 +15,8 @@ from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
 from ..core import backup as backup_store, chromium, config, db, local_profile_import, state_sync
-from .common import get_profile_basic
+from ..core.cookies import CookieSnapshotError
+from .common import checked_copy_source, get_profile_basic
 
 router = APIRouter(tags=["backup-sync"])
 
@@ -43,7 +44,7 @@ def sync_profile_state(profile_id: str, source_id: str, parts: str = "cookies,st
     if not wanted:
         wanted = ["cookies"]
     target_dir = str(config.stored_profile_directory(target["id"], target["user_data_dir"]))
-    source_dir = str(config.stored_profile_directory(source["id"], source["user_data_dir"]))
+    source_dir = checked_copy_source(source)
     result = state_sync.sync(target_dir, source_dir, wanted, engine="chromium")
     db.log("profile.sync", profile_id, {"from": source_id, **result})
     return {"data": result}
@@ -158,6 +159,8 @@ def download_backup(include_profiles: bool = False):
             )
     try:
         path = backup_store.create(include_profiles=include_profiles)
+    except CookieSnapshotError as exc:
+        raise HTTPException(409, detail={"code": exc.code, "message": str(exc)}) from exc
     except ValueError as exc:
         raise HTTPException(409, detail={"code": "INVALID_PROFILE_DIRECTORY", "message": str(exc)}) from exc
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")

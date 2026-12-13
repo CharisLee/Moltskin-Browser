@@ -417,6 +417,8 @@ def launch_browser(
             env=env,
             **host_platform.process_start_kwargs(),
         )
+        if bridge is not None:
+            bridge.bind_browser(proc.pid)
         port, ws_path = cdp.read_devtools_endpoint(profile_dir, timeout=cdp_timeout)
         return StandaloneBrowser(
             process=proc,

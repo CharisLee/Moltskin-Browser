@@ -4891,7 +4891,10 @@
     "网页近似设备内存": "Przybliżona pamięć urządzenia (Web)",
     "自动匹配芯片代际 OS 版本、UA、显卡参数/扩展、核数与屏幕配对、微噪声、代理定位与 WebRTC IP。": "Automatycznie dopasowuje wersję OS do układu, UA, parametry/rozszerzenia WebGL, rdzenie/ekran, mikroszum, geolokalizację proxy i WebRTC IP.",
     "覆盖 WEBGL_debug_renderer_info 厂商/型号，并同步对应硬件家族的 WebGL 参数、扩展列表与 WebGPU 档位。": "Nadpisuje WEBGL_debug_renderer_info i synchronizuje parametry WebGL, rozszerzenia oraz poziomy WebGPU danej rodziny GPU.",
-    "覆盖 WebGL 厂商/型号并同步对应硬件家族的参数、扩展与 WebGPU 档位。": "Nadpisuje producenta/model WebGL i synchronizuje parametry, rozszerzenia oraz poziomy WebGPU rodziny GPU."
+    "覆盖 WebGL 厂商/型号并同步对应硬件家族的参数、扩展与 WebGPU 档位。": "Nadpisuje producenta/model WebGL i synchronizuje parametry, rozszerzenia oraz poziomy WebGPU rodziny GPU.",
+    "⚠ 同步冲突": "⚠ Konflikt synchronizacji",
+    "⚠ 同步待确认": "⚠ Wymaga weryfikacji",
+    "请先检查窗口并从面板关闭": "Najpierw sprawdź okno i zamknij je z poziomu panelu"
   },
   "tpl": [
     [

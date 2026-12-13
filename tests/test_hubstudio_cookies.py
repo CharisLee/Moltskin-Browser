@@ -261,7 +261,7 @@ def test_session_cookie_persists_with_minus_one_expiry_in_selected_profile(tmp_p
 
 
 @pytest.mark.skipif(os.environ.get("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1", reason="requires installed Moltskin Chromium")
-def test_two_real_browsers_send_only_their_account_cookies_after_restart(api):
+def test_two_real_browsers_send_only_their_account_cookies_after_restart(api, disposable_chromium_keychain):
     requests = queue.Queue()
 
     class AccountSite(BaseHTTPRequestHandler):

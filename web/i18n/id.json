@@ -4891,7 +4891,10 @@
     "网页近似设备内存": "Perkiraan Memori Perangkat Web",
     "自动匹配芯片代际 OS 版本、UA、显卡参数/扩展、核数与屏幕配对、微噪声、代理定位与 WebRTC IP。": "Menyelaraskan versi OS sesuai generasi chip, UA, parameter/ekstensi WebGL, pasangan core-layar, micro-noise, geolokasi proxy, dan WebRTC IP secara otomatis.",
     "覆盖 WEBGL_debug_renderer_info 厂商/型号，并同步对应硬件家族的 WebGL 参数、扩展列表与 WebGPU 档位。": "Menimpa WEBGL_debug_renderer_info serta menyelaraskan parameter WebGL, daftar ekstensi, dan tingkatan WebGPU sesuai keluarga perangkat keras.",
-    "覆盖 WebGL 厂商/型号并同步对应硬件家族的参数、扩展与 WebGPU 档位。": "Menimpa vendor/model WebGL serta menyelaraskan parameter, ekstensi, dan tingkat WebGPU keluarga perangkat keras."
+    "覆盖 WebGL 厂商/型号并同步对应硬件家族的参数、扩展与 WebGPU 档位。": "Menimpa vendor/model WebGL serta menyelaraskan parameter, ekstensi, dan tingkat WebGPU keluarga perangkat keras.",
+    "⚠ 同步冲突": "⚠ Konflik sinkronisasi",
+    "⚠ 同步待确认": "⚠ Perlu tinjauan sinkronisasi",
+    "请先检查窗口并从面板关闭": "Periksa jendela terlebih dahulu lalu tutup dari panel"
   },
   "tpl": [
     [

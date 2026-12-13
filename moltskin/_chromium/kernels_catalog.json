@@ -17,7 +17,7 @@
           "sha256": "be4edd8fb373858a679c6b0bd969388a2f9483a962f4942c87d190c1699a29b4",
           "size_mb": 186
         },
-        "windows_x64": { "url": "https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.59-windows-x64.zip", "sha256": "843da9fd889c7936eacab37ecdc679acd38c36a0bc3dc75867cec0656f582293", "size_mb": 201 },
+        "windows_x64": { "url": "https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.59-windows-x64.zip", "sha256": "5fba1156a63f92e31eb16a586a75f90c68a5f2a47ba14d43e5be3bae88240340", "size_mb": 201 },
         "linux_x86_64": { "url": "", "sha256": "", "size_mb": 210 }
       }
     },

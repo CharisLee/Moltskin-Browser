@@ -149,6 +149,7 @@
       cBox.hidden = !enabled || conflicts.length === 0;
       cList.innerHTML = cBox.hidden ? "" : conflicts.map((c) => {
         const pname = nameMap.get(c.profile_id) || c.profile_id;
+        const blocked = status.profiles?.[c.profile_id]?.needs_review;
         return `<div class="ts-lock-item">
           <div>
             <strong>${esc(pname)}</strong>
@@ -156,7 +157,7 @@
           </div>
           <div style="display:flex;gap:6px;flex:none">
             <button class="btn small" type="button" data-ts-resolve-pull="${esc(c.profile_id)}">以云端为准</button>
-            <button class="btn small danger" type="button" data-ts-resolve-push="${esc(c.profile_id)}">以本机覆盖</button>
+            <button class="btn small danger" type="button" data-ts-resolve-push="${esc(c.profile_id)}" ${blocked ? 'disabled title="请先检查窗口并从面板关闭"' : ""}>以本机覆盖</button>
           </div>
         </div>`;
       }).join("");
@@ -231,7 +232,8 @@
     }
     const pState = st.profiles?.[p.id];
     if (pState?.last_error) {
-      parts.push(`<span class="ts-conflict-pill" title="${esc(pState.last_error)}">⚠ 同步冲突</span>`);
+      const label = pState.needs_review ? "同步待确认" : "同步冲突";
+      parts.push(`<span class="ts-conflict-pill" title="${esc(pState.last_error)}">⚠ ${label}</span>`);
     }
     return parts.join("");
   };

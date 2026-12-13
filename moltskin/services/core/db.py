@@ -172,6 +172,17 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE INDEX IF NOT EXISTS idx_sessions_profile ON sessions(profile_id, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_state   ON sessions(state);
 
+-- Local recovery hints only. A hash ties a lease to one launch without
+-- copying the bearer token or proxy credentials into session history.
+CREATE TABLE IF NOT EXISTS session_runtime (
+  session_id    TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+  owner_pid     INTEGER NOT NULL,
+  lease_hash    TEXT NOT NULL DEFAULT '',
+  bridge_port   INTEGER NOT NULL DEFAULT 0,
+  proxy_hash    TEXT NOT NULL DEFAULT '',
+  snapshot_pending INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS logs (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   actor      TEXT,

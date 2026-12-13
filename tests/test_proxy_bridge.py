@@ -287,3 +287,133 @@ def test_streaming_chunked_and_large_body_http_forwarding():
     assert body == large_resp
     forwarded = upstream.requests[0]
     assert b"5\r\nhello\r\n6\r\n-world\r\n0\r\n\r\n" in forwarded
+
+
+def test_profile_and_process_budgets_cover_idle_headers_and_recover(monkeypatch):
+    import time
+    from contextlib import ExitStack
+    from moltskin.services.core import proxy_bridge
+
+    slots = threading.BoundedSemaphore(3)
+    monkeypatch.setattr(proxy_bridge, "_connection_slots", slots)
+    monkeypatch.setattr(proxy_bridge, "MAX_BRIDGE_CONNECTIONS", 2)
+
+    def until(condition):
+        deadline = time.monotonic() + 3
+        while not condition():
+            assert time.monotonic() < deadline
+            time.sleep(0.005)
+
+    def connect(bridge):
+        return socket.create_connection(("127.0.0.1", bridge.port), timeout=3)
+
+    with ExitStack() as stack:
+        upstream = FakeProxy()
+        stack.callback(upstream.close)
+        first, second = (ProxyBridge({"protocol": "http", "host": "127.0.0.1", "port": upstream.port}).start()
+                         for _ in range(2))
+        stack.callback(first.close)
+        stack.callback(second.close)
+        idle = [stack.enter_context(connect(first)) for _ in range(2)]
+        until(lambda: len(first._tasks) == 2)
+        with connect(first) as overloaded:
+            assert overloaded.recv(256).startswith(b"HTTP/1.1 503")
+        stack.enter_context(connect(second))
+        until(lambda: len(second._tasks) == 1)
+        with connect(second) as overloaded:
+            assert overloaded.recv(256).startswith(b"HTTP/1.1 503")
+        idle[0].close()
+        until(lambda: len(first._tasks) == 1)
+        with connect(second) as allowed:
+            allowed.sendall(b"GET http://budget.test/ HTTP/1.1\r\nHost: budget.test\r\n\r\n")
+            assert allowed.recv(256).startswith(b"HTTP/1.1 200")
+    assert all(slots.acquire(blocking=False) for _ in range(3))
+    assert not slots.acquire(blocking=False)
+
+
+def test_other_local_process_and_origin_form_are_denied():
+    import subprocess
+    import sys
+
+    upstream = FakeProxy()
+    bridge = ProxyBridge({"protocol": "http", "host": "127.0.0.1", "port": upstream.port}).start()
+    try:
+        with socket.create_connection(("127.0.0.1", bridge.port), timeout=3) as page:
+            page.sendall(b"GET / HTTP/1.1\r\nHost: ui.test\r\n\r\n")
+            assert page.recv(256).startswith(b"HTTP/1.1 403")
+        result = subprocess.check_output([sys.executable, "-c", """
+from http.client import HTTPConnection
+import sys
+c = HTTPConnection('127.0.0.1', int(sys.argv[1]), timeout=3)
+c.request('GET', 'http://ui.test/')
+print(c.getresponse().status)
+c.close()
+""", str(bridge.port)], timeout=8)
+        assert result.strip() == b"403"
+        assert upstream.requests == []
+    finally:
+        bridge.close()
+        upstream.close()
+
+
+def test_local_clients_checks_recursive_network_service_owner_and_half_closed():
+    import asyncio
+    from types import SimpleNamespace
+    import psutil
+    from moltskin.services.core.proxy_bridge import _LocalClients
+
+    peer_net = (("127.0.0.1", 51001), ("127.0.0.1", 52000))
+    peer_owner = (("127.0.0.1", 51002), ("127.0.0.1", 52000))
+    peer_half = (("127.0.0.1", 51003), ("127.0.0.1", 52000))
+    peer_other = (("127.0.0.1", 51004), ("127.0.0.1", 52000))
+
+    class FakeProc:
+        def __init__(self, pid, cmd, conns, kids=()):
+            self.pid = pid
+            self._cmd = cmd
+            self._conns = conns
+            self._kids = kids
+            self.recursive_calls = []
+
+        def is_running(self):
+            return True
+
+        def cmdline(self):
+            return list(self._cmd)
+
+        def children(self, recursive=False):
+            self.recursive_calls.append(recursive)
+            return list(self._kids) if recursive else []
+
+        def net_connections(self, kind="tcp4"):
+            return list(self._conns)
+
+    net_proc = FakeProc(
+        999002,
+        ["chromium-helper", "--utility-sub-type=network.mojom.NetworkService"],
+        [
+            SimpleNamespace(laddr=peer_net[0], raddr=peer_net[1], status=psutil.CONN_ESTABLISHED),
+            SimpleNamespace(laddr=peer_half[0], raddr=peer_half[1], status=psutil.CONN_FIN_WAIT2),
+        ],
+    )
+    owner_proc = FakeProc(
+        999001,
+        ["chromium"],
+        [SimpleNamespace(laddr=peer_owner[0], raddr=peer_owner[1], status=psutil.CONN_ESTABLISHED)],
+        kids=[net_proc],
+    )
+
+    clients = _LocalClients()
+    clients.owner = owner_proc
+
+    def make_writer(pair):
+        return SimpleNamespace(get_extra_info=lambda k: pair[0] if k == "peername" else pair[1])
+
+    async def run():
+        assert await clients.permits(make_writer(peer_net)) is True
+        assert await clients.permits(make_writer(peer_owner)) is True
+        assert await clients.permits(make_writer(peer_half)) is True
+        assert await clients.permits(make_writer(peer_other)) is False
+
+    asyncio.run(run())
+    assert owner_proc.recursive_calls and all(owner_proc.recursive_calls)

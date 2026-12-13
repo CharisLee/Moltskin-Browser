@@ -14,7 +14,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from ..core import cdp, config, cookies as cookie_store, db, launcher
-from .common import get_profile_basic
+from .common import checked_copy_source, get_profile_basic
 
 router = APIRouter(tags=["cookies"])
 
@@ -108,7 +108,7 @@ def import_cookies(profile_id: str, payload: CookiePayload):
 def copy_cookies(profile_id: str, source_id: str, mode: str = "merge"):
     with _cookie_write_target(profile_id, "导入") as (directory, target_engine):
         source = get_profile_basic(source_id)
-        items = cookie_store.read_cookies(source["user_data_dir"], engine="chromium")
+        items = cookie_store.read_cookies(checked_copy_source(source), engine="chromium", strict=True)
         if not items:
             raise HTTPException(422, detail={"code": "NO_COOKIES", "message": "源环境没有 Cookie"})
         result = cookie_store.write_cookies(directory, items, mode, engine=target_engine)

@@ -10,14 +10,16 @@ import io
 import json
 import os
 import platform
+import shutil
 import socket
 import struct
+import tempfile
 import threading
 import time
 import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -168,7 +170,9 @@ def _ensure_sync_table(conn) -> None:
             last_synced_at TEXT,
             last_synced_by TEXT NOT NULL DEFAULT '',
             synced_hash    TEXT NOT NULL DEFAULT '',
-            last_error     TEXT NOT NULL DEFAULT ''
+            last_error     TEXT NOT NULL DEFAULT '',
+            needs_review   INTEGER NOT NULL DEFAULT 0,
+            had_cookie_db  INTEGER NOT NULL DEFAULT 0
         )
         """
     )
@@ -177,19 +181,44 @@ def _ensure_sync_table(conn) -> None:
         conn.execute("ALTER TABLE profile_sync_state ADD COLUMN synced_hash TEXT NOT NULL DEFAULT ''")
     if "last_error" not in cols:
         conn.execute("ALTER TABLE profile_sync_state ADD COLUMN last_error TEXT NOT NULL DEFAULT ''")
+    if "needs_review" not in cols:
+        conn.execute("ALTER TABLE profile_sync_state ADD COLUMN needs_review INTEGER NOT NULL DEFAULT 0")
+    if "had_cookie_db" not in cols:
+        conn.execute("ALTER TABLE profile_sync_state ADD COLUMN had_cookie_db INTEGER NOT NULL DEFAULT 0")
 
 
-def _record_sync_error(profile_id: str, message: str) -> None:
+def _save_baseline(conn, profile_id: str, directory: Path, revision: int, origin: str,
+                   timestamp: str, member: str, content_hash: str) -> None:
+    conn.execute(
+        """
+        INSERT INTO profile_sync_state(profile_id, remote_rev, origin_os, last_synced_at, last_synced_by,
+                                       synced_hash, last_error, had_cookie_db)
+        VALUES (?, ?, ?, ?, ?, ?, '', ?)
+        ON CONFLICT(profile_id) DO UPDATE SET
+            remote_rev=excluded.remote_rev,
+            origin_os=excluded.origin_os,
+            last_synced_at=excluded.last_synced_at,
+            last_synced_by=excluded.last_synced_by,
+            synced_hash=excluded.synced_hash,
+            last_error='', needs_review=0, had_cookie_db=excluded.had_cookie_db
+        """,
+        (profile_id, revision, origin, timestamp, member, content_hash,
+         int(cookie_store.chromium_cookies_path(directory).is_file())),
+    )
+
+
+def _record_sync_error(profile_id: str, message: str, *, needs_review: bool = False) -> None:
     try:
         with db.session() as conn:
             _ensure_sync_table(conn)
             conn.execute(
                 """
-                INSERT INTO profile_sync_state(profile_id, remote_rev, origin_os, last_error)
-                VALUES (?, 0, ?, ?)
-                ON CONFLICT(profile_id) DO UPDATE SET last_error=excluded.last_error
+                INSERT INTO profile_sync_state(profile_id, remote_rev, origin_os, last_error, needs_review)
+                VALUES (?, 0, ?, ?, ?)
+                ON CONFLICT(profile_id) DO UPDATE SET last_error=excluded.last_error,
+                    needs_review=MAX(needs_review, excluded.needs_review)
                 """,
-                (profile_id, host_platform.family, (message or "")[:400]),
+                (profile_id, host_platform.family, (message or "")[:400], int(needs_review)),
             )
     except Exception:  # noqa: BLE001
         pass
@@ -252,12 +281,14 @@ def _load_raw_config() -> dict[str, Any]:
     return base
 
 
-def _decrypt_optional(val: str) -> str:
+def _decrypt_optional(val: str, *, required_if_set: bool = False) -> str:
     if not val:
         return ""
     try:
         return decrypt(val) or ""
-    except Exception:  # noqa: BLE001
+    except Exception as exc:
+        if required_if_set:
+            raise TeamSyncError("SYNC_STATE_INCOMPLETE", "本地加密字段无法读取，已保留上一个版本", 409) from exc
         return ""
 
 
@@ -473,8 +504,10 @@ def import_invite_code(invite_code: str, passphrase: str, member_name: str = "")
 # ---------------------------------------------------------------------------
 
 
-def _build_profile_manifest(profile_id: str, *, revision: int = 1, updated_by: str = "") -> tuple[dict[str, Any], Path]:
-    with db.session() as conn:
+def _build_profile_manifest(
+    profile_id: str, *, revision: int = 1, updated_by: str = "", conn=None, validate_source: bool = True,
+) -> tuple[dict[str, Any], Path]:
+    with (db.session() if conn is None else nullcontext(conn)) as conn:
         _ensure_sync_table(conn)
         row = conn.execute("SELECT * FROM profiles WHERE id=?", (profile_id,)).fetchone()
         if row is None:
@@ -483,6 +516,12 @@ def _build_profile_manifest(profile_id: str, *, revision: int = 1, updated_by: s
             raise TeamSyncError("PROFILE_RUNNING", "请先关闭该窗口再导出或推送同步", 409)
 
         sync_row = conn.execute("SELECT * FROM profile_sync_state WHERE profile_id=?", (profile_id,)).fetchone()
+        directory = config.stored_profile_directory(profile_id, row["user_data_dir"])
+        if validate_source:
+            try:
+                cookie_store.check_snapshot_source(directory, dict(sync_row) if sync_row else {})
+            except cookie_store.CookieSnapshotError as exc:
+                raise TeamSyncError(exc.code, str(exc), 409) from exc
         origin_os = (sync_row["origin_os"] if sync_row and sync_row["origin_os"] else "") or host_platform.family
 
         group_name = ""
@@ -504,7 +543,7 @@ def _build_profile_manifest(profile_id: str, *, revision: int = 1, updated_by: s
                     "host": px["host"],
                     "port": int(px["port"]),
                     "username": px["username"] or "",
-                    "password": _decrypt_optional(str(px["password"] or "")),
+                    "password": _decrypt_optional(str(px["password"] or ""), required_if_set=True),
                     "country": px["country"] or "",
                     "timezone": px["timezone"] or "",
                 }
@@ -514,8 +553,8 @@ def _build_profile_manifest(profile_id: str, *, revision: int = 1, updated_by: s
         for k in _PROFILE_SYNC_FIELDS:
             if k in row_keys:
                 profile_fields[k] = row[k]
-        profile_fields["account_password"] = _decrypt_optional(str(row["account_password"] or ""))
-        profile_fields["totp_secret"] = _decrypt_optional(str(row["totp_secret"] or ""))
+        for field in ("account_password", "totp_secret"):
+            profile_fields[field] = _decrypt_optional(str(row[field] or ""), required_if_set=True)
 
         manifest = {
             "bundle_version": 1,
@@ -529,40 +568,41 @@ def _build_profile_manifest(profile_id: str, *, revision: int = 1, updated_by: s
             "proxy": proxy_obj,
             "profile": profile_fields,
         }
-        return manifest, Path(row["user_data_dir"])
+        return manifest, directory
 
 
-def _pack_profile_state_zip(user_data_dir: Path) -> tuple[bytes, str]:
-    """Pack portable cookies + lean Chromium state files and return (zip_bytes, deterministic_content_hash)."""
+def _pack_profile_state_zip(user_data_dir: Path, *, hash_only: bool = False) -> tuple[bytes, str]:
+    """A read failure is never a deletion. Hash checks need no compression."""
+    if not user_data_dir.is_dir() or user_data_dir.is_symlink():
+        raise TeamSyncError("SYNC_STATE_INCOMPLETE", "窗口数据目录缺失或异常，未发布本地状态", 409)
     buf = io.BytesIO()
     digest = hashlib.sha256()
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        cookies_list: list[dict[str, Any]] = []
-        if user_data_dir.is_dir():
-            try:
-                cookies_list = cookie_store.read_cookies(user_data_dir, engine="chromium")
-            except Exception:  # noqa: BLE001
-                cookies_list = []
-        cookies_bytes = json.dumps(cookies_list, ensure_ascii=False, sort_keys=True).encode("utf-8")
-        zf.writestr("cookies.json", cookies_bytes)
+    try:
+        items = cookie_store.read_cookies(user_data_dir, engine="chromium", strict=True)
+        if not isinstance(items, list):
+            raise ValueError("invalid snapshot")
+        cookies_bytes = json.dumps(items, ensure_ascii=False, sort_keys=True).encode("utf-8")
         digest.update(b"cookies:")
         digest.update(cookies_bytes)
-
-        if user_data_dir.is_dir():
+        with (nullcontext() if hash_only else zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED)) as zf:
+            if zf:
+                zf.writestr("cookies.json", cookies_bytes)
+                # Older writers silently encoded read failures as []. Only a
+                # verified writer may authorize deletion on another device.
+                zf.writestr("cookies.complete", b"1")
             entries = sorted(backup._iter_chromium_state_files(user_data_dir), key=lambda pair: pair[1])
-            for src_path, rel_posix in entries:
-                low = rel_posix.lower()
-                if low.endswith(("/cookies", "/cookies-journal", "/cookies-wal", "/cookies-shm")):
+            for src, rel in entries:
+                if rel in cookie_store.CHROMIUM_COOKIE_FILES:
                     continue
-                if low.endswith(cookie_store.CHROMIUM_PORTABLE_FILENAME.lower()):
-                    continue
-                try:
-                    file_bytes = src_path.read_bytes()
-                    zf.writestr(f"state/{rel_posix}", file_bytes)
-                    digest.update(rel_posix.encode("utf-8"))
-                    digest.update(hashlib.sha256(file_bytes).digest())
-                except OSError:
-                    continue
+                payload = src.read_bytes()
+                if zf:
+                    zf.writestr(f"state/{rel}", payload)
+                digest.update(rel.encode("utf-8"))
+                digest.update(hashlib.sha256(payload).digest())
+    except cookie_store.CookieSnapshotError as exc:
+        raise TeamSyncError("SYNC_STATE_INCOMPLETE", str(exc), 409) from exc
+    except Exception as exc:
+        raise TeamSyncError("SYNC_STATE_INCOMPLETE", "窗口数据读取失败，未发布本地状态，请检查后重试", 409) from exc
     return buf.getvalue(), digest.hexdigest()
 
 
@@ -579,77 +619,99 @@ def _compute_content_hash(manifest: dict[str, Any], state_hash: str) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _current_local_hash(profile_id: str) -> str:
-    manifest, user_data_dir = _build_profile_manifest(profile_id)
-    _, state_hash = _pack_profile_state_zip(user_data_dir)
+def _current_local_hash(profile_id: str, *, conn=None) -> str:
+    # During restore, the transaction still owns the pre-restore files and flags.
+    manifest, user_data_dir = _build_profile_manifest(profile_id, conn=conn, validate_source=conn is None)
+    _, state_hash = _pack_profile_state_zip(user_data_dir, hash_only=True)
     return _compute_content_hash(manifest, state_hash)
 
 
-def _apply_profile_state_zip(user_data_dir: Path, state_zip_bytes: bytes) -> tuple[int, str]:
-    """Atomically extract lean state files and materialize portable cookies; returns (cookies_applied, state_hash)."""
-    if not state_zip_bytes:
-        return 0, hashlib.sha256(b"cookies:[]").hexdigest()
+def _stage_state(zf: zipfile.ZipFile, staged: Path, root: Path) -> tuple[list[str], list[dict]]:
+    infos = zf.infolist()
+    if sum(info.file_size for info in infos) > MAX_STATE_UNCOMPRESSED_BYTES:
+        raise TeamSyncError("STATE_TOO_LARGE", "同步状态解压体积超过安全上限（250 MB）", 422)
+    if len(set(zf.namelist())) != len(infos):
+        raise ValueError("duplicate archive entry")
+    items = json.loads(zf.read("cookies.json").decode("utf-8"))
+    if not isinstance(items, list):
+        raise ValueError("invalid cookie list")
+    if "cookies.complete" in zf.namelist():
+        if zf.read("cookies.complete") != b"1":
+            raise ValueError("invalid snapshot marker")
+    elif not items and cookie_store.read_cookies(root, strict=True):
+        raise TeamSyncError("SYNC_EMPTY_UNCONFIRMED", "旧版空快照无法确认是否主动清空，已保留本机数据，请用新版重新发布", 409)
+
+    # Stage in an isolated directory with the recipient's key. A legacy
+    # pending-session file is encrypted for the sender and must not replace it.
+    result = cookie_store.write_cookies(staged, items, mode="replace", engine="chromium")
+    expected = cookie_store.normalize_snapshot(items)
+    if result.get("applied") != len(items) or cookie_store.read_cookies(staged, strict=True) != expected:
+        raise TeamSyncError("SYNC_STATE_MISMATCH", "恢复的 Cookie 与收到的快照不一致，已取消本次同步", 409)
+    changes = list(cookie_store.CHROMIUM_COOKIE_FILES)
+    for info in infos:
+        if info.is_dir() or not info.filename.startswith("state/"):
+            continue
+        rel = info.filename[len("state/"):]
+        if rel in cookie_store.CHROMIUM_COOKIE_FILES or not backup._is_allowed_chromium_restore_rel(rel):
+            continue
+        if any(part in ("", ".", "..") for part in rel.split("/")) or "\\" in rel or ":" in rel:
+            raise ValueError("unsafe archive path")
+        target = staged / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as output:
+            output.write(zf.read(info))
+        changes.append(rel)
+    return changes, expected
+
+
+@contextmanager
+def _install_profile_state(root: Path, data: bytes):
+    """Keep prior files until the enclosing profile + sync baseline transaction commits."""
+    work = Path(tempfile.mkdtemp(prefix=".sync-", dir=root))
+    staged = work / "new"
+    previous = work / "previous"
+    rollback = ExitStack()
     try:
-        zf = zipfile.ZipFile(io.BytesIO(state_zip_bytes))
-    except zipfile.BadZipFile as exc:
-        raise TeamSyncError("INVALID_STATE_ARCHIVE", "同步状态压缩包损坏", 422) from exc
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                changes, expected = _stage_state(zf, staged, root)
+        except TeamSyncError:
+            raise
+        except Exception as exc:
+            raise TeamSyncError("INVALID_STATE_ARCHIVE", "无法验证同步快照，原有数据未变更", 422) from exc
 
-    cookies_applied = 0
-    digest = hashlib.sha256()
-    with zf:
-        infos = sorted(zf.infolist(), key=lambda i: i.filename)
-        total_size = sum(max(0, info.file_size) for info in infos)
-        if total_size > MAX_STATE_UNCOMPRESSED_BYTES:
-            raise TeamSyncError("STATE_TOO_LARGE", "同步状态解压体积超过安全上限（250 MB）", 422)
-        user_data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        resolved_root = user_data_dir.resolve()
-
-        # First handle cookies.json deterministically
-        if "cookies.json" in zf.namelist():
-            try:
-                raw_c = zf.read("cookies.json")
-                items = json.loads(raw_c.decode("utf-8"))
-                norm_bytes = json.dumps(items if isinstance(items, list) else [], ensure_ascii=False, sort_keys=True).encode("utf-8")
-                digest.update(b"cookies:")
-                digest.update(norm_bytes)
-                if isinstance(items, list) and items:
-                    res = cookie_store.write_cookies(user_data_dir, items, mode="replace", engine="chromium")
-                    cookies_applied = int(res.get("applied") or 0)
-            except Exception:  # noqa: BLE001
-                digest.update(b"cookies:[]")
-        else:
-            digest.update(b"cookies:[]")
-
-        # Atomically replace each allowed state file
-        for info in infos:
-            name = info.filename
-            if info.is_dir() or not name.startswith("state/"):
-                continue
-            rel = name[len("state/") :]
-            if not backup._is_allowed_chromium_restore_rel(rel):
-                continue
-            if ".." in Path(rel).parts or Path(rel).is_absolute():
-                continue
-            target = (user_data_dir / rel).resolve()
-            try:
-                target.relative_to(resolved_root)
-            except ValueError:
-                continue
-            target.parent.mkdir(parents=True, exist_ok=True)
-            data = zf.read(info)
-            tmp = target.parent / f".{target.name}.{uuid.uuid4().hex[:8]}.tmp"
-            try:
-                tmp.write_bytes(data)
-                os.replace(tmp, target)
-            finally:
-                if tmp.exists():
-                    try:
-                        tmp.unlink()
-                    except OSError:
-                        pass
-            digest.update(rel.encode("utf-8"))
-            digest.update(hashlib.sha256(data).digest())
-    return cookies_applied, digest.hexdigest()
+        # No untrusted archive path may traverse a link into another profile.
+        for rel in changes:
+            target = root / rel
+            if target.resolve() != target or target.is_symlink():
+                raise ValueError("unsafe profile path")
+            source = staged / rel
+            if target.exists():
+                if not target.is_file():
+                    raise ValueError("expected a file")
+                saved = previous / rel
+                saved.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(target, saved)
+                rollback.callback(saved.replace, target)
+            elif source.is_file():
+                rollback.callback(target.unlink, missing_ok=True)
+            if source.is_file():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(source, target)
+        if cookie_store.read_cookies(root, strict=True) != expected:
+            raise TeamSyncError("SYNC_STATE_MISMATCH", "落盘状态与同步快照不一致，已回滚", 409)
+        yield len(expected)
+    except BaseException as exc:
+        try:
+            rollback.close()
+        except OSError as rollback_error:
+            raise TeamSyncError("SYNC_ROLLBACK_FAILED", f"恢复中断，原件保留在窗口目录 {work.name}/previous，请检查后重试", 500) from rollback_error
+        shutil.rmtree(work, ignore_errors=True)
+        if isinstance(exc, TeamSyncError) or not isinstance(exc, Exception):
+            raise
+        raise TeamSyncError("SYNC_RESTORE_FAILED", "恢复窗口数据失败，本次同步未完成", 409) from exc
+    else:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def _upsert_single_profile_vault(
@@ -736,10 +798,9 @@ def _upsert_profile_from_manifest(
     orig_id = str(manifest.get("profile_id") or "").strip()
     ts = db.now()
 
-    with db.session() as conn:
-        if expected_updated_at is not None:
-            # Serialize the final local check and update, never the download.
-            conn.execute("BEGIN IMMEDIATE")
+    # Exit order is important. A failed SQLite commit must also restore files.
+    with ExitStack() as files, db.session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         _ensure_sync_table(conn)
         existing = conn.execute("SELECT * FROM profiles WHERE id=?", (orig_id,)).fetchone() if orig_id else None
         if expected_updated_at is not None and (existing["updated_at"] if existing else "") != expected_updated_at:
@@ -809,7 +870,11 @@ def _upsert_profile_from_manifest(
         enc_totp = encrypt(str(pfields.get("totp_secret") or "")) or "" if pfields.get("totp_secret") else ""
         desired_name = str(pfields.get("name") or "同步窗口").strip()[:120] or "同步窗口"
 
-        user_data_dir = Path(existing["user_data_dir"]) if is_update else (config.PROFILES_DIR / target_id)
+        try:
+            user_data_dir = (config.stored_profile_directory(target_id, existing["user_data_dir"])
+                             if is_update else config.profile_directory(target_id))
+        except ValueError as exc:
+            raise TeamSyncError("INVALID_PROFILE_DIRECTORY", "窗口存储路径无效", 422) from exc
         user_data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
 
         if is_update:
@@ -940,30 +1005,15 @@ def _upsert_profile_from_manifest(
             ts,
         )
 
-    cookies_applied, state_hash = _apply_profile_state_zip(user_data_dir, state_zip_bytes) if state_zip_bytes else (0, "")
-    # Recompute canonical post-apply hash so local matches remote cleanly for 3-way sync
-    try:
-        synced_hash = _current_local_hash(target_id)
-    except Exception:  # noqa: BLE001
-        synced_hash = _compute_content_hash(manifest, state_hash)
-
-    with db.session() as conn:
-        _ensure_sync_table(conn)
-        rev = int(manifest.get("revision") or 1)
-        conn.execute(
-            """
-            INSERT INTO profile_sync_state(profile_id, remote_rev, origin_os, last_synced_at, last_synced_by, synced_hash, last_error)
-            VALUES (?, ?, ?, ?, ?, ?, '')
-            ON CONFLICT(profile_id) DO UPDATE SET
-                remote_rev=excluded.remote_rev,
-                origin_os=excluded.origin_os,
-                last_synced_at=excluded.last_synced_at,
-                last_synced_by=excluded.last_synced_by,
-                synced_hash=excluded.synced_hash,
-                last_error=''
-            """,
-            (target_id, rev, origin_os or current_os, ts, str(manifest.get("updated_by") or ""), synced_hash),
-        )
+        cookies_applied = 0
+        if state_zip_bytes is not None:
+            cookies_applied = files.enter_context(_install_profile_state(user_data_dir, state_zip_bytes))
+        # A settings-only import cannot confirm an existing window's data.
+        if state_zip_bytes is not None or not is_update:
+            _save_baseline(
+                conn, target_id, user_data_dir, int(manifest.get("revision") or 1), origin_os or current_os,
+                ts, str(manifest.get("updated_by") or ""), _current_local_hash(target_id, conn=conn),
+            )
 
     return {
         "profile_id": target_id,
@@ -981,7 +1031,7 @@ def export_profile_bundle(profile_id: str, passphrase: str, *, include_state: bo
     """Export a single profile + bound proxy + credentials + portable cookies into an E2EE .mskin file."""
     with _profile_guard(profile_id):
         cfg = get_decrypted_config()
-        manifest, user_data_dir = _build_profile_manifest(profile_id, revision=1, updated_by=cfg["member_name"])
+        manifest, user_data_dir = _build_profile_manifest(profile_id, revision=1, updated_by=cfg["member_name"], validate_source=include_state)
         outer = io.BytesIO()
         with zipfile.ZipFile(outer, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False).encode("utf-8"))
@@ -1150,6 +1200,28 @@ def _lease_lost() -> TeamSyncError:
     return TeamSyncError("TEAM_LEASE_LOST", "窗口占用锁已失效或已被接管，已暂停自动推送。请核对团队同步状态。", 409)
 
 
+def session_lease_hash(session_id: str, token: str | None) -> str:
+    return hashlib.sha256(f"{session_id}:{token}".encode()).hexdigest() if token else ""
+
+
+def resume_session_lease(profile_id: str, session_id: str, lease_hash: str) -> None:
+    """Only renew the original, still-live remote lease. Never claim a new one."""
+    with _profile_guard(profile_id):
+        cfg = _require_enabled_config()
+        if not lease_hash or not cfg["auto_lock_pull"] or _current_token(profile_id):
+            raise _lease_lost()
+        with _open_storage(cfg) as storage:
+            record = storage.read_versioned(_lock_key(profile_id))
+            info = _inspect_lock_blob(record, get_device_id(), cfg["lease_ttl_sec"])
+            token = info["lock_token"] if info else ""
+            if not token or session_lease_hash(session_id, token) != lease_hash:
+                raise _lease_lost()
+            # Recheck owner, profile and expiry under the same storage CAS
+            # protocol used by a running session, including server time.
+            _renew_lease(storage, cfg, profile_id, token)
+            _start_heartbeat(profile_id, token, cfg["lease_ttl_sec"])
+
+
 def _owned_lease(storage, cfg, profile_id: str, token: str) -> sync_storage.Snapshot:
     current = storage.read_versioned(_lock_key(profile_id))
     info = _inspect_lock_blob(current, get_device_id(), cfg["lease_ttl_sec"])
@@ -1212,7 +1284,7 @@ def _start_heartbeat(profile_id: str, lock_token: str, ttl: int) -> None:
                 lost = isinstance(exc, TeamSyncError) and exc.code == "TEAM_LEASE_LOST"
                 if lost or time.monotonic() >= deadline:
                     if _stop_heartbeat(profile_id, lock_token) == lock_token:
-                        _record_sync_error(profile_id, _lease_lost().message)
+                        _record_sync_error(profile_id, _lease_lost().message, needs_review=True)
                     return
                 interval = min(5, interval)
 
@@ -1452,7 +1524,7 @@ def _publish_profile(storage, cfg, profile_id: str, force: bool, token: str, exp
     content_hash = _compute_content_hash(manifest, state_hash)
 
     old_digest = str((remote_manifest or {}).get("state_sha256") or "")
-    if not force and old_digest and remote_manifest.get("state_hash") == state_hash:
+    if not force and old_digest and remote_manifest.get("cookies_complete") is True and remote_manifest.get("state_hash") == state_hash:
         # Config-only edits do not need another upload of the browser state.
         digest = old_digest
         enc_state = None
@@ -1460,7 +1532,7 @@ def _publish_profile(storage, cfg, profile_id: str, force: bool, token: str, exp
         enc_state = encrypt_envelope(state_zip, cfg["passphrase"])
         digest = hashlib.sha256(enc_state).hexdigest()
         storage.put_bytes(_snapshot_key(profile_id, digest), enc_state)
-    manifest.update(state_sha256=digest, state_hash=state_hash)
+    manifest.update(state_sha256=digest, state_hash=state_hash, cookies_complete=True)
     enc_manifest = encrypt_envelope(json.dumps(manifest, ensure_ascii=False).encode(), cfg["passphrase"])
     try:
         _owned_lease(storage, cfg, profile_id, token)
@@ -1491,20 +1563,8 @@ def _publish_profile(storage, cfg, profile_id: str, force: bool, token: str, exp
 
     with db.session() as conn:
         _ensure_sync_table(conn)
-        conn.execute(
-            """
-            INSERT INTO profile_sync_state(profile_id, remote_rev, origin_os, last_synced_at, last_synced_by, synced_hash, last_error)
-            VALUES (?, ?, ?, ?, ?, ?, '')
-            ON CONFLICT(profile_id) DO UPDATE SET
-                remote_rev=excluded.remote_rev,
-                origin_os=excluded.origin_os,
-                last_synced_at=excluded.last_synced_at,
-                last_synced_by=excluded.last_synced_by,
-                synced_hash=excluded.synced_hash,
-                last_error=''
-            """,
-            (profile_id, new_rev, manifest["origin_os"], manifest["updated_at"], cfg["member_name"], content_hash),
-        )
+        _save_baseline(conn, profile_id, user_data_dir, new_rev, manifest["origin_os"],
+                       manifest["updated_at"], cfg["member_name"], content_hash)
 
     db.log("sync.push", profile_id, {"revision": new_rev, "state_bytes": uploaded})
     return {
@@ -1539,7 +1599,7 @@ def _local_sync_info(profile_id: str) -> dict[str, Any] | None:
         _ensure_sync_table(conn)
         row = conn.execute(
             """SELECT p.name, p.status, p.updated_at, COALESCE(s.remote_rev, 0) AS remote_rev,
-                      COALESCE(s.synced_hash, '') AS synced_hash
+                      COALESCE(s.synced_hash, '') AS synced_hash, COALESCE(s.needs_review, 0) AS needs_review
                FROM profiles p LEFT JOIN profile_sync_state s ON s.profile_id = p.id WHERE p.id=?""",
             (profile_id,),
         ).fetchone()
@@ -1579,6 +1639,7 @@ def get_sync_status() -> dict[str, Any]:
                 "last_synced_at": r["last_synced_at"],
                 "last_synced_by": str(r["last_synced_by"] or ""),
                 "last_error": str(r["last_error"] or ""),
+                "needs_review": bool(r["needs_review"]),
             }
             for r in conn.execute("SELECT * FROM profile_sync_state").fetchall()
         }
@@ -1690,6 +1751,9 @@ def sync_all(*, allow_cross_os: bool = True) -> dict[str, Any]:
                     continue
                 l_rev = int(local["remote_rev"]) if local else 0
                 r_rev = int(manifest["revision"]) if manifest else 0
+                if local and local["needs_review"]:
+                    errors.append({"profile_id": pid, "action": "sync", "message": "上次退出未能确认，请检查窗口并从面板关闭，或手动拉取云端版本。"})
+                    continue
                 try:
                     if l_rev > r_rev:
                         # A concurrent pull or publish can make the prefetch stale.
@@ -1786,7 +1850,7 @@ def on_before_launch(profile_id: str) -> str | None:
             if manifest:
                 row = _local_sync_info(profile_id)
                 if int(manifest["revision"]) > (int(row["remote_rev"]) if row else 0):
-                    if row and (not row["remote_rev"] or (row["synced_hash"] and _current_local_hash(profile_id) != row["synced_hash"])):
+                    if row and (row["needs_review"] or not row["remote_rev"] or (row["synced_hash"] and _current_local_hash(profile_id) != row["synced_hash"])):
                         msg = "本机与云端均有修改，已保留本机内容。请在团队同步中处理冲突后再打开。"
                         _record_sync_error(profile_id, msg)
                         raise TeamSyncError("SYNC_CONFLICT", msg, 409)
@@ -1833,10 +1897,32 @@ def on_launch_aborted(profile_id: str, lock_token: str | None = None) -> None:
     _finish_lease(profile_id, lock_token)
 
 
-def on_after_close(profile_id: str, session_id: str = "") -> None:
+def on_after_close(
+    profile_id: str, session_id: str = "", *, lease_hash: str | None = None, blocked_reason: str = "",
+    confirmed: bool = False,
+) -> None:
     """Finish only the session that actually closed, never a later lease."""
     expected_token = _current_token(profile_id)
     cfg = get_decrypted_config()
+    if ((session_id and lease_hash is None)
+            or (lease_hash is not None and session_lease_hash(session_id, expected_token) != lease_hash)):
+        if cfg["enabled"]:
+            _record_sync_error(profile_id, _lease_lost().message, needs_review=True)
+        return
+    # Backup and bundle export use the same local state even with team
+    # storage disabled. Only a verified close of the current window clears it.
+    if blocked_reason:
+        _record_sync_error(profile_id, blocked_reason, needs_review=True)
+    elif confirmed and session_id:
+        with db.session() as conn:
+            if conn.execute("PRAGMA table_info(profile_sync_state)").fetchone():
+                _ensure_sync_table(conn)
+                conn.execute(
+                    "UPDATE profile_sync_state SET needs_review=0, last_error='' "
+                    "WHERE profile_id=? AND needs_review=1 AND EXISTS "
+                    "(SELECT 1 FROM profiles WHERE id=? AND last_session_id=? AND status='ready')",
+                    (profile_id, profile_id, session_id),
+                )
     if not cfg["enabled"] or not cfg["passphrase"]:
         if expected_token:
             _stop_heartbeat(profile_id, expected_token)
@@ -1845,10 +1931,10 @@ def on_after_close(profile_id: str, session_id: str = "") -> None:
         # The heartbeat already reported a lost lease. Do not silently retry
         # this close as a fresh standalone push after the other client leaves.
         return
-
     def _finish() -> None:
         try:
-            time.sleep(0.35)  # Allow the browser's final SQLite WAL flush.
+            if not blocked_reason:
+                time.sleep(0.35)  # Allow the browser's final SQLite WAL flush.
             with _profile_guard(profile_id):
                 if _current_token(profile_id) != expected_token:
                     return
@@ -1857,6 +1943,8 @@ def on_after_close(profile_id: str, session_id: str = "") -> None:
                 if row and (row["status"] == "running" or (session_id and row["last_session_id"] != session_id)):
                     return
                 try:
+                    if blocked_reason:
+                        return
                     if row and cfg["auto_push_on_close"]:
                         with _open_storage(cfg) as storage:
                             _push_profile_with_storage(storage, cfg, profile_id, expected_token=expected_token)
@@ -1864,7 +1952,10 @@ def on_after_close(profile_id: str, session_id: str = "") -> None:
                     if expected_token:
                         _finish_lease(profile_id, expected_token)
         except Exception as exc:
-            _record_sync_error(profile_id, f"关窗自动推送失败：{exc}")
+            unresolved = isinstance(exc, TeamSyncError) and exc.code in {
+                "SYNC_STATE_INCOMPLETE", "SYNC_REVIEW_REQUIRED", "TEAM_LEASE_LOST",
+            }
+            _record_sync_error(profile_id, f"关窗自动推送失败：{exc}", needs_review=unresolved)
         finally:
             with _heartbeat_lock:
                 if _pending_closes.get(profile_id) is threading.current_thread():

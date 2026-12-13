@@ -165,7 +165,11 @@ def _write_archive(workdir: Path, include_profiles: bool, *, passphrase: str | N
 
     with closing(sqlite3.connect(db_copy)) as conn, conn:
         conn.execute("DROP TABLE IF EXISTS profile_preset_drafts")
+        conn.execute("DROP TABLE IF EXISTS session_runtime")
         conn.row_factory = sqlite3.Row
+        sync_state = {}
+        if include_profiles and conn.execute("PRAGMA table_info(profile_sync_state)").fetchone():
+            sync_state = {r["profile_id"]: dict(r) for r in conn.execute("SELECT * FROM profile_sync_state")}
         profiles = [
             dict(row)
             for row in conn.execute("SELECT id, name, engine FROM profiles ORDER BY created_at")
@@ -177,6 +181,7 @@ def _write_archive(workdir: Path, include_profiles: bool, *, passphrase: str | N
             )
         ]
     all_profiles = profiles + trashed
+    cookie_profiles = set()
 
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.write(db_copy, DB_NAME)
@@ -195,7 +200,24 @@ def _write_archive(workdir: Path, include_profiles: bool, *, passphrase: str | N
                 if profile.get("purge_started"):
                     continue
                 base = config.profile_directory(profile["id"])
+                try:
+                    cookie_store.check_snapshot_source(base, sync_state.get(profile["id"], {}))
+                    if base.is_dir():
+                        cookie_store.read_cookies(base, strict=True)
+                except cookie_store.CookieSnapshotError as exc:
+                    raise cookie_store.CookieSnapshotError(f"窗口「{profile['name']}」无法生成完整备份。{exc}", exc.code) from exc
                 for file_path, rel_arc in _iter_chromium_state_files(base):
+                    if rel_arc in cookie_store.CHROMIUM_COOKIE_DATABASES:
+                        # A byte copy can miss committed WAL frames. Use the
+                        # SQLite backup API and never pair it with an old journal.
+                        file_copy = workdir / "cookies.sqlite"
+                        _copy_database(file_path, file_copy)
+                        zf.write(file_copy, f"profiles/{profile['id']}/{rel_arc}")
+                        file_copy.unlink()
+                        cookie_profiles.add(profile["id"])
+                        continue
+                    if rel_arc in cookie_store.CHROMIUM_COOKIE_FILES and rel_arc.endswith("-journal"):
+                        continue
                     zf.write(file_path, f"profiles/{profile['id']}/{rel_arc}")
 
         zf.writestr(
@@ -206,6 +228,7 @@ def _write_archive(workdir: Path, include_profiles: bool, *, passphrase: str | N
                     "version": __version__,
                     "created_at": datetime.now(timezone.utc).isoformat(),
                     "include_profiles": include_profiles,
+                    "cookie_profiles": sorted(cookie_profiles),
                     "key_mode": "passphrase" if (passphrase and passphrase.strip()) else key_storage_mode(),
                     "profiles": profiles,
                     "trashed_profiles": trashed,
@@ -465,6 +488,8 @@ def _prepare_incoming(incoming: Path, backup_key: bytes | None = None) -> set[st
 
         conn.execute("UPDATE profiles SET status='ready' WHERE status='running'")
         conn.execute("UPDATE profiles SET last_session_id=NULL")
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_runtime'").fetchone():
+            conn.execute("DELETE FROM session_runtime")
         if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sessions'").fetchone():
             conn.execute(
                 "UPDATE sessions SET state='stopped', pid=NULL, ended_at=COALESCE(ended_at, ?) "
@@ -510,6 +535,28 @@ def restore(archive: bytes, *, passphrase: str | None = None) -> dict[str, Any]:
         except sqlite3.Error as exc:
             raise ValueError(f"备份中的数据库不可用：{exc}") from exc
 
+        # Validate and re-key on the private copy before changing the live
+        # database. An old destination snapshot is never part of the archive.
+        profiles_in = workdir / "profiles"
+        cookie_profiles = manifest.get("cookie_profiles", []) if isinstance(manifest, dict) else []
+        if not isinstance(cookie_profiles, list) or any(
+            not isinstance(pid, str) or pid not in restorable
+            or not cookie_store.chromium_cookies_path(profiles_in / pid).is_file() for pid in cookie_profiles
+        ):
+            raise ValueError("备份中的窗口 Cookie 数据库缺失或与清单不符")
+        cookie_profiles = set(cookie_profiles)
+        if profiles_in.is_dir():
+            for profile_dir in profiles_in.iterdir():
+                if profile_dir.is_dir() and profile_dir.name in restorable:
+                    cookie_store.hydrate_portable_chromium_cookies(profile_dir, backup_key=backup_key)
+                    if profile_dir.name in cookie_profiles:
+                        cookie_store.read_cookies(profile_dir, strict=True)
+                        dest = config.profile_directory(profile_dir.name)
+                        for rel in cookie_store.CHROMIUM_COOKIE_FILES:
+                            target = dest / rel
+                            if target.is_symlink() or target.resolve() != target or (target.exists() and not target.is_file()):
+                                raise ValueError("恢复目标 Cookie 路径异常，已取消恢复")
+
         config.ensure_dirs()
         backup_path = config.DB_PATH.with_suffix(".db.bak")
         if config.DB_PATH.exists():
@@ -526,7 +573,6 @@ def restore(archive: bytes, *, passphrase: str | None = None) -> dict[str, Any]:
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(path, dest)
 
-        profiles_in = workdir / "profiles"
         restored_profiles = 0
         if profiles_in.exists():
             for profile_dir in profiles_in.iterdir():
@@ -554,7 +600,12 @@ def restore(archive: bytes, *, passphrase: str | None = None) -> dict[str, Any]:
                     out.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(item, out)
                     copied_any = True
-                cookie_store.hydrate_portable_chromium_cookies(dest, backup_key=backup_key)
+                # Only a verified full backup may remove absent companions.
+                # Keep config-only and older, partial archives non-destructive.
+                if profile_dir.name in cookie_profiles:
+                    for rel in cookie_store.CHROMIUM_COOKIE_FILES:
+                        if not (profile_dir / rel).is_file():
+                            (dest / rel).unlink(missing_ok=True)
                 if copied_any:
                     restored_profiles += 1
 

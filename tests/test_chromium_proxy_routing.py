@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from playwright.sync_api import Error, sync_playwright
 
-from moltskin.services.core import chromium, config, main
+from moltskin.services.core import chromium, config, launcher, main
 from moltskin.services.core.security import get_token
 
 
@@ -55,7 +55,7 @@ def serve(handler):
 
 
 @pytest.mark.skipif(os.getenv("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1", reason="needs the installed Chromium")
-def test_two_profiles_keep_their_proxy_and_fail_closed(data_dir, monkeypatch):
+def test_two_profiles_keep_their_proxy_and_fail_closed(data_dir, monkeypatch, disposable_chromium_keychain):
     class Origin(Handler):
         def do_GET(self):
             if self.path.partition("?")[0] != "/route":
@@ -70,6 +70,9 @@ def test_two_profiles_keep_their_proxy_and_fail_closed(data_dir, monkeypatch):
         def proxy(marker):
             class Proxy(Handler):
                 def do_GET(self):
+                    if (marker == "B") != bool(self.headers.get("Proxy-Authorization")):
+                        self.send_error(407)
+                        return
                     if self.path.partition("?")[0] != url:
                         self.send_error(403)
                         return
@@ -91,6 +94,7 @@ def test_two_profiles_keep_their_proxy_and_fail_closed(data_dir, monkeypatch):
             if name in ports:
                 record = api.post("/api/v1/proxies", json={
                     "name": name, "host": "127.0.0.1", "port": ports[name], "protocol": "http",
+                    **({"username": "fixture", "password": "test-only"} if name == "B" else {}),
                 }).raise_for_status().json()["data"]
                 settings["proxy_id"] = record["id"]
             profile = api.post("/api/v1/profiles", json=settings).raise_for_status().json()["data"]
@@ -100,12 +104,13 @@ def test_two_profiles_keep_their_proxy_and_fail_closed(data_dir, monkeypatch):
 
         def local_test_launch(profile_dir, *args, **kwargs):
             argv, version = prepare_launch(profile_dir, *args, **kwargs)
-            # Keep proxy selection intact. Only the control process ignores host proxy settings.
-            flags = ["--remote-debugging-port=0", "--disable-background-networking",
-                     "--host-resolver-rules=MAP route.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"]
+            # The synthetic origin needs a name mapping only in the direct control.
+            # Proxied clients must exercise the launcher's actual network policy.
             if profile_dir.name == profiles["direct"]:
-                flags.append("--no-proxy-server")
-            argv[-1:-1] = flags
+                argv[1:1] = [
+                    "--no-proxy-server", "--disable-background-networking",
+                    "--host-resolver-rules=MAP route.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+                ]
             return argv, version
 
         monkeypatch.setattr(chromium, "prepare_launch", local_test_launch)
@@ -139,6 +144,15 @@ def test_two_profiles_keep_their_proxy_and_fail_closed(data_dir, monkeypatch):
 
         with page_for("direct") as control, page_for("B") as b:
             assert route(control) == "direct"
+            bridge = launcher._active_bridges[launcher.status(profiles["B"])["session_id"]]
+            # Even a syntactically valid proxy request from another local
+            # process must not spend this browser's upstream credentials.
+            client = HTTPConnection("127.0.0.1", bridge.port, timeout=5)
+            try:
+                client.request("GET", url)
+                assert client.getresponse().status == 403
+            finally:
+                client.close()
             with page_for("A") as a:
                 assert route(a) == "A"
                 assert route(b) == "B"

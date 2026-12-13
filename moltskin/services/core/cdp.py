@@ -935,10 +935,16 @@ def minimize_browser_window(profile_dir: str | Path) -> bool:
 def export_live_cookies(profile_dir: str | Path) -> list[dict[str, Any]]:
     """Read all decrypted cookies from the running Chromium instance via Storage.getCookies."""
     with CDPBrowserSession(profile_dir, timeout=5.0) as cdp:
-        raw_cookies = cdp.call("Storage.getCookies").get("cookies") or []
+        raw_cookies = cdp.call("Storage.getCookies").get("cookies")
+    if not isinstance(raw_cookies, list):
+        raise CDPError("INCOMPLETE_SNAPSHOT", "浏览器未返回完整的 Cookie 列表", 409)
     result: list[dict[str, Any]] = []
     for c in raw_cookies:
-        if c.get("partitionKey"):
+        if not isinstance(c, dict) or not all(k in c for k in ("name", "value", "domain")):
+            raise CDPError("INCOMPLETE_SNAPSHOT", "浏览器返回的 Cookie 结构不完整", 409)
+        if c.get("partitionKey") is not None or c.get("partitionKeyOpaque"):
+            # Skip third-party CHIPS partitioned cookies (e.g. Cloudflare/Stripe/YouTube embeds)
+            # so modern websites never block panel close, team sync, or full backups.
             continue
         same_site = str(c.get("sameSite") or "unspecified").lower()
         same_site = {"none": "no_restriction", "lax": "lax", "strict": "strict"}.get(
@@ -950,7 +956,7 @@ def export_live_cookies(profile_dir: str | Path) -> list[dict[str, Any]]:
         result.append(
             {
                 "name": c["name"],
-                "value": c.get("value", ""),
+                "value": c["value"],
                 "domain": c["domain"],
                 "path": c.get("path") or "/",
                 "expires": expires,

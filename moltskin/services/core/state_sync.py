@@ -107,27 +107,25 @@ def sync(
     result: dict[str, Any] = {"parts": sorted(wanted), "bytes": 0, "cookies": 0, "storage": False}
 
     if "cookies" in wanted:
-        items = cookie_store.read_chromium_cookies(source)
+        items = cookie_store.read_chromium_cookies(source, strict=True)
         for item in items:
             if item.get("partitionKey") or item.get("isPartitionedAttributeSet") or item.get("originAttributes"):
                 raise cookie_store.CookieImportError("此批 Cookie 含有分区、容器或第一方限制，暂不支持导入或复制")
         copied_bytes = 0
-        for rel in (
-            Path("Default") / "Network" / "Cookies",
-            Path("Default") / "Cookies",
-            Path(cookie_store.CHROMIUM_PORTABLE_FILENAME),
-        ):
+        for rel in (*cookie_store.CHROMIUM_COOKIE_DATABASES,
+                    cookie_store.CHROMIUM_PORTABLE_FILENAME, cookie_store.PENDING_SESSION_FILENAME):
             src_file = source / rel
             dst_file = target / rel
             if src_file.is_file() and not src_file.is_symlink():
                 copied_bytes += _copy_file(src_file, dst_file)
             else:
                 dst_file.unlink(missing_ok=True)
+                if rel in cookie_store.CHROMIUM_COOKIE_DATABASES:
+                    for suffix in ("-wal", "-shm", "-journal"):
+                        Path(str(dst_file) + suffix).unlink(missing_ok=True)
         if items:
             cookie_store.write_chromium_cookies(target, items, mode="merge")
             result["cookies"] = len(items)
-        elif copied_bytes > 0:
-            result["cookies"] = 1
         result["bytes"] += copied_bytes
 
     if "storage" in wanted:

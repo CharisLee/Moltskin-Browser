@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
-from ..core import db
+from ..core import config, cookies, db
 
 
 def new_id(prefix: str) -> str:
@@ -22,6 +22,20 @@ def get_profile_basic(profile_id: str) -> sqlite3.Row:
     if row is None:
         raise HTTPException(404, detail={"code": "PROFILE_NOT_FOUND", "message": "环境不存在"})
     return row
+
+
+def checked_copy_source(row: sqlite3.Row) -> str:
+    """Apply the same handoff guard used by backups and team publication."""
+    base = config.stored_profile_directory(row["id"], row["user_data_dir"])
+    with db.session() as conn:
+        state = None
+        if conn.execute("PRAGMA table_info(profile_sync_state)").fetchone():
+            state = conn.execute("SELECT * FROM profile_sync_state WHERE profile_id=?", (row["id"],)).fetchone()
+    try:
+        cookies.check_snapshot_source(base, dict(state) if state else {})
+    except cookies.CookieSnapshotError as exc:
+        raise HTTPException(409, detail={"code": exc.code, "message": str(exc)}) from exc
+    return str(base)
 
 
 class BatchRequest(BaseModel):

@@ -113,6 +113,8 @@ def run(profile: dict, proxy: dict | None = None) -> dict:
             **host_platform.process_start_kwargs(),
         )
         try:
+            if bridge is not None:
+                bridge.bind_browser(proc.pid)
             cdp.navigate(profile_dir, TEST_URL, wait_until="domcontentloaded", timeout=45.0)
             time.sleep(10.0)
             shot = cdp.screenshot(profile_dir, full_page=False, image_format="png")

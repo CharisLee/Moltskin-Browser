@@ -23,6 +23,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -72,20 +73,14 @@ def pending_libsecret_ref_path() -> Path:
 def _write_atomic_bytes(path: Path, data: bytes) -> None:
     """Write ``data`` atomically with mode 0600 + fsync so crashes never truncate key files."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    # Multiple callers in one process must never share a staging inode.
+    fd, name = tempfile.mkstemp(prefix=f".{path.name}.tmp.", dir=path.parent)
+    tmp = Path(name)
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
             fh.flush()
-            try:
-                os.fsync(fh.fileno())
-            except OSError:
-                pass
-        try:
-            os.chmod(tmp, 0o600)
-        except OSError:
-            pass
+            os.fsync(fh.fileno())
         os.replace(tmp, path)
     except BaseException:
         try:

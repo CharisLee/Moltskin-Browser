@@ -323,6 +323,32 @@ Heartbeats run every third of the lease duration or every 45 seconds, whichever
 is shorter. HTTP storage uses its response date when available. Keep device
 clocks synchronized for shared folders and servers that omit the date.
 
+### Incomplete saves and supervisor restarts
+
+Read `profiles[id].last_error` and `profiles[id].needs_review` from
+`GET /sync/status`. A pending review blocks publication, including a forced
+push and a bundle export with browser state. It also blocks full backup and
+copying that window's state to another local window. A settings-only bundle
+remains available. To keep local changes, open the original profile on the same device,
+check its contents and close it from the panel. An explicit pull replaces
+local state with the remote copy. Confirm that choice with the operator.
+
+| Error | Effect |
+|---|---|
+| `SYNC_STATE_INCOMPLETE` | A required file is missing, unreadable or inconsistent. The previous remote revision stays in place. |
+| `SYNC_REVIEW_REQUIRED` | The last exit or restore needs review. If the error identifies a recovery directory, preserve its contents and inspect the files before retrying. |
+| `SYNC_EMPTY_UNCONFIRMED` | A legacy empty snapshot cannot clear existing local items. Republish from a verified source using an updated client. |
+| `SYNC_STATE_MISMATCH` | Restored values failed verification. The local sync baseline did not advance. |
+| `SYNC_ROLLBACK_FAILED` | The filesystem refused rollback. Inspect the retained `.sync-*/previous` directory before retrying. |
+
+Closing Chromium directly can leave recent encrypted changes unavailable to
+the sync service. Closing from the panel is the supported way to confirm the
+latest persistent state. Automatic recovery of a still-running window checks
+the original process, profile, session and unexpired lease. Authenticated
+proxy connections may drop during a restart. The bridge can resume on its
+original port when the configuration still matches and the port is available.
+An expired lease cannot guarantee exclusive access during a long outage.
+
 - Shared folders require a single filesystem that coordinates file locks and
   atomic replacements across all clients. The connection test checks locking
   on one device. Asynchronous replicas such as iCloud and OneDrive cannot
@@ -351,12 +377,22 @@ clocks synchronized for shared folders and servers that omit the date.
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/backup?include_profiles=true` | Zip: `moltskin.db`, `extensions/`, optional `profiles/*/cookies.sqlite` + `storage/` |
+| GET | `/backup?include_profiles=true` | ZIP containing `moltskin.db`, extensions and selected Chromium profile files. |
 | POST | `/backup/restore` | Multipart `file=@backup.zip` |
 
 A database-only backup uses SQLite's online snapshot, so profiles may keep
-running. `include_profiles=true` requires everything stopped. It includes Camoufox login state for active and recycled profiles. The manifest lists recycled entries in `trashed_profiles`. Chromium profiles and interrupted permanent deletions appear in `profile_data_excluded` when profile data is requested. Their settings are included in the database snapshot. Restore keeps the
-previous database as `moltskin.db.bak`, including its committed WAL changes. Restored environments use the current installation's profile directory. Sessions that were active when the backup was taken are archived as stopped, and historical session records remain available.
+running. `include_profiles=true` requires all windows to be closed. It includes
+selected Chromium state for active and recycled profiles. The manifest lists
+recycled entries in `trashed_profiles` and interrupted permanent deletions in
+`profile_data_excluded`. The `cookie_profiles` list identifies profiles with
+a complete SQLite cookie database, including committed WAL changes. Only
+those entries authorize removal of stale companion files on the destination.
+
+Restore validates incoming portable snapshots on a private copy before
+replacing the database. The previous database is saved as `moltskin.db.bak`.
+Profiles use the current installation's data directory. Sessions that were
+active when the backup was taken are archived as stopped. Live process,
+bridge and lease recovery records stay on the original machine.
 
 ## Schedules
 

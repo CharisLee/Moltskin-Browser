@@ -43,6 +43,18 @@ npx moltskin install
 npx moltskin launch --profile us-demo-1 --url https://example.com
 ```
 
+## Proxy bridge limits
+
+The authenticated proxy bridge listens on IPv4 loopback. Each bridge accepts
+up to 128 simultaneous client sockets, with a shared budget of 512 across
+bridges in the same SDK instance. Idle clients occupy slots. Browser exit or
+`await browser.close()` closes the bridge and its pending connections.
+
+The Node SDK checks the proxy request format and the loopback address.
+Other local processes can still send valid proxy requests. Use a separate
+machine or operating system environment when local programs are untrusted.
+The desktop Python service also checks which process owns the client socket.
+
 ## Links
 
 - GitHub Repository: https://github.com/yushui2022/Moltskin-Browser

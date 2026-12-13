@@ -4891,7 +4891,10 @@
     "网页近似设备内存": "Bộ nhớ thiết bị ước lượng (Web)",
     "自动匹配芯片代际 OS 版本、UA、显卡参数/扩展、核数与屏幕配对、微噪声、代理定位与 WebRTC IP。": "Tự động khớp phiên bản HĐH theo đời chip, UA, tham số/tiện ích WebGL, số nhân/màn hình, nhiễu nhẹ, vị trí proxy và WebRTC IP.",
     "覆盖 WEBGL_debug_renderer_info 厂商/型号，并同步对应硬件家族的 WebGL 参数、扩展列表与 WebGPU 档位。": "Ghi đè WEBGL_debug_renderer_info và đồng bộ tham số WebGL, danh sách tiện ích và mức WebGPU theo dòng phần cứng.",
-    "覆盖 WebGL 厂商/型号并同步对应硬件家族的参数、扩展与 WebGPU 档位。": "Ghi đè nhà sản xuất/mẫu WebGL và đồng bộ tham số, tiện ích và mức WebGPU theo dòng phần cứng."
+    "覆盖 WebGL 厂商/型号并同步对应硬件家族的参数、扩展与 WebGPU 档位。": "Ghi đè nhà sản xuất/mẫu WebGL và đồng bộ tham số, tiện ích và mức WebGPU theo dòng phần cứng.",
+    "⚠ 同步冲突": "⚠ Xung đột đồng bộ",
+    "⚠ 同步待确认": "⚠ Cần kiểm tra đồng bộ",
+    "请先检查窗口并从面板关闭": "Vui lòng kiểm tra cửa sổ và đóng từ bảng điều khiển trước"
   },
   "tpl": [
     [

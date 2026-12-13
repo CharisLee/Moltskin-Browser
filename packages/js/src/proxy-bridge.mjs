@@ -4,8 +4,40 @@
  */
 
 import http from "node:http";
+import https from "node:https";
 import net from "node:net";
 import tls from "node:tls";
+
+const MAX_PROFILE_CONNECTIONS = 128;
+const MAX_TOTAL_CONNECTIONS = 512;
+const IDLE_MS = 300_000;
+const CONNECT_MS = 20_000;
+let activeConnections = 0;
+
+function destroyOnTimeout() {
+  this.destroy();
+}
+
+function connectUpstream(upstream, client) {
+  return new Promise((resolve, reject) => {
+    const secure = upstream.protocol === "https";
+    const opts = { host: upstream.host, port: upstream.port };
+    const socket = secure
+      ? tls.connect({ ...opts, servername: net.isIP(opts.host) ? undefined : opts.host })
+      : net.createConnection(opts);
+    const cancel = () => socket.destroy();
+    client.once("close", cancel);
+    socket.once("close", () => {
+      client.off("close", cancel);
+      reject(new Error("Proxy connection closed"));
+    });
+    socket.setNoDelay(true);
+    socket.setTimeout(CONNECT_MS, destroyOnTimeout);
+    socket.once("error", reject);
+    socket.once(secure ? "secureConnect" : "connect", () => resolve(socket));
+    if (client.destroyed) cancel();
+  });
+}
 
 function basicAuthHeader(username, password) {
   const token = Buffer.from(`${username || ""}:${password || ""}`, "utf8").toString("base64");
@@ -32,6 +64,7 @@ function readExact(socket, length, timeoutMs = 20000) {
       chunks.push(chunk);
       total += chunk.length;
       if (total >= length) {
+        socket.pause();
         cleanup();
         const combined = Buffer.concat(chunks, total);
         const exact = combined.subarray(0, length);
@@ -56,20 +89,12 @@ function readExact(socket, length, timeoutMs = 20000) {
     socket.on("data", onData);
     socket.on("error", onError);
     socket.on("close", onClose);
+    socket.resume();
   });
 }
 
-async function openSocks5Tunnel(upstream, targetHost, targetPort) {
-  const sock = await new Promise((resolve, reject) => {
-    const s = net.createConnection({ host: upstream.host, port: upstream.port });
-    s.setNoDelay(true);
-    const onErr = (err) => reject(err);
-    s.once("error", onErr);
-    s.once("connect", () => {
-      s.off("error", onErr);
-      resolve(s);
-    });
-  });
+async function openSocks5Tunnel(upstream, targetHost, targetPort, client) {
+  const sock = await connectUpstream(upstream, client);
 
   try {
     const hasAuth = Boolean(upstream.username || upstream.password);
@@ -114,6 +139,7 @@ async function openSocks5Tunnel(upstream, targetHost, targetPort) {
     } else {
       throw new Error(`Unsupported SOCKS5 ATYP: ${atyp}`);
     }
+    sock.setTimeout(IDLE_MS);
     return sock;
   } catch (err) {
     sock.destroy();
@@ -121,20 +147,8 @@ async function openSocks5Tunnel(upstream, targetHost, targetPort) {
   }
 }
 
-async function openHttpUpstreamTunnel(upstream, targetHost, targetPort) {
-  const isTls = upstream.protocol === "https";
-  const sock = await new Promise((resolve, reject) => {
-    const s = isTls
-      ? tls.connect({ host: upstream.host, port: upstream.port, servername: upstream.host })
-      : net.createConnection({ host: upstream.host, port: upstream.port });
-    s.setNoDelay(true);
-    const onErr = (err) => reject(err);
-    s.once("error", onErr);
-    s.once(isTls ? "secureConnect" : "connect", () => {
-      s.off("error", onErr);
-      resolve(s);
-    });
-  });
+async function openHttpUpstreamTunnel(upstream, targetHost, targetPort, client) {
+  const sock = await connectUpstream(upstream, client);
 
   try {
     const hostPort = targetHost.includes(":") ? `[${targetHost}]:${targetPort}` : `${targetHost}:${targetPort}`;
@@ -166,6 +180,7 @@ async function openHttpUpstreamTunnel(upstream, targetHost, targetPort) {
         buf = Buffer.concat([buf, chunk]);
         const idx = buf.indexOf("\r\n\r\n");
         if (idx !== -1) {
+          sock.pause();
           cleanup();
           const statusLine = buf.subarray(0, buf.indexOf("\r\n")).toString("latin1");
           const rest = buf.subarray(idx + 4);
@@ -192,6 +207,7 @@ async function openHttpUpstreamTunnel(upstream, targetHost, targetPort) {
       sock.on("error", onErr);
       sock.on("close", onClose);
     });
+    sock.setTimeout(IDLE_MS);
     return sock;
   } catch (err) {
     sock.destroy();
@@ -232,7 +248,12 @@ export class ProxyBridge {
   }
 
   async start() {
-    const server = http.createServer((req, res) => {
+    if (this.server) throw new Error("Proxy bridge is already running");
+    const server = http.createServer({ headersTimeout: 30_000, maxHeaderSize: 65536 }, (req, res) => {
+      if (!this._sockets.has(req.socket) || !/^https?:\/\//i.test(req.url)) {
+        res.writeHead(403, { Connection: "close" }).end();
+        return;
+      }
       this._handleHttpRequest(req, res).catch(() => {
         if (!res.headersSent) {
           res.writeHead(502, { "Content-Type": "text/plain" });
@@ -241,9 +262,24 @@ export class ProxyBridge {
       });
     });
 
+    server.maxConnections = MAX_PROFILE_CONNECTIONS;
+    server.maxRequestsPerSocket = 1;
+    server.on("connection", (socket) => {
+      if (socket.remoteAddress !== "127.0.0.1" || activeConnections >= MAX_TOTAL_CONNECTIONS) {
+        socket.destroy();
+        return;
+      }
+      activeConnections++;
+      this._sockets.add(socket);
+      socket.setTimeout(IDLE_MS, destroyOnTimeout);
+      socket.once("close", () => {
+        this._sockets.delete(socket);
+        activeConnections--;
+      });
+    });
     server.on("connect", (req, clientSock, head) => {
-      this._sockets.add(clientSock);
-      clientSock.once("close", () => this._sockets.delete(clientSock));
+      if (!this._sockets.has(clientSock)) return clientSock.destroy();
+      clientSock.on("error", () => clientSock.destroy());
       this._handleConnect(req, clientSock, head).catch(() => {
         if (!clientSock.destroyed) {
           clientSock.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
@@ -269,11 +305,8 @@ export class ProxyBridge {
     const { host, port } = splitHostPort(req.url || "", 443);
     const upstreamSock =
       this.upstream.protocol === "socks5"
-        ? await openSocks5Tunnel(this.upstream, host, port)
-        : await openHttpUpstreamTunnel(this.upstream, host, port);
-
-    this._sockets.add(upstreamSock);
-    upstreamSock.once("close", () => this._sockets.delete(upstreamSock));
+        ? await openSocks5Tunnel(this.upstream, host, port, clientSock)
+        : await openHttpUpstreamTunnel(this.upstream, host, port, clientSock);
 
     clientSock.write("HTTP/1.1 200 Connection Established\r\n\r\n");
     if (head && head.length > 0) {
@@ -288,61 +321,54 @@ export class ProxyBridge {
     };
     clientSock.on("error", teardown);
     upstreamSock.on("error", teardown);
+    upstreamSock.once("close", () => clientSock.end());
   }
 
   async _handleHttpRequest(req, res) {
     const targetUrl = new URL(req.url);
     const targetPort = Number(targetUrl.port) || (targetUrl.protocol === "https:" ? 443 : 80);
 
-    if (this.upstream.protocol === "socks5") {
-      const upstreamSock = await openSocks5Tunnel(this.upstream, targetUrl.hostname, targetPort);
-      this._sockets.add(upstreamSock);
-      upstreamSock.once("close", () => this._sockets.delete(upstreamSock));
-
-      const proxyReq = http.request(
-        {
-          createConnection: () => upstreamSock,
-          method: req.method,
-          host: targetUrl.hostname,
-          port: targetPort,
-          path: targetUrl.pathname + targetUrl.search,
-          headers: { ...req.headers, host: targetUrl.host },
-        },
-        (proxyRes) => {
-          res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
-          proxyRes.pipe(res);
-        },
-      );
-      proxyReq.on("error", () => {
-        if (!res.headersSent) res.writeHead(502);
-        res.end("Bad Gateway");
+    const client = req.socket;
+    const headers = { ...req.headers, host: targetUrl.host, connection: "close" };
+    delete headers["proxy-authorization"];
+    delete headers["proxy-connection"];
+    const socks = this.upstream.protocol === "socks5";
+    const secure = this.upstream.protocol === "https";
+    const options = { method: req.method, headers, path: req.url, agent: false };
+    if (socks) {
+      const host = targetUrl.hostname.replace(/^\[|\]$/g, "");
+      const socket = await openSocks5Tunnel(this.upstream, host, targetPort, client);
+      // Supplying agent:false creates a one-shot Agent and bypasses createConnection.
+      // The SOCKS socket must be the only path to the destination.
+      delete options.agent;
+      Object.assign(options, {
+        host, port: targetPort, path: targetUrl.pathname + targetUrl.search,
+        createConnection: () => socket,
       });
-      req.pipe(proxyReq);
-      return;
+    } else {
+      options.host = this.upstream.host;
+      options.port = this.upstream.port;
+      if (this.upstream.username || this.upstream.password) {
+        headers["proxy-authorization"] = basicAuthHeader(this.upstream.username, this.upstream.password);
+      }
     }
-
-    const headers = { ...req.headers };
-    if (this.upstream.username || this.upstream.password) {
-      headers["proxy-authorization"] = basicAuthHeader(this.upstream.username, this.upstream.password);
-    }
-    const proxyReq = http.request(
-      {
-        host: this.upstream.host,
-        port: this.upstream.port,
-        method: req.method,
-        path: req.url,
-        headers,
-      },
-      (proxyRes) => {
-        res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
-        proxyRes.pipe(res);
-      },
-    );
-    proxyReq.on("error", () => {
+    const request = (secure ? https : http).request(options, (response) => {
+      res.writeHead(response.statusCode || 502, response.headers);
+      response.on("error", () => res.destroy());
+      response.pipe(res);
+    });
+    // readExact paused the tunnel before handing it to the HTTP parser.
+    if (socks) request.once("socket", (socket) => socket.resume());
+    request.setTimeout(IDLE_MS, destroyOnTimeout);
+    request.on("error", () => {
       if (!res.headersSent) res.writeHead(502);
       res.end("Bad Gateway");
     });
-    req.pipe(proxyReq);
+    const cancel = () => request.destroy();
+    client.once("close", cancel);
+    request.once("close", () => client.off("close", cancel));
+    if (client.destroyed) cancel();
+    else req.pipe(request);
   }
 
   async close() {
@@ -374,7 +400,7 @@ export async function resolveProxy(proxyUrl) {
   if (!["http", "https", "socks5"].includes(protocol)) {
     throw new Error(`Unsupported proxy protocol: ${protocol} (expected http, https, or socks5)`);
   }
-  const host = parsed.hostname;
+  const host = parsed.hostname.replace(/^\[|\]$/g, "");
   if (!host) {
     throw new Error(`Invalid proxy URL (missing host): ${proxyUrl}`);
   }

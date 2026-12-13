@@ -221,12 +221,16 @@ function buildChromiumArgs(build, profileDir, fp, options, proxyServer) {
   return args;
 }
 
+function hasExited(child) {
+  return child.exitCode != null || child.signalCode != null;
+}
+
 async function waitForDevToolsActivePort(profileDir, child, timeoutMs = 20000) {
   const portFile = path.join(profileDir, "DevToolsActivePort");
   const deadline = Date.now() + Math.max(500, timeoutMs);
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      throw new Error(`Moltskin Chromium exited unexpectedly during startup (code=${child.exitCode})`);
+    if (hasExited(child)) {
+      throw new Error(`Moltskin Chromium exited unexpectedly during startup (code=${child.exitCode ?? child.signalCode})`);
     }
     if (fs.existsSync(portFile)) {
       try {
@@ -273,7 +277,7 @@ export class MoltskinBrowser {
   }
 
   isRunning() {
-    return this.process.exitCode === null && !this.process.killed;
+    return !hasExited(this.process) && !this.process.killed;
   }
 
   async connectPlaywright(playwright, options = {}) {
@@ -288,18 +292,20 @@ export class MoltskinBrowser {
     if (this._closed) return;
     this._closed = true;
     try {
-      if (this.process.exitCode === null) {
+      if (!hasExited(this.process)) {
         const exited = new Promise((resolve) => this.process.once("exit", resolve));
         try {
           this.process.kill("SIGTERM");
         } catch {
           // ignore
         }
-        await Promise.race([
-          exited,
-          new Promise((r) => setTimeout(r, timeoutMs)),
-        ]);
-        if (this.process.exitCode === null) {
+        let timer;
+        try {
+          await Promise.race([exited, new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); })]);
+        } finally {
+          clearTimeout(timer);
+        }
+        if (!hasExited(this.process)) {
           try {
             this.process.kill("SIGKILL");
           } catch {
@@ -361,6 +367,8 @@ export async function launchBrowser(options = {}) {
       env,
       detached: false,
     });
+    // A window may be closed by the user without calling the SDK's close().
+    if (bridge) child.once("exit", () => { void bridge.close().catch(() => {}); });
 
     const { port, wsPath } = await waitForDevToolsActivePort(profileDir, child, options.cdpTimeoutMs || 20000);
     return new MoltskinBrowser({
@@ -375,7 +383,7 @@ export async function launchBrowser(options = {}) {
       bridge,
     });
   } catch (err) {
-    if (child && child.exitCode === null) {
+    if (child && !hasExited(child)) {
       try {
         child.kill("SIGKILL");
       } catch {

@@ -4890,7 +4890,10 @@
     "网页近似设备内存": "Web Approximate Device Memory",
     "自动匹配芯片代际 OS 版本、UA、显卡参数/扩展、核数与屏幕配对、微噪声、代理定位与 WebRTC IP。": "Automatically matches chip-era OS version, UA, WebGL params/extensions, core-screen pairing, micro-noise, proxy geolocation, and WebRTC IP.",
     "覆盖 WEBGL_debug_renderer_info 厂商/型号，并同步对应硬件家族的 WebGL 参数、扩展列表与 WebGPU 档位。": "Overrides WEBGL_debug_renderer_info vendor/renderer and synchronizes hardware-family WebGL parameters, extension lists, and WebGPU adapter tiers.",
-    "覆盖 WebGL 厂商/型号并同步对应硬件家族的参数、扩展与 WebGPU 档位。": "Overrides WebGL vendor/renderer and synchronizes hardware-family parameters, extensions, and WebGPU tiers."
+    "覆盖 WebGL 厂商/型号并同步对应硬件家族的参数、扩展与 WebGPU 档位。": "Overrides WebGL vendor/renderer and synchronizes hardware-family parameters, extensions, and WebGPU tiers.",
+    "⚠ 同步冲突": "⚠ Sync conflict",
+    "⚠ 同步待确认": "⚠ Sync review needed",
+    "请先检查窗口并从面板关闭": "Inspect the window and close it from the panel first"
   },
   "tpl": [
     [

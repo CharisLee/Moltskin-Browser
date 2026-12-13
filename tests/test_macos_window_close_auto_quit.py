@@ -137,7 +137,7 @@ def test_macos_window_close_watcher_respects_disabled_setting_and_runtime_headle
     sys.platform != "darwin" or os.environ.get("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1",
     reason="Native macOS Chromium window-close verification",
 )
-def test_native_macos_last_window_close_auto_quits_chromium(data_dir: Path):
+def test_native_macos_last_window_close_auto_quits_chromium(data_dir: Path, disposable_chromium_keychain):
     builds, ver, _ = chromium_native.build_catalog()
     if not ver:
         pytest.skip("No native Chromium kernel installed")

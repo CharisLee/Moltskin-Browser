@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -32,6 +33,12 @@ def _close_bridge(session_id: str) -> None:
     bridge = _active_bridges.pop(session_id, None)
     if bridge is not None:
         bridge.close()
+
+
+def _proxy_hash(proxy) -> str:
+    # Hash the stored ciphertext, never persist a second copy of a secret.
+    fields = [proxy[k] for k in ("id", "protocol", "host", "port", "username", "password")]
+    return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
 
 
 class LaunchError(Exception):
@@ -132,12 +139,39 @@ def _finish_session(
     message: str | None = None,
     *,
     observed_exit: bool = False,
+    clean_exit: bool = False,
 ) -> None:
     _close_bridge(session_id)
     with _window_watch_lock:
         _window_watch_state.pop(session_id, None)
         _headless_sessions.discard(session_id)
+    blocked = ""
     with db.session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        entry = conn.execute(
+            "SELECT s.state,s.error_code,s.error_message,s.started_at,r.lease_hash,r.snapshot_pending,"
+            "p.user_data_dir,p.last_session_id FROM sessions s JOIN profiles p ON p.id=s.profile_id "
+            "LEFT JOIN session_runtime r ON r.session_id=s.id WHERE s.id=?",
+            (session_id,),
+        ).fetchone()
+        if not entry:
+            return
+        if entry["error_code"] == "RECOVERY_UNCONFIRMED":
+            code, message = entry["error_code"], entry["error_message"]
+            blocked = message
+        elif entry["snapshot_pending"]:
+            code = "SNAPSHOT_UNCONFIRMED"
+            message = blocked = "关窗快照未能确认，已保留上一版本。请重新打开窗口并从面板关闭后再同步。"
+        elif (state in ("crashed", "killed") or code == "EXIT_UNCONFIRMED"
+              or (observed_exit and not clean_exit and entry["state"] != "stopping")):
+            blocked = "窗口退出状态未确认，已暂停自动推送，请检查后再同步。"
+        elif clean_exit and entry["state"] == "running" and entry["last_session_id"] == session_id:
+            try:
+                directory = config.stored_profile_directory(profile_id, entry["user_data_dir"])
+                cookie_store.confirm_empty_after_exit(directory, entry["started_at"])
+            except Exception:
+                code = "SNAPSHOT_UNCONFIRMED"
+                message = blocked = "无法确认窗口的最后一次保存，已保留上一版本。请从面板重新打开并关闭窗口。"
         changed = conn.execute(
             "UPDATE sessions SET state=?, error_code=?, error_message=?, ended_at=COALESCE(ended_at, ?) "
             "WHERE id=? AND (state IN ('starting','running','stopping') OR (? AND error_code='EXIT_UNCONFIRMED'))",
@@ -145,6 +179,7 @@ def _finish_session(
         )
         if not changed.rowcount:
             return
+        conn.execute("DELETE FROM session_runtime WHERE session_id=?", (session_id,))
         profile_status = "ready" if state in ("stopped", "killed") else "crashed"
         latest = conn.execute(
             "UPDATE profiles SET status=?, updated_at=? WHERE id=? AND last_session_id=?",
@@ -152,11 +187,14 @@ def _finish_session(
         )
     # A failed startup has no browser state to publish. The pending launch
     # releases its own lease only after it has reaped the child.
-    if not latest.rowcount or state == "failed":
+    if not latest.rowcount or state == "failed" or entry["state"] not in ACTIVE_STATES:
         return
     try:
         from . import team_sync
-        team_sync.on_after_close(profile_id, session_id)
+        team_sync.on_after_close(
+            profile_id, session_id, lease_hash=entry["lease_hash"], blocked_reason=blocked,
+            confirmed=entry["state"] == "stopping" and entry["snapshot_pending"] == 0,
+        )
     except Exception:  # noqa: BLE001
         pass
 
@@ -198,6 +236,7 @@ def _monitor(
         None,
         f"进程退出码 {code}" if state == "crashed" else None,
         observed_exit=True,
+        clean_exit=code == 0,
     )
 
 
@@ -542,8 +581,6 @@ class _PendingLaunch:
     def abort(self, profile_id: str) -> None:
         from . import team_sync
 
-        if not self.token:
-            return
         if self.child is not None:
             sid, proc = self.child
             if proc.poll() is None:
@@ -890,6 +927,12 @@ def _launch_impl(
             (session_id, profile_id, db.now(), browser_version),
         )
         conn.execute(
+            "INSERT INTO session_runtime(session_id, owner_pid, lease_hash, bridge_port, proxy_hash) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (session_id, os.getpid(), team_sync.session_lease_hash(session_id, pending.token),
+             bridge.port if bridge else 0, _proxy_hash(endpoint) if bridge else ""),
+        )
+        conn.execute(
             "UPDATE profiles SET status='running', last_session_id=?, last_opened_at=?, "
             "open_count=COALESCE(open_count, 0) + 1, updated_at=? WHERE id=?",
             (session_id, db.now(), db.now(), profile_id),
@@ -924,7 +967,9 @@ def _launch_impl(
                     **host_platform.process_start_kwargs(),
                 )
                 pending.child = (session_id, proc)
-        except OSError as exc:
+                if bridge is not None:
+                    bridge.bind_browser(proc.pid)
+        except (OSError, ProxyBridgeError) as exc:
             _close_bridge(session_id)
             raise LaunchError("LAUNCH_FAILED", f"无法启动浏览器进程：{exc}", 500) from exc
         conn.execute("UPDATE sessions SET pid=? WHERE id=?", (proc.pid, session_id))
@@ -1073,17 +1118,17 @@ def stop_profile(profile_id: str, actor: str = "local") -> dict:
     return stop(row["id"], actor=actor)
 
 
-def _save_portable_snapshot(profile_dir: Path, *, retry: bool) -> None:
+def _save_portable_snapshot(profile_dir: Path, *, retry: bool) -> bool:
     # Hibernation gets a second chance on failure, never two successful writes.
     for _ in range(2 if retry else 1):
         try:
             live = cdp.export_live_cookies(profile_dir)
-            if live:
-                persistent = [item for item in live if item.get("expires", -1) != -1]
-                cookie_store.save_portable_chromium_cookies(profile_dir, persistent)
-            return
+            persistent = [item for item in live if item["expires"] != -1]
+            cookie_store.save_portable_chromium_cookies(profile_dir, persistent)
+            return True
         except Exception:  # noqa: BLE001 - shutdown must still work when CDP is gone
             continue
+    return False
 
 
 def stop(session_id: str, actor: str = "local", *, retry_snapshot: bool = False) -> dict:
@@ -1106,12 +1151,15 @@ def stop(session_id: str, actor: str = "local", *, retry_snapshot: bool = False)
                     return {"session_id": session_id, "state": "stopping"}
                 raise LaunchError("PROCESS_CHANGED", "进程与当前环境不匹配，未发送关闭信号")
             conn.execute("UPDATE sessions SET state='stopping' WHERE id=?", (session_id,))
+            conn.execute("UPDATE session_runtime SET snapshot_pending=1 WHERE session_id=?", (session_id,))
 
     forced = False
     if not alive:
         _recover_exit(session, "PROCESS_GONE", "进程已退出")
     elif _session_alive(session):
-        _save_portable_snapshot(Path(session["user_data_dir"]), retry=retry_snapshot)
+        if _save_portable_snapshot(Path(session["user_data_dir"]), retry=retry_snapshot):
+            with db.session() as conn:
+                conn.execute("UPDATE session_runtime SET snapshot_pending=0 WHERE session_id=?", (session_id,))
         # CDP Browser.close is graceful on every platform and is the only
         # graceful option for headless profiles, which have no window to close.
         cdp.close_browser(Path(session["user_data_dir"]))
@@ -1314,6 +1362,64 @@ def reap_stale(*, profile_ids: list[str] | None = None) -> int:
     return _reap_missing("PROCESS_GONE", "进程已退出", profile_ids)
 
 
+def _resume_session(row) -> None:
+    """Recover only this desktop's original lease and original loopback endpoint."""
+    from . import team_sync
+
+    sid, profile_id = row["id"], row["profile_id"]
+    if row["owner_pid"] and _pid_alive(row["owner_pid"]):
+        return
+    message = "无法确认原窗口的管理权，已暂停自动推送。请检查团队占用状态并重新打开窗口。"
+    try:
+        if not chromium.owns_lock(Path(row["user_data_dir"]), row["pid"]):
+            raise LaunchError("PROCESS_CHANGED", message)
+        if row["lease_hash"]:
+            team_sync.resume_session_lease(profile_id, sid, row["lease_hash"])
+        else:
+            cfg = team_sync.get_public_config()
+            if cfg["enabled"] and cfg["auto_lock_pull"]:
+                raise LaunchError("TEAM_LEASE_LOST", message)
+        port = row["bridge_port"]
+        if port:
+            message = "原代理桥无法恢复，已暂停自动推送。请关闭后重新打开窗口。"
+            command = host_platform.process_command(row["pid"]) or ""
+            if not 1024 <= port <= 65535 or f"--proxy-server=http://127.0.0.1:{port}" not in command.split():
+                raise LaunchError("PROXY_CHANGED", message)
+            with db.session() as conn:
+                proxy = conn.execute(
+                    "SELECT px.* FROM proxies px JOIN profiles p ON p.proxy_id=px.id "
+                    "WHERE p.id=? AND p.last_session_id=?", (profile_id, sid),
+                ).fetchone()
+            if not proxy or _proxy_hash(proxy) != row["proxy_hash"] or proxy["status"] in ("failed", "mismatch"):
+                raise LaunchError("PROXY_CHANGED", message)
+            upstream = dict(proxy)
+            upstream["password"] = decrypt(proxy["password"])
+            bridge = ProxyBridge(upstream, bind_port=port)
+            bridge.bind_browser(row["pid"])
+            _active_bridges[sid] = bridge.start()
+        with db.session() as conn:
+            conn.execute("UPDATE session_runtime SET owner_pid=? WHERE session_id=?", (os.getpid(), sid))
+        db.log("session.resumed", profile_id, {"session_id": sid, "bridge": bool(port), "lease": bool(row["lease_hash"])})
+    except Exception:  # One unavailable endpoint must not prevent panel startup.
+        with db.session() as conn:
+            conn.execute(
+                "UPDATE sessions SET error_code='RECOVERY_UNCONFIRMED', error_message=? "
+                "WHERE id=? AND state IN ('starting','running','stopping')", (message, sid),
+            )
+        team_sync._record_sync_error(profile_id, message, needs_review=True)
+        db.log("session.recovery_failed", profile_id, {"session_id": sid, "message": message})
+
+
 def cleanup_orphans() -> int:
-    """服务启动时清理上次异常退出留下的会话。"""
-    return _reap_missing("ORPHAN", "服务重启时发现进程已不存在")
+    """Reconcile a previous supervisor's sessions before accepting launches."""
+    cleaned = _reap_missing("ORPHAN", "服务重启时发现进程已不存在")
+    with db.session() as conn:
+        rows = conn.execute(
+            "SELECT s.id,s.pid,s.profile_id,p.user_data_dir,r.owner_pid,r.lease_hash,r.proxy_hash,r.bridge_port "
+            "FROM sessions s JOIN profiles p ON p.id=s.profile_id AND p.last_session_id=s.id "
+            "LEFT JOIN session_runtime r ON r.session_id=s.id "
+            "WHERE s.state IN ('starting','running','stopping') AND p.status='running'"
+        ).fetchall()
+    for row in rows:
+        _resume_session(row)
+    return cleaned

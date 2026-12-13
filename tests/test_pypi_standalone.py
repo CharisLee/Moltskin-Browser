@@ -118,6 +118,8 @@ def test_launch_browser_end_to_end_mocked_process(data_dir, tmp_path, monkeypatc
     fake_proc = MagicMock()
     fake_proc.pid = 42424
     fake_proc.poll.return_value = None
+    bind_browser = MagicMock()
+    monkeypatch.setattr(standalone.ProxyBridge, "bind_browser", bind_browser)
 
     def _fake_popen(args, **_kw):
         captured_cmd.extend(args)
@@ -135,6 +137,7 @@ def test_launch_browser_end_to_end_mocked_process(data_dir, tmp_path, monkeypatc
         auto_install=False,
     ) as browser:
         assert browser.pid == 42424
+        bind_browser.assert_called_once_with(42424)
         assert browser.cdp_url == "http://127.0.0.1:54321"
         assert browser.ws_url == "ws://127.0.0.1:54321/devtools/browser/test-id"
         assert browser.chromium_version == "159.0.8154.59"

@@ -12,21 +12,118 @@ from __future__ import annotations
 import asyncio
 import base64
 from concurrent.futures import Future
+import os
 import socket
 import ssl
 import struct
 import threading
 from urllib.parse import urlsplit
 
+import psutil
+
 BUFFER_SIZE = 64 * 1024
 HEADER_LIMIT = 64 * 1024
 CONNECT_TIMEOUT = 20.0
 HEADER_TIMEOUT = 30.0
 IDLE_TIMEOUT = 300.0
+MAX_BRIDGE_CONNECTIONS = 128
+
+
+def _connection_budget() -> int:
+    # Two sockets per tunnel. Leave room for the panel, SQLite and listeners.
+    try:
+        limit = os.sysconf("SC_OPEN_MAX")
+    except (AttributeError, ValueError, OSError):
+        limit = -1
+    return min(512, max(8, (limit - 64) // 2)) if limit > 0 else 512
+
+
+MAX_TOTAL_CONNECTIONS = _connection_budget()
+_connection_slots = threading.BoundedSemaphore(MAX_TOTAL_CONNECTIONS)
 
 
 class ProxyBridgeError(RuntimeError):
     pass
+
+
+_ALLOWED_TCP_STATES = frozenset({
+    psutil.CONN_ESTABLISHED,
+    psutil.CONN_FIN_WAIT1,
+    psutil.CONN_FIN_WAIT2,
+    psutil.CONN_CLOSE_WAIT,
+})
+
+
+class _LocalClients:
+    """Verify the connecting socket belongs to this browser, not just this host."""
+
+    def __init__(self):
+        self.owner = psutil.Process()
+        self.network = None
+        self._check: asyncio.Lock | None = None
+        self._waiting = {}
+
+    def _find_network_service(self) -> psutil.Process | None:
+        if self.owner.pid == os.getpid():
+            return None
+        for child in self.owner.children(recursive=True):
+            try:
+                if "--utility-sub-type=network.mojom.NetworkService" in child.cmdline():
+                    return child
+            except psutil.Error:
+                continue
+        return None
+
+    def _collect_peers(self, processes: list[psutil.Process | None]) -> set:
+        peers: set = set()
+        seen_pids: set[int] = set()
+        for proc in processes:
+            if proc is None or proc.pid in seen_pids:
+                continue
+            seen_pids.add(proc.pid)
+            try:
+                for c in proc.net_connections(kind="tcp4"):
+                    if c.status in _ALLOWED_TCP_STATES and c.raddr:
+                        peers.add((c.laddr, c.raddr))
+            except (OSError, psutil.Error):
+                continue
+        return peers
+
+    def _peers(self, *, refresh: bool = False) -> set:
+        if not self.owner.is_running():
+            return set()
+        if self.owner.pid != os.getpid() and (refresh or not self.network or not self.network.is_running()):
+            self.network = self._find_network_service()
+        procs = [self.network, self.owner] if self.network else [self.owner]
+        return self._collect_peers(procs)
+
+    async def permits(self, writer: asyncio.StreamWriter) -> bool:
+        pair = (writer.get_extra_info("peername"), writer.get_extra_info("sockname"))
+        if not pair[0] or pair[0][0] != "127.0.0.1":
+            return False
+        if self._check is None:
+            self._check = asyncio.Lock()
+        # Coalesce bursts, but do not cache endpoints after a connection closes.
+        self._waiting[pair] = None
+        try:
+            async with self._check:
+                if self._waiting[pair] is None:
+                    batch = list(self._waiting)
+                    try:
+                        peers = await asyncio.to_thread(self._peers)
+                    except (OSError, psutil.Error):
+                        peers = set()
+                    if self.owner.pid != os.getpid() and any(key not in peers for key in batch):
+                        try:
+                            peers |= await asyncio.to_thread(self._peers, refresh=True)
+                        except (OSError, psutil.Error):
+                            pass
+                    for key in batch:
+                        if key in self._waiting and self._waiting[key] is None:
+                            self._waiting[key] = key in peers
+                return bool(self._waiting[pair])
+        finally:
+            self._waiting.pop(pair, None)
 
 
 def _basic_auth(proxy: dict) -> str:
@@ -238,9 +335,9 @@ async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> N
                         pass
                 return
             writer.write(chunk)
-            await writer.drain()
+            await asyncio.wait_for(writer.drain(), timeout=IDLE_TIMEOUT)
     except (OSError, asyncio.TimeoutError, ssl.SSLError):
-        return
+        writer.close()
 
 
 async def _relay_bidirectional(
@@ -272,7 +369,7 @@ async def _stream_fixed_body(
         if not chunk:
             raise ProxyBridgeError("请求体提前结束")
         writer.write(chunk)
-        await writer.drain()
+        await asyncio.wait_for(writer.drain(), timeout=IDLE_TIMEOUT)
         remaining -= len(chunk)
 
 
@@ -288,14 +385,20 @@ async def _stream_chunked_body(
             size = int(line[:-2].split(b";", 1)[0].strip(), 16)
         except ValueError as exc:
             raise ProxyBridgeError("请求体分块格式无效") from exc
+        if size < 0:
+            raise ProxyBridgeError("分块请求体长度无效")
         writer.write(line)
         if size == 0:
             # Forward trailing headers until CRLF.
+            trailer_bytes = 0
             while True:
                 trailer = await asyncio.wait_for(reader.readuntil(b"\r\n"), timeout=IDLE_TIMEOUT)
+                trailer_bytes += len(trailer)
+                if trailer_bytes > HEADER_LIMIT:
+                    raise ProxyBridgeError("分块请求尾部超过大小限制")
                 writer.write(trailer)
                 if trailer == b"\r\n":
-                    await writer.drain()
+                    await asyncio.wait_for(writer.drain(), timeout=IDLE_TIMEOUT)
                     return
         remaining = size + 2
         while remaining > 0:
@@ -303,13 +406,15 @@ async def _stream_chunked_body(
             if not chunk:
                 raise ProxyBridgeError("分块请求体提前关闭")
             writer.write(chunk)
-            await writer.drain()
+            await asyncio.wait_for(writer.drain(), timeout=IDLE_TIMEOUT)
             remaining -= len(chunk)
 
 
 class ProxyBridge:
-    def __init__(self, proxy: dict):
+    def __init__(self, proxy: dict, *, bind_port: int = 0):
         self.proxy = dict(proxy)
+        self._bind_port = bind_port
+        self._clients = _LocalClients()
         self.port = 0
         self._loop: asyncio.AbstractEventLoop | None = None
         self._server: asyncio.AbstractServer | None = None
@@ -322,6 +427,15 @@ class ProxyBridge:
     def url(self) -> str:
         return f"http://127.0.0.1:{self.port}"
 
+    def bind_browser(self, pid: int) -> None:
+        """Replace the creating process with the launched browser as sole client."""
+        clients = _LocalClients()
+        try:
+            clients.owner = psutil.Process(pid)
+        except psutil.Error as exc:
+            raise ProxyBridgeError("无法确认本地代理桥的浏览器进程") from exc
+        self._clients = clients
+
     def start(self) -> "ProxyBridge":
         ready: Future[int] = Future()
         loop = asyncio.new_event_loop()
@@ -333,7 +447,11 @@ class ProxyBridge:
             daemon=True,
         )
         self._thread.start()
-        self.port = ready.result(timeout=5.0)
+        try:
+            self.port = ready.result(timeout=5.0)
+        except BaseException:
+            self.close()
+            raise
         return self
 
     def _run_loop(self, loop: asyncio.AbstractEventLoop, ready: Future[int]) -> None:
@@ -343,9 +461,8 @@ class ProxyBridge:
                 asyncio.start_server(
                     self._on_client,
                     host="127.0.0.1",
-                    port=0,
-                    backlog=512,
-                    reuse_address=True,
+                    port=self._bind_port,
+                    backlog=MAX_BRIDGE_CONNECTIONS,
                     limit=HEADER_LIMIT,
                 )
             )
@@ -361,9 +478,12 @@ class ProxyBridge:
             return
 
         try:
-            loop.run_forever()
+            if not self._closed:
+                loop.run_forever()
         finally:
+            server.close()
             loop.run_until_complete(loop.shutdown_asyncgens())
+            loop.run_until_complete(loop.shutdown_default_executor())
             loop.close()
 
     async def _shutdown(self) -> None:
@@ -381,7 +501,6 @@ class ProxyBridge:
                 await asyncio.wait_for(self._server.wait_closed(), timeout=1.0)
             except asyncio.TimeoutError:
                 pass
-        asyncio.get_running_loop().stop()
 
     def _on_client(
         self, client_reader: asyncio.StreamReader, client_writer: asyncio.StreamWriter
@@ -389,9 +508,17 @@ class ProxyBridge:
         if self._closed:
             client_writer.close()
             return
+        if len(self._tasks) >= MAX_BRIDGE_CONNECTIONS or not _connection_slots.acquire(blocking=False):
+            client_writer.write(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+            client_writer.close()
+            return
         task = asyncio.create_task(self._handle_client(client_reader, client_writer))
         self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        task.add_done_callback(self._client_done)
+
+    def _client_done(self, task: asyncio.Task) -> None:
+        self._tasks.discard(task)
+        _connection_slots.release()
 
     async def _handle_client(
         self, client_reader: asyncio.StreamReader, client_writer: asyncio.StreamWriter
@@ -405,9 +532,14 @@ class ProxyBridge:
             except ProxyBridgeError:
                 return
             parts = request_line.split()
-            if len(parts) < 3:
+            if len(parts) != 3:
                 return
             method, target, version = parts[0], parts[1], parts[2]
+            if (version not in ("HTTP/1.0", "HTTP/1.1")
+                    or (method.upper() != "CONNECT" and not target.startswith(("http://", "https://")))
+                    or not await self._clients.permits(client_writer)):
+                client_writer.write(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+                return
 
             if method.upper() == "CONNECT":
                 host, port = _split_host_port(target, 443)
@@ -422,17 +554,12 @@ class ProxyBridge:
                 )
                 return
 
-            absolute = target.startswith("http://") or target.startswith("https://")
-            if absolute:
-                parsed = urlsplit(target)
-                host = parsed.hostname or ""
-                port = parsed.port or (443 if parsed.scheme == "https" else 80)
-                path = parsed.path or "/"
-                if parsed.query:
-                    path += "?" + parsed.query
-            else:
-                host, port = _split_host_port(headers.get("host", ""), 80)
-                path = target or "/"
+            parsed = urlsplit(target)
+            host = parsed.hostname or ""
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+            path = parsed.path or "/"
+            if parsed.query:
+                path += "?" + parsed.query
 
             if not host:
                 raise ProxyBridgeError("HTTP 请求缺少目标主机")
@@ -443,7 +570,7 @@ class ProxyBridge:
                 extra = ""
             else:
                 upstream_reader, upstream_writer = await _connect_upstream(self.proxy)
-                request_target = target if absolute else f"http://{host}:{port}{path}"
+                request_target = target
                 extra = (
                     _basic_auth(self.proxy)
                     if (self.proxy.get("username") or self.proxy.get("password"))
@@ -473,7 +600,7 @@ class ProxyBridge:
                 + "\r\n"
             )
             upstream_writer.write(outbound_head.encode("latin-1"))
-            await upstream_writer.drain()
+            await asyncio.wait_for(upstream_writer.drain(), timeout=CONNECT_TIMEOUT)
 
             if is_chunked:
                 await _stream_chunked_body(client_reader, upstream_writer)
@@ -482,7 +609,8 @@ class ProxyBridge:
 
             tunnel_established = True
             await _pipe(upstream_reader, client_writer)
-        except (OSError, ProxyBridgeError, ValueError, asyncio.TimeoutError, ssl.SSLError):
+        except (OSError, ProxyBridgeError, ValueError, asyncio.TimeoutError, asyncio.LimitOverrunError,
+                asyncio.IncompleteReadError, ssl.SSLError):
             if not tunnel_established:
                 try:
                     client_writer.write(
@@ -512,6 +640,9 @@ class ProxyBridge:
                 fut = asyncio.run_coroutine_threadsafe(self._shutdown(), loop)
                 fut.result(timeout=2.0)
             except Exception:  # noqa: BLE001
-                loop.call_soon_threadsafe(loop.stop)
+                pass
+            finally:
+                if not loop.is_closed():
+                    loop.call_soon_threadsafe(loop.stop)
         if thread is not None:
             thread.join(timeout=2.0)

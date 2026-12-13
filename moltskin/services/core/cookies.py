@@ -8,13 +8,13 @@ Cookie 写入 ``Default/Network/Cookies``（v24 明文迁移兼容格式）并�
 from __future__ import annotations
 
 from collections.abc import Iterable
+from contextlib import closing
 import base64
 import binascii
 from datetime import datetime, timezone
 from ipaddress import IPv6Address
 import json
 import math
-import os
 from pathlib import Path
 import sqlite3
 import time
@@ -24,6 +24,11 @@ from . import secret_store
 
 CHROMIUM_PORTABLE_FILENAME = "moltskin-portable-cookies.enc"
 PENDING_SESSION_FILENAME = "moltskin-pending-session-cookies.enc"
+CHROMIUM_COOKIE_DATABASES = ("Default/Network/Cookies", "Default/Cookies")
+CHROMIUM_COOKIE_FILES = (
+    CHROMIUM_PORTABLE_FILENAME, PENDING_SESSION_FILENAME,
+    *(path + suffix for path in CHROMIUM_COOKIE_DATABASES for suffix in ("", "-journal", "-wal", "-shm")),
+)
 CHROMIUM_EPOCH_DELTA = 11644473600
 
 CHROMIUM_SAME_SITE_TO_INT = {
@@ -47,6 +52,30 @@ class CookieImportError(ValueError):
 
 class CookieScopeExportError(ValueError):
     """The requested format cannot represent a cookie's scope."""
+
+
+class CookieSnapshotError(CookieImportError):
+    """A partial result cannot safely replace a previously published state."""
+
+    def __init__(self, message: str, code: str = "SYNC_STATE_INCOMPLETE"):
+        super().__init__(message)
+        self.code = code
+
+
+def check_snapshot_source(base: Path, state: dict[str, Any]) -> None:
+    """Only confirmed local data may replace another copy of a window."""
+    if state.get("needs_review"):
+        raise CookieSnapshotError(
+            "上次退出未能确认，已暂停发布。请检查本机窗口并从面板关闭，或手动拉取云端版本。",
+            "SYNC_REVIEW_REQUIRED",
+        )
+    if state.get("had_cookie_db") and not chromium_cookies_path(base).is_file():
+        raise CookieSnapshotError("上次同步的 Cookie 数据库已缺失，请检查本地文件或拉取云端版本。")
+    if any(base.glob(".sync-*/previous")):
+        raise CookieSnapshotError(
+            "上次恢复未完成，原件保留在窗口目录的 .sync-*/previous 中。请先核对文件。",
+            "SYNC_REVIEW_REQUIRED",
+        )
 
 
 def _flag(value: Any) -> bool:
@@ -328,8 +357,7 @@ ON cookies(host_key, top_frame_site_key, has_cross_site_ancestor, name, path, so
 
 def chromium_cookies_path(user_data_dir: str | Path) -> Path:
     base = Path(user_data_dir)
-    network_path = base / "Default" / "Network" / "Cookies"
-    legacy_path = base / "Default" / "Cookies"
+    network_path, legacy_path = (base / name for name in CHROMIUM_COOKIE_DATABASES)
     if network_path.exists() or not legacy_path.exists():
         return network_path
     return legacy_path
@@ -351,6 +379,15 @@ def _chromium_utc_to_unix(chrome_us: int) -> float:
     return max(0.0, chrome_us / 1_000_000 - CHROMIUM_EPOCH_DELTA)
 
 
+def normalize_snapshot(items: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Compare portable values at Chromium's persisted timestamp precision."""
+    result = [_normalize(item) for item in items]
+    for item in result:
+        if item["expires"] > 0:
+            item["expires"] = _chromium_utc_to_unix(_unix_to_chromium_utc(item["expires"]))
+    return sorted(result, key=lambda item: (item["domain"], item["name"], item["path"]))
+
+
 def save_portable_chromium_cookies(
     user_data_dir: str | Path,
     cookies: Iterable[dict[str, Any]],
@@ -359,41 +396,37 @@ def save_portable_chromium_cookies(
 ) -> int:
     base = Path(user_data_dir)
     base.mkdir(mode=0o700, parents=True, exist_ok=True)
-    normalized: list[dict[str, Any]] = []
-    for raw in cookies:
-        try:
-            normalized.append(_normalize(raw))
-        except CookieImportError:
-            continue
+    normalized = [_normalize(raw) for raw in cookies]
     target = base / CHROMIUM_PORTABLE_FILENAME
     if not normalized:
         target.unlink(missing_ok=True)
         return 0
     encoded = secret_store.encrypt(json.dumps(normalized, ensure_ascii=False), key=key)
     assert encoded is not None
-    target.write_text(encoded, encoding="utf-8")
-    try:
-        os.chmod(target, 0o600)
-    except OSError:
-        pass
+    secret_store._write_atomic_bytes(target, encoded.encode("utf-8"))
     return len(normalized)
 
 
 def _read_portable_chromium_cookies(
-    user_data_dir: str | Path, *, key: bytes | None = None
+    user_data_dir: str | Path, *, key: bytes | None = None, strict: bool = False
 ) -> list[dict[str, Any]]:
     path = Path(user_data_dir) / CHROMIUM_PORTABLE_FILENAME
-    if not path.is_file() or path.is_symlink():
-        return []
     try:
-        raw_text = secret_store.decrypt(path.read_text(encoding="utf-8").strip(), key=key)
-        if not raw_text:
+        if path.is_symlink():
+            raise ValueError
+        try:
+            data = path.read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
             return []
-        parsed = json.loads(raw_text)
+        if strict and not secret_store.is_encrypted(data):
+            raise ValueError
+        parsed = json.loads(secret_store.decrypt(data, key=key) or "")
         if not isinstance(parsed, list):
-            return []
-        return [_normalize(item) for item in parsed if isinstance(item, dict)]
-    except (OSError, ValueError, json.JSONDecodeError, CookieImportError):
+            raise ValueError
+        return [_normalize(item) for item in parsed]
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        if strict:
+            raise CookieSnapshotError("便携快照不可读或已损坏，请检查本机密钥和数据目录") from exc
         return []
 
 
@@ -419,35 +452,33 @@ def save_pending_session_cookies(
         return 0
     encoded = secret_store.encrypt(json.dumps(session_items, ensure_ascii=False), key=key)
     assert encoded is not None
-    target.write_text(encoded, encoding="utf-8")
-    try:
-        os.chmod(target, 0o600)
-    except OSError:
-        pass
+    secret_store._write_atomic_bytes(target, encoded.encode("utf-8"))
     return len(session_items)
 
 
 def read_pending_session_cookies(
-    user_data_dir: str | Path, *, key: bytes | None = None
+    user_data_dir: str | Path, *, key: bytes | None = None, strict: bool = False
 ) -> list[dict[str, Any]]:
     path = Path(user_data_dir) / PENDING_SESSION_FILENAME
-    if not path.is_file() or path.is_symlink():
-        return []
     try:
-        raw_text = secret_store.decrypt(path.read_text(encoding="utf-8").strip(), key=key)
-        if not raw_text:
+        if path.is_symlink():
+            raise ValueError
+        try:
+            encoded = path.read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
             return []
-        parsed = json.loads(raw_text)
+        if strict and not secret_store.is_encrypted(encoded):
+            raise ValueError
+        parsed = json.loads(secret_store.decrypt(encoded, key=key) or "")
         if not isinstance(parsed, list):
-            return []
-        return [
-            item
-            for raw in parsed
-            if isinstance(raw, dict)
-            for item in (_normalize(raw),)
-            if item["expires"] == -1
-        ]
-    except (OSError, ValueError, json.JSONDecodeError, CookieImportError):
+            raise ValueError
+        items = [_normalize(item) for item in parsed]
+        if strict and any(c["expires"] != -1 for c in items):
+            raise ValueError
+        return [c for c in items if c["expires"] == -1]
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        if strict:
+            raise CookieSnapshotError("待恢复的会话文件不可读或已损坏，请检查后重试") from exc
         return []
 
 
@@ -455,15 +486,48 @@ def clear_pending_session_cookies(user_data_dir: str | Path) -> None:
     (Path(user_data_dir) / PENDING_SESSION_FILENAME).unlink(missing_ok=True)
 
 
-def read_chromium_cookies(user_data_dir: str | Path, domain: str = "") -> list[dict[str, Any]]:
-    base = Path(user_data_dir)
-    merged: dict[tuple[str, str, str, str], dict[str, Any]] = {}
-    for item in _read_portable_chromium_cookies(base):
-        merged[(item["domain"], item["path"], item["name"], "")] = item
+def confirm_empty_after_exit(base: Path, started_at: str) -> None:
+    """Only a clean exit and a freshly committed empty store can confirm a clear."""
+    snapshot = base / CHROMIUM_PORTABLE_FILENAME
+    if not snapshot.is_file() or snapshot.is_symlink() or (base / PENDING_SESSION_FILENAME).exists():
+        return
+    paths = (base / name for name in CHROMIUM_COOKIE_DATABASES)
+    databases = [p for p in paths if p.exists()]
+    if len(databases) != 1:
+        return
+    path = databases[0]
+    if not path.is_file() or path.resolve() != path:
+        return
+    if path.stat().st_mtime <= max(snapshot.stat().st_mtime, datetime.fromisoformat(started_at).timestamp()):
+        return
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.1)) as conn:
+        if conn.execute("SELECT 1 FROM cookies LIMIT 1").fetchone() is not None:
+            return
+        if conn.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
+            return
+    if _read_portable_chromium_cookies(base, strict=True):
+        snapshot.unlink(missing_ok=True)
 
-    for candidate in (base / "Default" / "Network" / "Cookies", base / "Default" / "Cookies"):
+
+def read_chromium_cookies(user_data_dir: str | Path, domain: str = "", *, strict: bool = False) -> list[dict[str, Any]]:
+    base = Path(user_data_dir)
+    if strict and (not base.is_dir() or base.is_symlink()):
+        raise CookieSnapshotError("源窗口目录缺失或异常，未覆盖目标窗口")
+    merged: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    for item in _read_portable_chromium_cookies(base, strict=strict):
+        merged[(item["domain"], item["path"], item["name"], "")] = item
+    portable_time = _unix_to_chromium_utc((base / CHROMIUM_PORTABLE_FILENAME).stat().st_mtime) if strict and merged else 0
+    seen = set()
+    has_db = False
+
+    for candidate in (base / rel for rel in CHROMIUM_COOKIE_DATABASES):
+        if strict:
+            if (any(p.is_symlink() for p in (base, base / "Default", candidate.parent, candidate))
+                    or (candidate.exists() and not candidate.is_file())):
+                raise CookieSnapshotError("Cookie 数据库路径异常")
         if not candidate.is_file() or candidate.is_symlink():
             continue
+        has_db = True
         uri = candidate.resolve().as_uri() + "?mode=ro"
         conn = None
         try:
@@ -472,17 +536,37 @@ def read_chromium_cookies(user_data_dir: str | Path, domain: str = "") -> list[d
             rows = conn.execute(
                 "SELECT host_key, top_frame_site_key, has_cross_site_ancestor, name, value, "
                 "encrypted_value, path, expires_utc, is_secure, is_httponly, has_expires, "
-                "is_persistent, samesite FROM cookies"
+                "is_persistent, samesite, last_update_utc FROM cookies"
             ).fetchall()
             for row in rows:
                 val = row["value"] or ""
                 enc = row["encrypted_value"] or b""
-                if enc and not val:
-                    continue
                 is_session = not row["has_expires"] or not row["is_persistent"]
                 expires = -1 if is_session else _chromium_utc_to_unix(int(row["expires_utc"] or 0))
                 top_site = row["top_frame_site_key"] or ""
                 key = (row["host_key"], row["path"] or "/", row["name"], top_site)
+                if strict:
+                    # Native Chromium sessions routinely store third-party CHIPS
+                    # partitioned cookies (Cloudflare/Stripe/YouTube embeds) as
+                    # encrypted rows with a non-empty top_frame_site_key. Skip
+                    # those native rows instead of blocking sync/backup, while
+                    # still rejecting plaintext/imported scoped rows and
+                    # duplicate unpartitioned keys.
+                    if enc and not val and top_site:
+                        continue
+                    if top_site or (row["has_cross_site_ancestor"] and not enc) or key in seen:
+                        raise CookieSnapshotError("含有当前格式无法完整表示的 Cookie，已暂停同步")
+                    seen.add(key)
+                if enc and not val:
+                    # A name match alone is insufficient: the value may have
+                    # changed after the last successful panel close.
+                    if strict:
+                        if is_session:
+                            merged.pop(key, None)
+                        elif (key not in merged or merged[key]["expires"] == -1
+                              or int(row["last_update_utc"]) > portable_time):
+                            raise CookieSnapshotError("浏览器有未确认的持久化更改，请重新打开窗口并从面板关闭后再同步")
+                    continue
                 item: dict[str, Any] = {
                     "name": row["name"],
                     "value": val,
@@ -499,12 +583,20 @@ def read_chromium_cookies(user_data_dir: str | Path, domain: str = "") -> list[d
                 elif row["has_cross_site_ancestor"]:
                     item["isPartitionedAttributeSet"] = True
                 merged[key] = item
-        except sqlite3.Error:
+        except sqlite3.Error as exc:
+            if strict:
+                raise CookieSnapshotError("Cookie 数据库暂时无法读取，请检查后重试") from exc
             continue
         finally:
             if conn is not None:
                 conn.close()
 
+    if strict and has_db and any(key not in seen and item["expires"] != -1 for key, item in merged.items()):
+        raise CookieSnapshotError("便携快照与浏览器数据库不一致，请重新打开窗口并从面板关闭")
+    if strict:
+        for item in read_pending_session_cookies(base, strict=True):
+            if merged.get((item["domain"], item["path"], item["name"], "")) != item:
+                raise CookieSnapshotError("待恢复的会话文件与窗口数据不一致，请检查后重试")
     needle = domain.lower().lstrip(".") if domain else ""
     items = [
         item
@@ -518,8 +610,8 @@ def _write_chromium_sqlite(
     db_path: Path, items: list[dict[str, Any]], *, replace_all: bool
 ) -> None:
     db_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    for suffix in ("-wal", "-shm"):
-        Path(str(db_path) + suffix).unlink(missing_ok=True)
+    # Let SQLite recover or checkpoint the WAL. Removing it before opening
+    # the database can discard the last committed transaction.
     conn = sqlite3.connect(db_path, timeout=10)
     try:
         conn.execute("PRAGMA journal_mode=DELETE")
@@ -590,13 +682,14 @@ def write_chromium_cookies(
         if item.get("partitionKey") or item.get("isPartitionedAttributeSet") or item.get("originAttributes"):
             raise CookieImportError("此批 Cookie 含有分区、容器或第一方限制，暂不支持导入或复制")
     replace_all = mode == "replace"
-    if replace_all:
-        legacy = base / "Default" / "Cookies"
-        if legacy.exists():
-            legacy.unlink(missing_ok=True)
-            Path(str(legacy) + "-journal").unlink(missing_ok=True)
     db_path = chromium_cookies_path(base)
     _write_chromium_sqlite(db_path, items, replace_all=replace_all)
+    if replace_all and db_path.parent.name == "Network":
+        # An older database can coexist after an upgrade. Never discard it
+        # before the replacement transaction succeeds.
+        legacy = base / "Default" / "Cookies"
+        for suffix in ("", "-journal", "-shm", "-wal"):
+            Path(str(legacy) + suffix).unlink(missing_ok=True)
 
     if replace_all:
         portable = items
@@ -619,9 +712,9 @@ def write_chromium_cookies(
 
 
 def read_cookies(
-    user_data_dir: str | Path, domain: str = "", *, engine: str = "chromium"
+    user_data_dir: str | Path, domain: str = "", *, engine: str = "chromium", strict: bool = False
 ) -> list[dict[str, Any]]:
-    return read_chromium_cookies(user_data_dir, domain)
+    return read_chromium_cookies(user_data_dir, domain, strict=strict)
 
 
 def write_cookies(
@@ -644,12 +737,12 @@ def hydrate_portable_chromium_cookies(
     base = Path(user_data_dir)
     pending_path = base / PENDING_SESSION_FILENAME
     if pending_path.is_file() and not pending_path.is_symlink():
-        pending_items = read_pending_session_cookies(base, key=backup_key)
+        pending_items = read_pending_session_cookies(base, key=backup_key, strict=True)
         save_pending_session_cookies(base, pending_items)
     portable_path = base / CHROMIUM_PORTABLE_FILENAME
     if not portable_path.is_file() or portable_path.is_symlink():
         return 0
-    items = _read_portable_chromium_cookies(base, key=backup_key)
+    items = _read_portable_chromium_cookies(base, key=backup_key, strict=True)
     if not items:
         return 0
     save_portable_chromium_cookies(base, items)

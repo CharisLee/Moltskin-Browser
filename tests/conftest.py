@@ -20,3 +20,19 @@ def data_dir(tmp_path, monkeypatch):
         monkeypatch.setattr(config, name, tmp_path / getattr(config, name).name)
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     return tmp_path
+
+
+@pytest.fixture
+def disposable_chromium_keychain(monkeypatch):
+    """Use the platform's disposable OS store for the native profile fixtures."""
+    from moltskin._platforms import current
+    from moltskin.services.core import chromium
+
+    prepare = chromium.prepare_launch
+
+    def isolated_launch(*args, **kwargs):
+        argv, version = prepare(*args, **kwargs)
+        argv[1:1] = current.disposable_keychain_args()
+        return argv, version
+
+    monkeypatch.setattr(chromium, "prepare_launch", isolated_launch)
