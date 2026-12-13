@@ -14,7 +14,7 @@
       "downloads": {
         "macos_arm64": {
           "url": "https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.59-macos-arm64.tar.gz",
-          "sha256": "be4edd8fb373858a679c6b0bd969388a2f9483a962f4942c87d190c1699a29b4",
+          "sha256": "2ebb3aacda58d0b8b84ef1d8ef7b3383b915f2a1a8470a6fbb12dce950007800",
           "size_mb": 186
         },
         "windows_x64": { "url": "https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.59-windows-x64.zip", "sha256": "5fba1156a63f92e31eb16a586a75f90c68a5f2a47ba14d43e5be3bae88240340", "size_mb": 201 },

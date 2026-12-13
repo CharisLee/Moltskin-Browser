@@ -1,9 +1,26 @@
 # Changelog
 
-## Unreleased
+## 1.0.7 — 2026-12-13
 
-- Sales & Inquiries now opens on comment discovery. Run several sources in parallel, review ambiguous comments and export evidence. The existing customer list and first-contact views remain available.
-- Comments from different authors on one post now import separately. Repeat sightings of an identified buyer add evidence without changing their notes, reminders or conversation state.
+### Fingerprint Coherence & `37/37` Kernel Stealth, Performance & Auto Dual-Mode Speedups, Team Sync Integrity & Community Contributions
+
+> **Community Thanks**: Heartfelt thanks to our PR contributors **[@dunature](https://github.com/dunature)** (PR #8) and **[@tbs567-rgb](https://github.com/tbs567-rgb)** (PR #10), as well as experienced community practitioners **[@jayck88](https://github.com/jayck88)** (Issues #11, #12, #14, #15), **[@home16668](https://github.com/home16668)** (Issues #6, #9), and **[@IF-CZM](https://github.com/IF-CZM)** (Issues #7, #13) for their real-world production testing, detailed fingerprint diagnostics, and workflow suggestions.
+
+- **Fingerprint Stealth & Coherence Overhaul (`37/37` native C++ capability probes — Issues #12, #14, #15)**:
+  - **Cross-Field Preset Coherence Matrix**: Expanded macOS presets (`14.6.0`–`27.2.1`) and Windows presets (Win10/Win11 `10.0.0`/`15.0.0`/`19.0.0`) with weighted realistic sampling; added Apple M4 / M4 Pro / M5 / M5 Pro / M5 Max with strict chip-to-OS minimum floors (`M1>=11`, `M2>=12.5`, `M3>=14`, `M4>=15`, `M5>=26`) and paired `(cores, screen, window)` chassis invariants across Python & JS SDKs. Fixed `0008` Windows desktop UA freezing at `Windows NT 10.0` (with `platformVersion` in UA-CH) and dynamic iOS UA versioning.
+  - **Multi-OS System Font Filtering & Canvas `TextMetrics` Fix (`0006` + `0003`, `moltskin-font-filter-profiles`)**: Upgraded `--moltskin-font-filter=<windows|macos|linux>` with authentic factory system/CJK font allowlists (hiding user-installed/exotic fonts while keeping PingFang/Helvetica/Menlo/Emoji and `@font-face` icons). Fixed `0003` `TextMetrics` noise salting to hash by resolved `PlatformData().FontFamilyName()` so blocked fonts never leak under `client_rects_noise`.
+  - **Same-OS WebGL/WebGPU Parity (`0005`, `moltskin-webgpu-limits`)**: Enabled `--moltskin-webgl-profile` hardware-family parameter/extension tables for same-OS GPU switching on macOS and Windows (fixing BrowserScan red flags) and added tier-aligned downward WebGPU `adapter.limits` capping so high-memory hosts spoofing base chips do not leak 4 GiB buffer limits.
+- **Performance & AI Agent Control Speedups**:
+  - **Auto Dual-Mode Input (`auto` / `fast` / `human`)**: Unified across the built-in Side Agent composer (`智能操控` / `极速操控` / `生物特征`) and external CLI / MCP / SDK — normal web & form tasks run in `fast` mode (`119 ms` headless / `152 ms` headed 25-round form median; `284 ms`/`328 ms` with `140 ms` async wait vs `~455 ms` on `ego-browser 0.6.4.33`; 4-window parallel snapshot `12 ms`) while social & high-risk pages automatically engage biometric trajectories & human keystroke cadence.
+  - **Core Runtime & UI Latency Optimization**: Cached Chromium capability/version probes, batched SQLite settings & profile reads, serialized concurrent window memory updates, fixed hibernation tab capture, and added `profileSeq` caching + IME-safe Enter / CSS `:has()` / `field-sizing` / dialog light-dismiss (PR #8 by @dunature).
+  - **Silent Background Control & Live Window/Tab Awareness**: Replaced per-action `Target.activateTarget` focus steals with `Emulation.setFocusEmulationEnabled` and macOS in-process AppKit hiding (eliminating background window popping and Dock minimize/un-minimize ping-pong while keeping 60fps Live View active); Side Agent now discovers live open tabs on running windows, matches CN/EN platform aliases (`抖音`/`douyin`, `小红书`/`xiaohongshu`, etc.), reuses existing tabs, and blocks duplicate window creation.
+- **Team Sync Integrity, Proxy Bridge Hardening & Cross-Platform Reliability**:
+  - Added atomic CAS lease locks, immutable sync snapshots, strict complete/empty/error cookie state distinction (preventing deleted cookies from resurrecting or read failures from overwriting remote state), supervisor restart recovery for orphaned browser sessions, and per-window/global concurrency & local auth bounds on `ProxyBridge`.
+  - Fixed Windows Chromium rebase lock & patch application (PR #10 by @tbs567-rgb).
+- **Desktop UX, Migration & Sales Workspace**:
+  - **Local AdsPower / Chrome Profile Migration (Issue #9)**: Import local profile storage (LocalStorage/IndexedDB), bookmarks, history, and Vault password CSV directly from local directories.
+  - **Global New-Profile Template & macOS Window Close Lifecycle (Issues #6 & #11)**: Added global default new-profile preferences, IP-driven auto-language, and macOS auto-quit when the last Chromium window closes (with settings toggle and reliable Cookie flush).
+  - **AI Lead Discovery & Unified Leads Table**: Added the `Sales & Leads` profile module, multi-window live AI Lead Discovery with persistent multi-task switcher (`#cmTaskBar`), and a clean 100%-width **Leads Table** connected to one-click real fingerprint window handoff.
 
 ## 1.0.6 — 2026-12-11
 
