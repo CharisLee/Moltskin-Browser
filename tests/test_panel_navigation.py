@@ -710,7 +710,7 @@ def test_nested_dialog_keyboard_and_mobile_navigation(panel):
     expect(name).to_be_focused()
     name.fill("Editor draft")
     # 所属模块 is a required multi-select choice when creating a window (it replaced the inline "新建分组" prompt)
-    expect(page.locator('#fModule input[type="checkbox"]')).to_have_count(4)
+    expect(page.locator('#fModule input[type="checkbox"]')).to_have_count(5)
     expect(page.locator('#fModule input[type="checkbox"]:checked')).to_have_count(0)
     expect(name).to_have_value("Editor draft")
     page.keyboard.press("Escape")
