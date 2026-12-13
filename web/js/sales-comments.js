@@ -167,6 +167,7 @@
   }
 
   function compose() {
+    if (!editing) scroll.scrollTop = 0;
     editing = true;
     stopRefresh();
     error();
@@ -215,22 +216,53 @@
   function renderHistory() {
     $("cmHistory").hidden = !history.length;
     $("cmHistory").innerHTML = '<option disabled value="">历史任务</option>' + history.map(item =>
-      `<option value="${esc(item.id)}">${esc(fmtTime(item.created_at))} · ${esc(item.name)}</option>`).join("");
-    $("cmHistory").value = job?.id || "";
+      `<option translate="no" value="${esc(item.id)}">${esc(fmtTime(item.created_at))} · ${esc(item.name)}</option>`).join("");
+    $("cmHistory").value = editing ? "" : job?.id || "";
   }
 
-  function renderJob() {
-    const summary = job.summary;
-    const active = job.sources.filter(row => row.status === "running").length;
-    $("cmTitle").textContent = job.name;
-    $("cmTitle").title = job.brief || job.name;
-    const phase = job.status === "paused" && active ? "正在保存当前批次" : status[job.status];
-    $("cmMeta").textContent = [phase, job.mode === "ai" ? "AI 判断" : "本地规则", `并发上限 ${job.parallel}`,
-      fmtTime(job.created_at)].join("  ·  ");
-    const control = controls[job.status];
-    $("cmAction").hidden = !control;
-    if (control) $("cmAction").textContent = control[1];
-    const sources = job.sources.map(s => {
+  // Compact source summary. Respect a deliberate toggle even while the task is polling.
+  let sourceChoice = null;
+  const scroll = root.querySelector(".scroll");
+  const results = root.querySelector(".cm-results");
+  // Account for wrapped filters and translated controls above the sticky table header.
+  new ResizeObserver(([entry]) => {
+    results.style.setProperty("--cm-tools-height", entry.target.offsetHeight + "px");
+  }).observe(root.querySelector(".cm-tools"));
+  const drafts = new Map();
+  const intents = ["询价", "订单咨询", "定制需求", "批量采购", "询起订量", "购买渠道", "交付咨询", "其他购买需求", "人工确认"];
+
+  function paint(id, markup) {
+    const node = $(id);
+    if (node._rendered !== markup) node.innerHTML = node._rendered = markup;
+  }
+
+  function platform(channel) {
+    const meta = Object.hasOwn(SOCIAL_META, channel) && SOCIAL_META[channel];
+    return meta ? `<span aria-hidden="true" class="cm-brand" style="background:${meta.color}">${brandIcon(meta.icon)}</span>` : "";
+  }
+
+  function author(r) {
+    const handle = r.handle && r.handle !== r.name ? ` · ${esc(r.handle)}` : "";
+    return `<div class="cm-author">
+      ${platform(r.channel)}
+      <div class="cm-author-body"><span class="cm-clip cm-author-name" title="${esc(r.name)}" translate="no">${esc(r.name)}</span><small><span>${esc(names[r.channel] || r.channel)}</span><span class="cm-clip" translate="no">${handle}</span></small></div>
+    </div>`;
+  }
+
+  function badge(r) {
+    const tone = r.state === "accepted" ? "accepted" : r.state;
+    return `<span class="cm-badge" data-tone="${esc(tone)}">${esc(r.intent)}</span>`;
+  }
+
+  function renderSources() {
+    const rows = job.sources;
+    const expanded = sourceChoice ?? (job.status !== "completed");
+    $("cmToggleSources").setAttribute("aria-expanded", String(expanded));
+    $("cmSourceCount").textContent = `${rows.filter(s => s.status === "completed").length} / ${rows.length}`;
+    paint("cmPlatforms", [...new Set(rows.map(s => s.channel))].map(platform).join(""));
+    $("cmProgress").hidden = !expanded;
+    if (!expanded) return;
+    paint("cmProgress", rows.map(s => {
       const discover = ["profile", "keyword"].includes(s.kind);
       const isPaused = job.status === "paused" && s.status === "queued";
       const desc = isPaused ? "已暂停" : s.status === "running" && !s.total ? "读取中" : status[s.status];
@@ -239,7 +271,7 @@
       const title = s.kind === "import" && s.url ? s.url : s.title;
       const progress = s.status === "completed" ? 100 : s.total ? Math.floor(s.analyzed / s.total * 100) : 0;
       return `<div class="cm-progress" data-status="${s.status}">
-        <span class="cm-platform-name">${esc(label)}</span>
+        <span class="cm-platform-name">${platform(s.channel)}<span>${esc(label)}</span></span>
         ${s.kind === "keyword" ? `<span class="cm-clip"><span>关键词</span> · <span translate="no">${esc(title)}</span></span>` :
           s.kind === "import" && /^导入 \d+ 条评论$/.test(title) ? `<span>${s.seen} 条评论</span>` : line(title)}
         ${s.profile_id ? line(profileName(s.profile_id)) : `<span>${s.kind === "scraper" ? "已有记录" : "本地导入"}</span>`}
@@ -247,20 +279,51 @@
         <span class="cm-count">${count}</span><span class="cm-status">${desc}</span>
         ${s.error ? `<span class="cm-why">${esc(s.error)} ${link(s.url, "查看来源")}</span>` : ""}
       </div>`;
-    }).join("");
-    const box = $("cmProgress");
-    if (box._rendered !== sources) box.innerHTML = box._rendered = sources;
-    const notice = [
-      `已分析 ${summary.analyzed} 条评论`,
-      `<strong>新录入 ${summary.created} 人</strong>`, `追加 ${summary.appended} 条原评`,
-      summary.duplicates + summary.known ? `重复 ${summary.duplicates + summary.known} 条` : "",
-    ].filter(Boolean);
-    const stats = notice.map(s => `<span>${s}</span>`).join("") + '<span class="cm-no-send">只录入，不发送消息</span>';
-    if ($("cmStats")._rendered !== stats) $("cmStats").innerHTML = $("cmStats")._rendered = stats;
+    }).join(""));
+  }
+  $("cmToggleSources").onclick = () => {
+    sourceChoice = $("cmProgress").hidden;
+    renderSources();
+  };
+
+  function stat(key, label, count) {
+    return `<div class="cm-stat cm-stat-${key}"><span class="cm-stat-label">${label}</span><strong${count ? ' data-nonzero="true"' : ""}>${count}</strong></div>`;
+  }
+
+  function renderJob() {
+    const s = job.summary;
+    const saving = job.status === "paused" && job.sources.some(row => row.status === "running");
+    $("cmTitle").textContent = job.name;
+    $("cmTitle").title = job.brief || job.name;
+    $("cmStatus").hidden = $("cmToggleSources").hidden = false;
+    $("cmStatus").dataset.status = job.status;
+    $("cmStatus").textContent = saving ? "正在保存当前批次" : status[job.status];
+    const dupes = s.duplicates + s.known;
+    const mode = job.mode === "ai" ? "AI 判断" : "本地规则";
+    paint("cmMeta", `<span>${icon(job.mode === "ai" ? "brain" : "sliders")}<span>${mode}</span></span>
+      <span>并发上限 ${job.parallel}</span><time>${esc(fmtTime(job.created_at))}</time>
+      ${dupes ? `<span>重复 ${dupes} 条</span>` : ""}`);
+    const control = controls[job.status];
+    $("cmAction").hidden = !control;
+    if (control) $("cmAction").textContent = control[1];
+    renderSources();
+    paint("cmStats", `<div class="cm-sr" role="status"><span>已分析 ${s.analyzed} 条评论</span>
+      <span>新录入 ${s.created} 人</span> <span>追加 ${s.appended} 条原评</span> <span>待核实</span> ${s.review}</div>
+      <div class="cm-metrics" aria-hidden="true">${stat("analyzed", "已分析", s.analyzed)}
+      ${stat("created", "新录入", s.created)}${stat("appended", "追加原评", s.appended)}${stat("review", "待核实", s.review)}</div>`);
     for (const button of $("cmTabs").children) {
-      button.querySelector("b").textContent = summary[button.dataset.cmState];
-      button.setAttribute("aria-pressed", String(tab === button.dataset.cmState));
+      button.querySelector("b").textContent = s[button.dataset.cmState];
     }
+    syncTab();
+  }
+
+  function syncTab() {
+    for (const button of $("cmTabs").children) {
+      const active = tab === button.dataset.cmState;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+    }
+    $("cmIntent").hidden = tab !== "accepted";
   }
 
   function renderItems(result) {
@@ -269,26 +332,30 @@
     const action = accepted ? "原评" : tab === "review" ? "核实" : "查看";
     const columns = ["评论用户", "评论原文", "意向类型", accepted ? "录入理由" : "判断理由", "来源"];
     const rows = items.map((r, i) => `
-      <tr>
-        <td><div class="cm-author">${line(r.name)}<small>${esc(names[r.channel] || r.channel)}${r.handle && r.handle !== r.name ? " · " + esc(r.handle) : ""}</small></div></td>
-        <td><span class="cm-quote" translate="no">${esc(r.text)}</span></td>
-        <td><span class="cm-badge" data-tone="${tab}">${esc(r.intent)}</span></td>
+      <tr data-cm-row="${i}">
+        <td>${author(r)}</td>
+        <td><span class="cm-quote" translate="no" dir="auto">${esc(r.text)}</span></td>
+        <td>${badge(r)}</td>
         <td><span class="cm-explain">${esc(r.reason)}</span></td>
-        <td><button type="button" class="cm-text" data-cm-evidence="${i}" aria-label="${esc(r.name)} · ${action}"><span>${action}</span>${r.count > 1 ? ` ×${r.count}` : ""} ${icon("right")}</button></td>
+        <td><button type="button" class="cm-evidence-btn" data-cm-evidence="${i}" aria-label="${esc(r.name)} · ${action}"><span>${action}</span>${r.count > 1 ? `<b>×${r.count}</b>` : ""}${icon("right")}</button></td>
       </tr>`).join("");
-    const empty = $("cmSearch").value || $("cmChannel").value ? "当前筛选没有匹配的评论" :
+    const filtered = hasFilters();
+    const empty = filtered ? "当前筛选没有匹配的评论" :
       job.status === "running" ? "正在读取和判断评论，结果会陆续显示" :
       job.status === "failed" ? "此分类暂无结果，请查看上方的来源提示" :
       accepted ? "还没有明确的购买需求，可到「待核实」查看其他评论" :
       tab === "review" ? "没有需要核实的评论" : "没有已忽略的评论";
-    const table = `<table aria-label="本次找客结果">
+    paint("cmTable", `<table aria-label="本次找客结果">
       <colgroup><col><col><col><col><col></colgroup>
       <thead><tr>${columns.map(c => `<th scope="col">${c}</th>`).join("")}</tr></thead><tbody>${rows}</tbody>
-      </table>${rows ? "" : `<div class="cm-empty">${empty}</div>`}`;
-    if ($("cmTable")._rendered !== table) $("cmTable").innerHTML = $("cmTable")._rendered = table;
+      </table>${rows ? "" : `<div class="cm-empty">${icon(filtered ? "search" : "list")}<span>${empty}</span></div>`}`);
+    $("cmTable").setAttribute("aria-busy", "false");
+    if (evidence) markCurrentRow();
+    $("cmFiltered").hidden = !filtered;
+    paint("cmMatches", `<span>${accepted ? "客户表" : "评论数"}</span> <strong>${result.total}</strong>`);
     $("cmExport").disabled = !result.total;
-    $("cmHint").textContent = accepted ? "本次命中的客户均在原客户表中。点「原评」核对来源，导出时每条评论一行。" :
-      "这些评论未自动录入。点开原评，可填写理由并确认录入。";
+    paint("cmHint", accepted ? "本次命中的客户均在原客户表中。点「原评」核对来源，导出时每条评论一行。" :
+      "这些评论未自动录入。点开原评，可填写理由并确认录入。");
     $("cmPager").hidden = result.total <= pageSize;
     $("cmPrev").disabled = page <= 1;
     $("cmNext").disabled = page * pageSize >= result.total;
@@ -296,13 +363,25 @@
   }
 
   function filters() {
-    return new URLSearchParams({ state: tab, q: $("cmSearch").value.trim(), channel: $("cmChannel").value });
+    return new URLSearchParams({
+      state: tab, q: $("cmSearch").value.trim(), channel: $("cmChannel").value,
+      intent: tab === "accepted" ? $("cmIntent").value : "",
+    });
+  }
+
+  function hasFilters() {
+    return $("cmSearch").value.trim() || $("cmChannel").value || (tab === "accepted" && $("cmIntent").value);
   }
 
   function stopRefresh() {
     refreshId++;
     clearTimeout(timer);
     clearTimeout(searchTimer);
+  }
+
+  function pendingResults() {
+    $("cmTable").setAttribute("aria-busy", "true");
+    $("cmExport").disabled = $("cmNext").disabled = $("cmPrev").disabled = true;
   }
 
   async function refresh(initial) {
@@ -313,13 +392,14 @@
     try {
       const latest = initial || await api(path);
       if (id !== refreshId) return;
+      if (job.status !== "failed" && latest.status === "failed") sourceChoice = null;
       job = latest;
       renderJob();
       const result = await api(`${path}/items?${filters()}&page=${page}&limit=${pageSize}`);
       if (id !== refreshId) return;
       if (page > 1 && !result.items.length) {
         page = Math.max(1, Math.ceil(result.total / pageSize));
-        return refresh();
+        return refresh(job);
       }
       error();
       renderItems(result);
@@ -327,50 +407,78 @@
         timer = setTimeout(() => refresh(), 1500);
       }
     } catch (err) {
-      if (id === refreshId) error(err.message);
+      if (id !== refreshId) return;
+      if ($("cmTable").getAttribute("aria-busy") === "true") {
+        paint("cmTable", "");
+        $("cmTable").setAttribute("aria-busy", "false");
+        $("cmFiltered").hidden = $("cmPager").hidden = true;
+      }
+      error(err.message);
     }
+  }
+
+  function clearFilters() {
+    $("cmChannel").value = $("cmIntent").value = $("cmSearch").value = "";
   }
 
   function selectJob(jid, initial) {
     const target = initial || history.find(h => h.id === jid);
     if (!target) return;
+    if (job?.id !== target.id) drafts.clear();
     editing = false;
     job = target;
     tab = "accepted";
     page = 1;
-    $("cmChannel").value = $("cmSearch").value = "";
+    sourceChoice = null;
+    scroll.scrollTop = 0;
+    clearFilters();
+    error();
+    syncTab();
     $("cmStart").hidden = true;
     $("cmWorkspace").hidden = $("cmNew").hidden = false;
-    $("cmAction").hidden = true;
+    $("cmAction").hidden = $("cmToggleSources").hidden = $("cmStatus").hidden = true;
     $("cmTitle").textContent = target.name;
-    for (const id of ["cmMeta", "cmProgress", "cmStats", "cmTable", "cmHint"]) {
-      $(id).replaceChildren();
-      $(id)._rendered = null;
-    }
-    $("cmPager").hidden = $("cmExport").disabled = true;
+    for (const id of ["cmMeta", "cmProgress", "cmStats", "cmHint"]) paint(id, "");
+    for (const button of $("cmTabs").children) button.querySelector("b").textContent = "–";
+    $("cmPager").hidden = $("cmFiltered").hidden = true;
+    paint("cmTable", '<div class="cm-empty">正在加载结果…</div>');
+    pendingResults();
     renderHistory();
     refresh(initial);
   }
 
-  function resetPage() {
-    page = 1;
-    refresh();
+  function changePage(target = 1) {
+    page = target;
+    if (results.getBoundingClientRect().top < scroll.getBoundingClientRect().top) {
+      results.scrollIntoView({ block: "start" });
+    }
+    pendingResults();
+    // Filtering a settled task only needs its result endpoint.
+    refresh(job.status === "completed" && job.summary ? job : null);
   }
   $("cmHistory").onchange = e => selectJob(e.target.value);
   $("cmRefresh").onclick = () => refresh();
-  $("cmPrev").onclick = () => { if (page > 1) { page--; refresh(); } };
-  $("cmNext").onclick = () => { page++; refresh(); };
+  $("cmPrev").onclick = () => changePage(page - 1);
+  $("cmNext").onclick = () => changePage(page + 1);
   $("cmChannel").innerHTML = '<option value="">全部平台</option>' + options(names);
-  $("cmChannel").onchange = resetPage;
+  $("cmIntent").innerHTML = '<option value="">全部意向</option>' + options(Object.fromEntries(intents.map(v => [v, v])));
+  $("cmChannel").onchange = $("cmIntent").onchange = () => changePage();
+  $("cmReset").onclick = () => {
+    clearFilters();
+    changePage();
+    $("cmSearch").focus({ preventScroll: true });
+  };
   $("cmSearch").oninput = () => {
     stopRefresh();
-    searchTimer = setTimeout(resetPage, 240);
+    pendingResults();
+    searchTimer = setTimeout(() => changePage(), 200);
   };
   $("cmTabs").onclick = e => {
     const current = e.target.closest("[data-cm-state]");
-    if (!current) return;
+    if (!current || current.dataset.cmState === tab) return;
     tab = current.dataset.cmState;
-    resetPage();
+    syncTab();
+    changePage();
   };
   $("cmAction").onclick = async () => {
     const control = controls[job.status];
@@ -398,16 +506,31 @@
   };
 
   function evidenceBlock(r) {
-    const meta = [names[r.channel] || r.channel, r.posted_at, r.profile_id && profileName(r.profile_id),
-      engines[r.engine] || r.engine, r.author_id && "ID " + r.author_id].filter(Boolean);
-    return `<article>
-      <div class="cm-note" translate="no">${esc(meta.join(" · "))}</div>
-      ${r.context ? `<p class="cm-note" translate="no">${esc(r.context)}</p>` : ""}
-      <blockquote translate="no">${esc(r.text)}</blockquote>
-      <div><span class="cm-badge" data-tone="${r.state}">${esc(r.intent)}</span> ${esc(r.reason)}</div>
-      <div class="cm-line">${link(r.profile_url, "用户主页")}${link(r.source_url, "原帖")}${link(r.comment_url, "评论链接")}</div>
+    const meta = [r.posted_at, r.profile_id && profileName(r.profile_id), engines[r.engine] || r.engine]
+      .filter(Boolean).map(value => `<span>${esc(value)}</span>`).join("");
+    const links = link(r.source_url, "原帖") + link(r.comment_url, "评论链接");
+    return `<article data-cm-id="${r.id}">
+      <div class="cm-between">
+        ${badge(r)}
+        <button class="btn ghost small cm-copy" type="button">${icon("copy")}<span>复制原评</span></button>
+      </div>
+      <blockquote translate="no" dir="auto">${esc(r.text)}</blockquote>
+      <div class="cm-caption">${r.state === "accepted" ? "录入理由" : "判断理由"}</div>
+      <p class="cm-decision">${esc(r.reason)}</p>
+      ${r.context ? `<div class="cm-caption">原帖摘要</div><p translate="no" dir="auto">${esc(r.context)}</p>` : ""}
+      <div class="cm-proof-meta cm-note">${meta}</div>
+      ${links ? `<div class="cm-line cm-proof-links">${links}</div>` : ""}
     </article>`;
   }
+
+  $("cmThread").onclick = async e => {
+    const button = e.target.closest(".cm-copy");
+    if (!button) return;
+    try {
+      await navigator.clipboard.writeText(button.closest("article").querySelector("blockquote").textContent);
+      toast("已复制原评");
+    } catch (_) { toast("复制失败", true); }
+  };
 
   async function moreEvidence() {
     const ctx = evidence;
@@ -415,32 +538,82 @@
     try {
       const result = await api(`${base}/jobs/${ctx.jid}/items?lead_id=${encodeURIComponent(ctx.item.lead_id)}&page=${ctx.page}&limit=20`);
       if (evidence !== ctx) return;
-      if (ctx.page === 1) $("cmThread").replaceChildren();
-      $("cmThread").insertAdjacentHTML("beforeend", result.items.map(evidenceBlock).join(""));
-      $("cmMoreEvidence").hidden = ctx.page * 20 >= result.total;
+      // A search match can be older than all 20 comments on the first page.
+      // Keep it at the top and skip it when its own page arrives.
+      const fresh = result.items.filter(r => !ctx.shown.has(r.id));
+      fresh.forEach(r => ctx.shown.add(r.id));
+      $("cmThread").insertAdjacentHTML("beforeend", fresh.map(evidenceBlock).join(""));
+      $("cmMoreEvidence").hidden = ctx.page * 20 >= result.total || ctx.shown.size >= result.total;
       ctx.page++;
-    } catch (err) { toast(err.message, true); }
-    finally { $("cmMoreEvidence").disabled = false; }
+    } catch (err) {
+      if (evidence === ctx) {
+        $("cmMoreEvidence").hidden = false;
+        toast(err.message, true);
+      }
+    } finally {
+      if (evidence === ctx) $("cmMoreEvidence").disabled = false;
+    }
   }
 
-  $("cmTable").onclick = e => {
-    const button = e.target.closest("[data-cm-evidence]");
-    if (!button) return;
-    const item = items[Number(button.dataset.cmEvidence)];
+  function markCurrentRow() {
+    const table = $("cmTable");
+    table.querySelector("[aria-current]")?.removeAttribute("aria-current");
+    if (!evidence) return;
+    // A newer comment can replace a customer's representative row during polling.
+    const { item } = evidence;
+    const index = items.findIndex(r => item.lead_id ? r.lead_id === item.lead_id : r.id === item.id);
+    table.querySelector(`[data-cm-row="${index}"]`)?.setAttribute("aria-current", "true");
+  }
+
+  function showEvidence(index, rows) {
+    const item = rows[index];
+    if (!item) return;
     const accepted = item.state === "accepted";
-    evidence = { item, jid: job.id, page: 1 };
-    $("cmPerson").textContent = [item.name, item.handle !== item.name && item.handle].filter(Boolean).join(" · ");
+    // Use a stable page while the running task refreshes the table behind this panel.
+    evidence = { item, rows, index, jid: job.id, page: 1, shown: new Set([item.id]) };
+    markCurrentRow();
+    $("cmPosition").textContent = `${index + 1} / ${rows.length}`;
+    $("cmPrevResult").disabled = index === 0;
+    $("cmNextResult").disabled = index === rows.length - 1;
+    $("cmPerson").innerHTML = author(item) + link(item.profile_url, "用户主页") +
+      (item.author_id ? `<span class="cm-id cm-note" translate="no">ID ${esc(item.author_id)}</span>` : "");
     $("cmThread").innerHTML = evidenceBlock(item);
-    $("cmReason").value = "";
+    $("cmReason").value = drafts.get(item.id) || "";
     $("cmLead").hidden = !accepted;
     $("cmMoreEvidence").hidden = true;
     $("cmIgnore").hidden = item.state !== "review";
     $("cmOverride").hidden = $("cmConfirm").hidden = accepted;
     openModal("cmEvidence", $("cmEvidence").querySelector(".x"));
     $("cmEvidence").querySelector(".body").scrollTop = 0;
-    if (accepted) moreEvidence();
+    if (accepted && (item.count > 1 || hasFilters())) moreEvidence();
+  }
+
+  $("cmTable").onclick = e => {
+    const row = e.target.closest("[data-cm-row]");
+    if (!row || $("cmTable").getAttribute("aria-busy") === "true") return;
+    if (!e.target.closest("button") && !window.getSelection().isCollapsed) return;
+    showEvidence(Number(row.dataset.cmRow), items);
   };
-  $("cmEvidence").addEventListener("close", () => { evidence = null; });
+  $("cmReason").oninput = () => {
+    if (!evidence) return;
+    const value = $("cmReason").value;
+    if (value) drafts.set(evidence.item.id, value);
+    else drafts.delete(evidence.item.id);
+  };
+  $("cmPrevResult").onclick = () => showEvidence(evidence.index - 1, evidence.rows);
+  $("cmNextResult").onclick = () => showEvidence(evidence.index + 1, evidence.rows);
+  $("cmEvidence").addEventListener("keydown", e => {
+    if (e.target.matches("textarea,input") || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const next = (e.key === "ArrowRight") !== (document.dir === "rtl");
+    $(next ? "cmNextResult" : "cmPrevResult").click();
+  });
+  $("cmEvidence").addEventListener("close", () => {
+    if ($("cmEvidence").open) return;
+    evidence = null;
+    markCurrentRow();
+  });
   $("cmMoreEvidence").onclick = moreEvidence;
   $("cmLead").onclick = () => {
     const lead = evidence.item.lead_id;
@@ -457,6 +630,7 @@
     $("cmIgnore").disabled = $("cmConfirm").disabled = true;
     try {
       const result = await post(`${base}/jobs/${ctx.jid}/items/${ctx.item.id}/review`, { action, reason });
+      drafts.delete(ctx.item.id);
       if (evidence === ctx) closeModal("cmEvidence");
       toast(action === "ignore" ? "已忽略该评论" :
         ({ created: "已录入客户表", appended: "已追加到原客户档案", known: "该原评已在客户档案中" })[result.effect]);

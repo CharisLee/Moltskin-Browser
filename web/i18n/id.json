@@ -5041,7 +5041,9 @@
     "已复制原评": "Komentar disalin",
     "复制失败": "Gagal menyalin",
     "评论详情": "Detail komentar",
-    "任务设置": "Pengaturan tugas"
+    "任务设置": "Pengaturan tugas",
+    "当前筛选没有匹配的评论": "Tidak ada komentar yang cocok dengan filter saat ini",
+    "导出失败，请检查任务状态": "Ekspor gagal; periksa status tugas"
   },
   "tpl": [
     [

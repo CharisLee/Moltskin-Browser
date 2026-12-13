@@ -5044,7 +5044,9 @@
     "已复制原评": "Comment copied",
     "复制失败": "Copy failed",
     "评论详情": "Comment details",
-    "任务设置": "Task settings"
+    "任务设置": "Task settings",
+    "当前筛选没有匹配的评论": "No comments match the current filters",
+    "导出失败，请检查任务状态": "Export failed; check the task status"
   },
   "tpl": [
     [

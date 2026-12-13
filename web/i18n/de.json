@@ -5041,7 +5041,9 @@
     "已复制原评": "Kommentar kopiert",
     "复制失败": "Kopieren fehlgeschlagen",
     "评论详情": "Kommentardetails",
-    "任务设置": "Auftragseinstellungen"
+    "任务设置": "Auftragseinstellungen",
+    "当前筛选没有匹配的评论": "Keine Kommentare entsprechen den aktuellen Filtern",
+    "导出失败，请检查任务状态": "Export fehlgeschlagen; prüfen Sie den Aufgabenstatus"
   },
   "tpl": [
     [

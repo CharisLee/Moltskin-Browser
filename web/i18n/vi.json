@@ -5041,7 +5041,9 @@
     "已复制原评": "Đã sao chép bình luận",
     "复制失败": "Sao chép thất bại",
     "评论详情": "Chi tiết bình luận",
-    "任务设置": "Cài đặt tác vụ"
+    "任务设置": "Cài đặt tác vụ",
+    "当前筛选没有匹配的评论": "Không có bình luận nào khớp với bộ lọc hiện tại",
+    "导出失败，请检查任务状态": "Xuất thất bại; hãy kiểm tra trạng thái tác vụ"
   },
   "tpl": [
     [

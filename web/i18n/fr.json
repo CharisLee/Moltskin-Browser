@@ -5041,7 +5041,9 @@
     "已复制原评": "Commentaire copié",
     "复制失败": "Échec de la copie",
     "评论详情": "Détails du commentaire",
-    "任务设置": "Paramètres de la tâche"
+    "任务设置": "Paramètres de la tâche",
+    "当前筛选没有匹配的评论": "Aucun commentaire ne correspond aux filtres actuels",
+    "导出失败，请检查任务状态": "Échec de l’exportation ; vérifiez l’état de la tâche"
   },
   "tpl": [
     [

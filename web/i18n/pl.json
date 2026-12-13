@@ -5041,7 +5041,9 @@
     "已复制原评": "Skopiowano komentarz",
     "复制失败": "Nie udało się skopiować",
     "评论详情": "Szczegóły komentarza",
-    "任务设置": "Ustawienia zadania"
+    "任务设置": "Ustawienia zadania",
+    "当前筛选没有匹配的评论": "Brak komentarzy pasujących do bieżących filtrów",
+    "导出失败，请检查任务状态": "Eksport nie powiódł się; sprawdź stan zadania"
   },
   "tpl": [
     [

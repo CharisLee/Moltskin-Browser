@@ -155,6 +155,26 @@ def test_sales_comments_source_toggle_and_filtered_export(panel):
     expect(rows).to_have_count(2)
 
 
+def test_sales_comments_slow_filter_cannot_replace_newer_results(panel):
+    _import_sales_comments(panel, ["@alex | 怎么卖？", "@bob | 能打样吗？"])
+    rows = panel.locator("#cmTable tbody tr")
+    expect(rows).to_have_count(2)
+    held = []
+    endpoint = "**/sales-ops/comments/jobs/*/items?*q=alex&*"
+    panel.route(endpoint, lambda route: held.append(route))
+    with panel.expect_request(endpoint):
+        panel.fill("#cmSearch", "alex")
+    expect(panel.locator("#cmExport")).to_be_disabled()
+    panel.fill("#cmSearch", "bob")
+    expect(rows).to_have_count(1)
+    expect(rows.first).to_contain_text("@bob")
+    with panel.expect_response(endpoint) as old:
+        held.pop().fallback()
+    old.value.finished()
+    expect(rows.first).to_contain_text("@bob")
+    expect(panel.locator("#cmExport")).to_be_enabled()
+
+
 def test_sales_comments_pin_search_match_in_long_thread(panel):
     # The only matching comment predates the first page of 20 recent comments.
     first = "首批礼盒怎么卖？"
@@ -169,6 +189,11 @@ def test_sales_comments_pin_search_match_in_long_thread(panel):
     expect(articles).to_have_count(22)
     expect(articles.first).to_contain_text(first)
     expect(articles.filter(has_text=first)).to_have_count(1)
+    panel.evaluate("""Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText: async text => { window.copiedComment = text } }
+    })""")
+    articles.first.locator(".cm-copy").click()
+    assert panel.evaluate("window.copiedComment") == first
 
 
 def test_sales_comments_review_drafts_follow_their_rows(panel):
@@ -184,10 +209,17 @@ def test_sales_comments_review_drafts_follow_their_rows(panel):
     expect(panel.locator("#cmThread")).to_contain_text("能寄到深圳吗？")
     expect(reason).to_have_value("")
     reason.fill("需要确认配送范围")
-    panel.click("#cmPrevResult")
+    panel.keyboard.press("ArrowLeft")
+    expect(panel.locator("#cmThread")).to_contain_text("能寄到深圳吗？")
+    panel.locator("#cmPrevResult").focus()
+    panel.keyboard.press("ArrowLeft")
     expect(reason).to_have_value("需要核对库存")
+    expect(rows.first).to_have_attribute("aria-current", "true")
     panel.click("#cmNextResult")
     expect(reason).to_have_value("需要确认配送范围")
+    expect(rows.last).to_have_attribute("aria-current", "true")
+    panel.keyboard.press("Escape")
+    expect(panel.locator("#cmTable [aria-current]")).to_have_count(0)
     expect(panel.locator("[data-cm-state=review] b")).to_have_text("2")
 
 

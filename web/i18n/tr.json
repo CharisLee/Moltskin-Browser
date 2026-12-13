@@ -5041,7 +5041,9 @@
     "已复制原评": "Yorum kopyalandı",
     "复制失败": "Kopyalanamadı",
     "评论详情": "Yorum ayrıntıları",
-    "任务设置": "Görev ayarları"
+    "任务设置": "Görev ayarları",
+    "当前筛选没有匹配的评论": "Mevcut filtrelerle eşleşen yorum yok",
+    "导出失败，请检查任务状态": "Dışa aktarma başarısız oldu; görev durumunu kontrol edin"
   },
   "tpl": [
     [
