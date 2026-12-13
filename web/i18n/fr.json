@@ -2675,7 +2675,7 @@
     "未绑代理 IP": "Aucune IP proxy",
     "未绑代理或 IP 异常 · 禁止打开": "Sans proxy ou IP anormale · Ouverture bloquée",
     "未绑代理禁开": "Proxy requis",
-    "未绑定": "Non lié",
+    "未绑定": "Non liée",
     "未绑定 2FA 密钥": "Clé 2FA non liée",
     "未绑定代理 IP（已禁止本机直连）": "Aucune IP proxy liée (connexion directe locale bloquée)",
     "未绑定代理的窗口默认跟随此出口": "Sortie par défaut pour les fenêtres sans proxy lié",
@@ -5192,7 +5192,91 @@
     "已结束": "Terminé",
     "请先设定目标并开始开发": "Définissez d’abord un objectif et lancez",
     "任务继续执行": "Tâche reprise",
-    "重试失败的来源": "Nouvel essai des sources en échec"
+    "重试失败的来源": "Nouvel essai des sources en échec",
+    "一键导入客户表": "Importer dans le tableau des leads",
+    "主页 / 联系链接": "Profil / Lien de contact",
+    "从数据采集任务导入客户": "Importer des leads depuis une tâche de collecte",
+    "保存入表": "Enregistrer dans le tableau",
+    "保存资料": "Enregistrer les infos",
+    "先去「客户开发」派多指纹窗口自动找客，或手动录入 / 导入 CSV 客户表。": "Lancez une prospection multi-fenêtres ou ajoutez des leads manuellement / via CSV.",
+    "全选当前页客户": "Sélectionner tous les leads affichés",
+    "全部来源任务": "Toutes les tâches de prospection",
+    "关联指纹窗口": "Fenêtre associée",
+    "关闭客户详情": "Fermer les détails du lead",
+    "关闭详情": "Fermer les détails",
+    "删除客户": "Supprimer le lead",
+    "删除选中": "Supprimer la sélection",
+    "原帖 / 客户主页链接": "Lien du post / profil",
+    "原帖 / 筛选依据": "Post / Motif de sélection",
+    "原帖摘要 / 需求备注": "Extrait du post / Notes",
+    "去客户开发": "Aller à la prospection",
+    "取消勾选": "Tout désélectionner",
+    "回看任务": "Voir la tâche",
+    "回看开发任务": "Retour à la tâche",
+    "在客户表中打开": "Ouvrir dans le tableau",
+    "在客户表中查看": "Voir dans le tableau",
+    "在指纹窗打开主页": "Ouvrir le profil dans la fenêtre",
+    "在指纹窗看原帖": "Ouvrir le post dans la fenêtre",
+    "多指纹窗口实时找到的潜在客户集中沉淀在此；筛选、标记进度、导出 CSV，或一键唤起原指纹窗口去联系。": "Les leads trouvés dans vos fenêtres isolées arrivent ici. Filtrez, suivez l'avancement, exportez en CSV ou ouvrez la fenêtre associée pour contacter.",
+    "多窗并行搜索 · 自动筛选入表": "Recherche multi-fenêtres · Ajout auto",
+    "客户备注": "Notes du lead",
+    "客户称呼": "Nom",
+    "客户表里还没有潜在客户": "Aucun lead dans le tableau",
+    "客户评级": "Niveau",
+    "客户详情": "Détails du lead",
+    "导出当前列表 CSV": "Exporter la liste en CSV",
+    "导出选中": "Exporter la sélection",
+    "已勾选 0 位": "0 sélectionné",
+    "已录入的客户自动沉淀进「客户表」，可集中筛选、导出或一键唤起对应指纹窗口联系": "Les leads enregistrés arrivent dans le Tableau des leads pour filtrer, exporter ou ouvrir la fenêtre associée",
+    "已报价": "Devis envoyé",
+    "录入潜在客户": "Ajouter un lead",
+    "待联系": "À contacter",
+    "手工录入": "Ajouter manuellement",
+    "批量修改状态": "Changer le statut en lot",
+    "批量分配指纹窗口": "Assigner une fenêtre en lot",
+    "批量分配窗口…": "Assigner fenêtre…",
+    "批量改状态…": "Définir le statut…",
+    "按开发任务筛选": "Filtrer par tâche",
+    "按评级筛选": "Filtrer par niveau",
+    "按跟进状态筛选": "Filtrer par statut",
+    "搜索客户、账号、原帖摘要、筛选理由…": "Rechercher leads, comptes, extraits ou motifs…",
+    "来源与任务": "Source & Tâche",
+    "查看全部客户": "Voir tous les leads",
+    "沉淀到客户表": "Tableau des leads",
+    "潜在客户表": "Tableau des leads",
+    "筛选导出 · 唤起指纹窗": "Filtrer, exporter · Ouvrir fenêtre",
+    "筛选导出 · 唤起指纹窗跟进": "Filtrer, exporter · Ouvrir fenêtre pour contacter",
+    "粘贴客户主页简介、社媒评论或邮件询盘（自动提取字段）": "Collez une bio, un commentaire ou un e-mail (extraction auto des champs)",
+    "记一句沟通进度或报价备忘，回车保存…": "Notez un suivi ou un devis, Entrée pour enregistrer…",
+    "跟进状态 / 评级": "Statut / Niveau",
+    "默认关联指纹窗口": "Fenêtre par défaut",
+    "去联系": "Contacter",
+    "看原帖": "Voir post",
+    "销售与获客窗口": "Fenêtres Ventes & Leads",
+    "其他窗口": "Autres fenêtres",
+    "手工录入 / 导入": "Manuel / Importé",
+    "评论者": "Commentateur",
+    "CSV 导入": "Import CSV",
+    "窗口建档": "Capture fenêtre",
+    "暂无摘录": "Aucun extrait",
+    "绑定窗口后打开": "Lier une fenêtre pour ouvrir",
+    "原帖链接 ↗": "Post original ↗",
+    "客户主页 ↗": "Profil du lead ↗",
+    "暂无跟进备忘": "Aucune note",
+    "客户资料已保存": "Infos du lead enregistrées",
+    "已删除客户": "Lead supprimé",
+    "当前筛选条件下没有匹配的客户": "Aucun lead ne correspond aux filtres",
+    "试试清空搜索关键词或切换来源任务、状态筛选。": "Essayez de vider la recherche ou de changer le filtre de tâche/statut.",
+    "在客户表中跟进": "Suivre dans le tableau",
+    "打开指纹窗": "Ouvrir fenêtre",
+    "状态变更": "Statut modifié",
+    "操控模式": "Mode de contrôle",
+    "智能操控": "Contrôle auto",
+    "极速操控": "IA Rapide",
+    "生物特征": "Biométrique",
+    "智能操控：社媒与高风控页自动走生物特征拟人，常规页走极速直达": "Auto : gestes biométriques sur réseaux sociaux/sites sensibles, mode rapide sur pages standard",
+    "极速操控：AI 毫秒级直达点击与输入，无拟人延迟，速度最快": "IA Rapide : clics et saisie directs en millisecondes, sans délai simulé",
+    "生物特征：全程强制拟人贝塞尔轨迹与真人击键节奏，更稳更抗风控": "Biométrique : utilise toujours des trajectoires de Bézier et une frappe humaine pour une stabilité maximale"
   },
   "tpl": [
     [
@@ -7094,6 +7178,58 @@
     [
       "部分来源失败：已录入 ${X} 位客户，可修复窗口后重试",
       "Certaines sources ont échoué : ${1} ajoutés ; corrigez puis réessayez"
+    ],
+    [
+      "当前仅显示开发任务「${X}」沉淀的客户（${X} 位）",
+      "Leads issus de la tâche « ${1} » (${2})"
+    ],
+    [
+      "共 ${X} 位客户 · 待联系 ${X} 位",
+      "${1} leads · ${2} à contacter"
+    ],
+    [
+      "已录入 ${X} 位 · 待联系 ${X} 位",
+      "${1} ajoutés · ${2} à contacter"
+    ],
+    [
+      "已勾选 ${X} 位",
+      "${1} sélectionné(s)"
+    ],
+    [
+      "跨窗口重复 ${X} 条",
+      "${1} doublons multi-fenêtres"
+    ],
+    [
+      "撞号 (${X})",
+      "Doublon (${1})"
+    ],
+    [
+      "来自任务：${X}",
+      "De la tâche : ${1}"
+    ],
+    [
+      "已批量更新 ${X} 位客户状态",
+      "Statut mis à jour pour ${1} leads"
+    ],
+    [
+      "已为 ${X} 位客户分配指纹窗口",
+      "Fenêtre assignée à ${1} leads"
+    ],
+    [
+      "已删除 ${X} 位客户",
+      "${1} leads supprimés"
+    ],
+    [
+      "已录入客户「${X}」",
+      "Lead « ${1} » ajouté"
+    ],
+    [
+      "已在指纹窗口「${X}」打开原帖",
+      "Post ouvert dans la fenêtre « ${1} »"
+    ],
+    [
+      "已在指纹窗口「${X}」打开客户主页",
+      "Profil ouvert dans la fenêtre « ${1} »"
     ]
   ]
 }

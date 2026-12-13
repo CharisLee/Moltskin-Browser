@@ -294,6 +294,7 @@ async function sendAgentPrompt(customText) {
     message: payloadMsg,
     session_id: agentState.sessionId,
     mode: agentState.mode,
+    input_mode: agentState.inputMode,
     model: `${agentState.provider}::${agentState.model}`,
     pinned_profile_ids: agentState.pinnedIds,
     attached_endpoints: sentEndpoints,

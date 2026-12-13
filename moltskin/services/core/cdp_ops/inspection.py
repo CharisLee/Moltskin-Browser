@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
+import sys
 
 from .. import frame_controls
 from ..cdp_common import CDPError, _SNAPSHOT_JS, normalize_snapshot_fields
 from ..full_screenshot import FullPageCapture
-from .runner import attach_page, call, eval_isolated, eval_main, frame_op, sleep
+from .runner import attach_page, call, eval_isolated, eval_main, frame_op, profile_dir, sleep
 
 
 def snapshot_op(
@@ -65,7 +68,8 @@ def evaluate_op(
 def screenshot_op(*, target_id: str = "", full_page: bool = False, image_format: str = "png"):
     fmt = "jpeg" if image_format == "jpeg" else "png"
     sid, target = yield attach_page(target_id)
-    # On macOS Cocoa, miniaturized NSWindows suspend ui::Compositor; restore behind panel if needed
+    # On macOS Cocoa, miniaturized NSWindows suspend ui::Compositor; restore to hidden-normal
+    # so frames render immediately without popping the Chromium window in front of Moltskin.
     try:
         win = yield call("Browser.getWindowForTarget", {"targetId": target["target_id"]})
         if (win.get("bounds") or {}).get("windowState") == "minimized":
@@ -73,6 +77,13 @@ def screenshot_op(*, target_id: str = "", full_page: bool = False, image_format:
                 "Browser.setWindowBounds",
                 {"windowId": win["windowId"], "bounds": {"windowState": "normal"}},
             )
+            if sys.platform == "darwin" and not os.environ.get("PYTEST_CURRENT_TEST"):
+                pdir = yield profile_dir()
+                if pdir:
+                    from .. import launcher as _launcher
+
+                    _launcher.hide_profile_window_fast(Path(pdir))
+                    _launcher.activate_panel_window_fast()
             yield sleep(0.05)
     except Exception:
         pass

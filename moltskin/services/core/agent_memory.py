@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import json
+from pathlib import Path
 import re
 import sqlite3
 from typing import Any
+from urllib.parse import urlparse
 
-from . import db, launcher, social_accounts
+from . import cdp, config, db, launcher, social_accounts
 
 
 def _strip_dir(prof: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -33,7 +36,7 @@ def _profile_rows(profile_ids: list[str] | None = None) -> list[sqlite3.Row]:
                 FROM profiles
             )
             SELECT ranked.seq, p.id, p.name, p.status, p.headless, p.user_data_dir, p.remark,
-                   p.social_platform, p.account_username, p.account_password != '' AS has_password,
+                   p.social_platform, p.startup_urls, p.account_username, p.account_password != '' AS has_password,
                    p.totp_secret != '' AS has_totp, p.cookie_robot_warmed_at,
                    g.name AS group_name, px.exit_ip AS proxy_ip, px.country AS proxy_country,
                    m.persona, m.sop_playbook, m.sop_updated_at, m.sop_runs_since,
@@ -51,6 +54,8 @@ def _profile_rows(profile_ids: list[str] | None = None) -> list[sqlite3.Row]:
 
 
 def _profile_from_row(r: sqlite3.Row) -> dict[str, Any]:
+    raw_startup = _json_list(r["startup_urls"]) if "startup_urls" in r.keys() else []
+    startup_urls = [str(u).strip() for u in raw_startup if str(u or "").strip()]
     return {
         "seq": r["seq"],
         "id": r["id"],
@@ -61,6 +66,7 @@ def _profile_from_row(r: sqlite3.Row) -> dict[str, Any]:
         "group": r["group_name"] or "未分组",
         "social_platform": r["social_platform"] or "",
         "social_platforms": social_accounts.parse_platforms(r["social_platform"] or ""),
+        "startup_urls": startup_urls,
         "account_username": r["account_username"] or "",
         "has_password": bool(r["has_password"]),
         "has_totp": bool(r["has_totp"]),
@@ -74,6 +80,189 @@ def _profile_from_row(r: sqlite3.Row) -> dict[str, Any]:
         "proxy": f"{r['proxy_ip']} ({r['proxy_country'] or ''})" if r["proxy_ip"] else "直连（跟随本机 IP）",
         "remark": r["remark"] or "",
     }
+
+
+_PLATFORM_ALIAS_SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    # canonical -> (keyword aliases, host suffixes)
+    "douyin": (("douyin", "抖音", "dy", "douyin.com"), ("douyin.com", "iesdouyin.com")),
+    "tiktok": (("tiktok", "tk", "国际版抖音", "海外版抖音", "tiktok.com"), ("tiktok.com",)),
+    "xiaohongshu": (("xiaohongshu", "小红书", "xhs", "rednote", "xiaohongshu.com"), ("xiaohongshu.com", "xhslink.com")),
+    "x": (("x", "twitter", "推特", "x.com", "twitter.com"), ("x.com", "twitter.com")),
+    "youtube": (("youtube", "yt", "油管", "youtube.com"), ("youtube.com", "youtu.be")),
+    "instagram": (("instagram", "ig", "ins", "instagram.com"), ("instagram.com",)),
+    "facebook": (("facebook", "fb", "脸书", "facebook.com"), ("facebook.com",)),
+    "bilibili": (("bilibili", "b站", "哔哩哔哩", "bili", "bilibili.com"), ("bilibili.com",)),
+    "kuaishou": (("kuaishou", "快手", "ks", "kuaishou.com"), ("kuaishou.com",)),
+    "weibo": (("weibo", "微博", "weibo.com"), ("weibo.com", "weibo.cn")),
+    "reddit": (("reddit", "reddit.com"), ("reddit.com",)),
+    "linkedin": (("linkedin", "领英", "linkedin.com"), ("linkedin.com",)),
+    "threads": (("threads", "threads.net"), ("threads.net",)),
+    "pinterest": (("pinterest", "pinterest.com"), ("pinterest.com",)),
+    "discord": (("discord", "discord.com"), ("discord.com",)),
+    "telegram": (("telegram", "tg", "电报", "telegram.org"), ("telegram.org", "t.me")),
+    "amazon": (("amazon", "亚马逊", "amazon.com"), ("amazon.com", "amazon.co.uk", "amazon.co.jp", "amazon.de")),
+    "shopee": (("shopee", "虾皮", "shopee.com"), ("shopee.com",)),
+    "temu": (("temu", "temu.com"), ("temu.com",)),
+    "shopify": (("shopify", "shopify.com"), ("shopify.com",)),
+    "ebay": (("ebay", "ebay.com"), ("ebay.com",)),
+    "etsy": (("etsy", "etsy.com"), ("etsy.com",)),
+    "walmart": (("walmart", "walmart.com"), ("walmart.com",)),
+    "chatgpt": (("chatgpt", "openai", "chatgpt.com"), ("chatgpt.com", "chat.openai.com")),
+    "claude": (("claude", "claude.ai"), ("claude.ai",)),
+    "gemini": (("gemini", "gemini.google.com"), ("gemini.google.com",)),
+    "grok": (("grok", "grok.com"), ("grok.com",)),
+    "perplexity": (("perplexity", "perplexity.ai"), ("perplexity.ai",)),
+    "deepseek": (("deepseek", "deepseek.com"), ("deepseek.com",)),
+}
+
+
+def _host_matches_suffix(host: str, suffix: str) -> bool:
+    h = (host or "").strip().lower().rstrip(".")
+    s = (suffix or "").strip().lower().rstrip(".")
+    return bool(h and s and (h == s or h.endswith("." + s)))
+
+
+def normalize_platform_alias(raw: str) -> str:
+    """Normalize CN/EN platform name or URL into a canonical platform id if recognized."""
+    text = str(raw or "").strip().lower()
+    if not text:
+        return ""
+    if "://" in text:
+        host = (urlparse(text).hostname or "").lower()
+        for plat, (_, hosts) in _PLATFORM_ALIAS_SPECS.items():
+            if any(_host_matches_suffix(host, s) for s in hosts):
+                return plat
+    for plat, (aliases, hosts) in _PLATFORM_ALIAS_SPECS.items():
+        if text == plat or text in aliases:
+            return plat
+        if any(_host_matches_suffix(text, s) for s in hosts):
+            return plat
+    for plat, meta in social_accounts.SOCIAL_PLATFORMS.items():
+        if text in (plat.lower(), str(meta.get("label") or "").lower(), str(meta.get("short") or "").lower()):
+            return plat
+    return text
+
+
+def infer_platforms_from_signals(
+    *,
+    social_platforms: list[str] | tuple[str, ...] = (),
+    urls: list[str] | tuple[str, ...] = (),
+    texts: list[str] | tuple[str, ...] = (),
+) -> list[str]:
+    """Infer canonical platform ids from explicit bindings, open/startup URLs, and names/titles."""
+    found: list[str] = []
+
+    def _add(plat: str) -> None:
+        if plat and plat not in found:
+            found.append(plat)
+
+    for p in social_platforms:
+        norm = normalize_platform_alias(str(p))
+        if norm:
+            _add(norm)
+
+    for raw_url in urls:
+        u = str(raw_url or "").strip()
+        if not u:
+            continue
+        host = (urlparse(u if "://" in u else f"https://{u}").hostname or "").lower()
+        if not host:
+            continue
+        for plat, (_, hosts) in _PLATFORM_ALIAS_SPECS.items():
+            if any(_host_matches_suffix(host, s) for s in hosts):
+                _add(plat)
+        for plat, meta in social_accounts.SOCIAL_PLATFORMS.items():
+            for key in ("home_url", "url"):
+                meta_host = (urlparse(str(meta.get(key) or "")).hostname or "").lower()
+                if meta_host and (host == meta_host or host.endswith("." + meta_host.lstrip("www."))):
+                    _add(plat)
+
+    joined = " ".join(str(t or "") for t in texts).lower()
+    if joined.strip():
+        for plat, (aliases, _) in _PLATFORM_ALIAS_SPECS.items():
+            for alias in aliases:
+                if len(alias) <= 2 and alias.isascii():
+                    # Avoid false positives on short ASCII tokens like "x", "dy", "ig" inside arbitrary words
+                    if re.search(rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9])", joined):
+                        _add(plat)
+                        break
+                elif alias in joined:
+                    _add(plat)
+                    break
+    return found
+
+
+def _summarize_live_pages(pages: list[dict[str, Any]], *, limit: int = 5) -> list[dict[str, str]]:
+    real: list[dict[str, str]] = []
+    fallback: list[dict[str, str]] = []
+    for p in pages:
+        url = str(p.get("url") or "").strip()
+        title = str(p.get("title") or "").strip()
+        tid = str(p.get("target_id") or "").strip()
+        if not tid:
+            continue
+        item = {"target_id": tid, "title": title[:80], "url": url[:180]}
+        if url and url != "about:blank" and not url.startswith("chrome://") and "/workbench/" not in url:
+            real.append(item)
+        else:
+            fallback.append(item)
+    chosen = real if real else fallback[:1]
+    return chosen[:limit]
+
+
+def probe_running_tabs(
+    profile_dirs: dict[str, Path],
+    *,
+    per_window_timeout: float = 0.6,
+) -> dict[str, list[dict[str, str]]]:
+    """Passively read live open tabs for running profiles (zero Runtime.enable, skips non-CDP mocks)."""
+    candidates = {
+        pid: pdir
+        for pid, pdir in profile_dirs.items()
+        if pdir and (pdir / "DevToolsActivePort").is_file()
+    }
+    if not candidates:
+        return {}
+
+    def _read_one(item: tuple[str, Path]) -> tuple[str, list[dict[str, str]]]:
+        pid, pdir = item
+        try:
+            pages = cdp.list_pages(pdir, timeout=per_window_timeout)
+            return pid, _summarize_live_pages(pages)
+        except Exception:  # noqa: BLE001
+            return pid, []
+
+    if len(candidates) == 1:
+        pid, tabs = _read_one(next(iter(candidates.items())))
+        return {pid: tabs} if tabs else {}
+
+    out: dict[str, list[dict[str, str]]] = {}
+    with ThreadPoolExecutor(max_workers=min(6, len(candidates))) as pool:
+        for pid, tabs in pool.map(_read_one, candidates.items()):
+            if tabs:
+                out[pid] = tabs
+    return out
+
+
+def probe_running_tabs_for_rows(
+    rows: list[sqlite3.Row] | list[dict[str, Any]],
+    *,
+    per_window_timeout: float = 0.6,
+) -> dict[str, list[dict[str, str]]]:
+    """Probe live open tabs for all currently running profiles in ``rows``."""
+    dirs: dict[str, Path] = {}
+    for row in rows:
+        if row["status"] != "running":
+            continue
+        pid = str(row["id"])
+        udir = row["user_data_dir"]
+        if not udir:
+            continue
+        try:
+            dirs[pid] = config.stored_profile_directory(pid, udir)
+        except Exception:  # noqa: BLE001
+            continue
+    return probe_running_tabs(dirs, per_window_timeout=per_window_timeout)
 
 
 def _ordered_profiles_with_seq() -> list[dict[str, Any]]:

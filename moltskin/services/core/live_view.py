@@ -24,6 +24,7 @@ from pathlib import Path
 import secrets
 import socket
 import struct
+import sys
 import threading
 import time
 from typing import Any
@@ -617,8 +618,8 @@ class LiveViewportRelay:
             self._current_title = str(target.get("title") or "")
 
             # On macOS Cocoa, Dock-miniaturized NSWindows stop ui::Compositor frame generation.
-            # If a window was previously minimized, restore it to 'normal' behind Moltskin so 60fps
-            # screencast & screenshots render immediately without jumping to the foreground.
+            # If a window was previously minimized, restore it to hidden-normal behind Moltskin so
+            # 60fps screencast & screenshots render immediately without jumping to the foreground.
             try:
                 win_chk = self._call("Browser.getWindowForTarget", {"targetId": target["target_id"]}, timeout=1.5)
                 if (win_chk.get("bounds") or {}).get("windowState") == "minimized":
@@ -627,6 +628,7 @@ class LiveViewportRelay:
                         {"windowId": win_chk["windowId"], "bounds": {"windowState": "normal"}},
                         timeout=1.5,
                     )
+                    launcher.hide_profile_window_fast(self.profile_dir)
                     launcher.activate_panel_window_fast()
                     time.sleep(0.06)
             except Exception:
@@ -749,6 +751,8 @@ class LiveViewportRelay:
         except Exception:
             pass
         if keep_minimized and self._host_minimized:
+            if sys.platform == "darwin":
+                launcher.hide_profile_window_fast(self.profile_dir)
             launcher.activate_panel_window_fast()
 
     def snapshot_state(self) -> dict[str, Any]:
@@ -888,22 +892,26 @@ class LiveViewportRelay:
                         self._closing_targets.discard(tid)
             elif action in ("minimize_window", "restore_window"):
                 self._host_minimized = action == "minimize_window"
-                win = self._call("Browser.getWindowForTarget", {"targetId": self._target_id})
-                state = "minimized" if self._host_minimized else "normal"
-                self._call(
-                    "Browser.setWindowBounds",
-                    {"windowId": win["windowId"], "bounds": {"windowState": state}},
-                )
-                if not self._host_minimized:
-                    try:
-                        self._call("Target.activateTarget", {"targetId": self._target_id}, timeout=1.5)
-                    except Exception:
-                        pass
-                    try:
-                        from . import window_manager as _wm
-                        _wm.bring_profile_to_front(self.profile_dir)
-                    except Exception:
-                        pass
+                if self._host_minimized and sys.platform == "darwin":
+                    launcher.hide_profile_window_fast(self.profile_dir)
+                    launcher.activate_panel_window_fast()
+                else:
+                    win = self._call("Browser.getWindowForTarget", {"targetId": self._target_id})
+                    state = "minimized" if self._host_minimized else "normal"
+                    self._call(
+                        "Browser.setWindowBounds",
+                        {"windowId": win["windowId"], "bounds": {"windowState": state}},
+                    )
+                    if not self._host_minimized:
+                        try:
+                            self._call("Target.activateTarget", {"targetId": self._target_id}, timeout=1.5)
+                        except Exception:
+                            pass
+                        try:
+                            from . import window_manager as _wm
+                            _wm.bring_profile_to_front(self.profile_dir)
+                        except Exception:
+                            pass
             elif action == "fit_viewport":
                 w = int(body.get("width") or 1280)
                 h = int(body.get("height") or 800)

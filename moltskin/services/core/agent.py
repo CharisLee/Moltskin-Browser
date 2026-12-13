@@ -29,23 +29,29 @@ from .agent_memory import (  # noqa: F401
     _local_hhmm,
     _ordered_profiles_with_seq,
     _profile_brief,
+    _profile_rows,
     _strip_dir,
     _summarize_thread_row,
     clear_window_memory,
     delete_agent_thread,
     get_agent_thread,
     get_window_memory,
+    infer_platforms_from_signals,
     list_agent_threads,
     list_window_memories,
+    normalize_platform_alias,
+    probe_running_tabs_for_rows,
     update_agent_thread,
     upsert_window_memory,
 )
 from .agent_providers import (  # noqa: F401
+    AGENT_INPUT_MODES,
     AGENT_MODES,
     AGENT_PROVIDERS,
     DEEPSEEK_BASE_URL,
     DEEPSEEK_MODELS,
     SETTING_API_KEY,
+    SETTING_INPUT_MODE,
     SETTING_MODE,
     SETTING_MODEL,
     SETTING_PROVIDER,
@@ -129,9 +135,10 @@ BASE_SYSTEM_PROMPT = """你是内嵌于 Moltskin 指纹浏览器控制台的 **�
    - 在对用户的回复正文中**严禁使用任何 Emoji 表情符号**（禁止出现 👋、🔍、🚀、✅、✍️、📸、🧠、👇 等一切表情图标；仅当某个社媒窗口的独立人设明确要求贴文带 emoji 时，才可在发帖工具的 `text` 参数内部使用）。
    - 语气像成熟桌面工具（如 Claude、Codex）一样平实、简洁、直接：不要客套寒暄，不要自报家门，不要堆砌感叹号或营销口吻。若用户输入过短或意图不明确（例如仅输入 `1` 或单字），用一两句简短平实的话确认需求即可，无需罗列冗长功能菜单。
    - 合理使用简洁的 Markdown（段落、列表、行内代码 `` ` ``、表格）组织信息。
-2. **账号识别与多账号选择卡**：
+2. **账号识别、复用已有/运行中窗口与防重复开窗**：
    - 若用户已在输入栏显式绑定了 `@窗口`（见下方「当前聚焦窗口上下文」），优先围绕绑定窗口操作；
-   - 若用户通过自然语言指代账号，先调用 `list_profiles` 检索；
+   - **优先复用已在运行或已存在的同平台窗口（严禁重复新建或重复开第二个窗口）**：先查看下方「当前已在运行中的浏览器窗口」与「已有浏览器窗口速览」，或调用 `list_profiles`（会同时返回运行中窗口的实时标签页 `open_tabs`）。如果已有正在运行的窗口属于目标平台（无论通过绑定平台、窗口名还是**当前打开的标签页 URL/标题**识别，例如窗口里已经打开了 `douyin.com`），**必须直接复用该运行中窗口**，严禁再启动第二个窗口或调用 `create_profile` 重复新建；若该窗口里已经打开了目标站点标签页，直接在该标签页上操作，不要无故重复新开标签页；
+   - 仅当用户明确要求「新建一个窗口 / 再开一个新号 / 换全新指纹窗口」，或确认当前没有任何可用窗口且经用户同意后，才调用 `create_profile`；
    - 如果存在多个匹配的候选窗口无法唯一确定，调用 `ask_account_choice` 弹出账号勾选卡供用户选择，不要发纯文字列表让用户手输 ID。
 3. **不同窗口独立记忆隔离与 SOP 流程复用**：
    - 每个窗口都有独立的 `persona`（账号人设/语气）、`sop_playbook`（已跑通的标准操作流程 SOP）和 `facts`（运营规则/偏好），已在下方上下文按 `[窗口 #序号]` 分区注入；
@@ -167,7 +174,17 @@ def build_scoped_llm_messages(
 
     # One consistent read per model round. Keep discovery for unbound requests,
     # but don't pad a pinned task with unrelated profiles and their histories.
-    memories = list_window_memories(profile_ids=relevant_ids if pinned_profile_ids else None)
+    profile_rows = _profile_rows(relevant_ids if pinned_profile_ids else None)
+    live_tabs_by_id = probe_running_tabs_for_rows(profile_rows)
+    memories = []
+    for row in profile_rows:
+        from .agent_memory import _window_memory
+
+        mem_entry = _window_memory(row["id"], row)
+        mem_entry["has_memory"] = bool(
+            mem_entry["persona"] or mem_entry["sop_playbook"] or mem_entry["facts"] or mem_entry["recent"]
+        )
+        memories.append(mem_entry)
     by_id = {memory["profile_id"]: memory for memory in memories}
     if not pinned_profile_ids and len(relevant_ids) < 12:
         for mem_item in memories:
@@ -206,16 +223,62 @@ def build_scoped_llm_messages(
         if ep_lines:
             ctx_blocks.append("## 用户本次从左侧拖入的指定采集接口\n" + "\n".join(ep_lines))
 
+    def _format_tabs_suffix(pid: str) -> str:
+        tabs = live_tabs_by_id.get(pid) or []
+        if not tabs:
+            return ""
+        parts = []
+        for tab in tabs[:3]:
+            t_url = tab.get("url") or ""
+            t_title = tab.get("title") or ""
+            if t_title and t_url:
+                parts.append(f"「{t_title[:32]}」{t_url[:90]}")
+            elif t_url:
+                parts.append(t_url[:90])
+        return (" · 当前打开标签页: " + " | ".join(parts)) if parts else ""
+
     if pinned_profile_ids:
         pinned_labels = []
         for pid in pinned_profile_ids:
             p = by_id[pid]["profile"] if pid in by_id else None
             if p:
                 pinned_labels.append(
-                    f"- 序号 #{p['seq']} `{p['id']}` 「{p['name']}」 ({p['social_platform'] or 'web'} {p['account_username']} · 状态:{p['status']})"
+                    f"- 序号 #{p['seq']} `{p['id']}` 「{p['name']}」 ({p['social_platform'] or 'web'} {p['account_username']} · 状态:{p['status']}{_format_tabs_suffix(pid)})"
                 )
         if pinned_labels:
             ctx_blocks.append("## 当前用户在输入框显式绑定（@Pin）的目标窗口\n" + "\n".join(pinned_labels))
+    else:
+        running_lines: list[str] = []
+        stopped_lines: list[str] = []
+        for mem_item in memories:
+            p = mem_item.get("profile")
+            if not p:
+                continue
+            pid = p["id"]
+            tabs = live_tabs_by_id.get(pid) or []
+            inferred = infer_platforms_from_signals(
+                social_platforms=p.get("social_platforms") or [],
+                urls=[*(p.get("startup_urls") or []), *(t.get("url", "") for t in tabs), mem_item.get("last_url") or ""],
+                texts=[p.get("name") or "", p.get("remark") or "", *(t.get("title", "") for t in tabs)],
+            )
+            plat_desc = ",".join(inferred) if inferred else (p.get("social_platform") or "web")
+            if p["status"] == "running":
+                running_lines.append(
+                    f"- 序号 #{p['seq']} `{pid}` 「{p['name']}」 (平台:{plat_desc} · 运行中{_format_tabs_suffix(pid)})"
+                )
+            elif len(stopped_lines) < 30:
+                acct = f" {p['account_username']}" if p.get("account_username") else ""
+                stopped_lines.append(f"- #{p['seq']} `{pid}` 「{p['name']}」 ({plat_desc}{acct} · 未启动)")
+        if running_lines:
+            ctx_blocks.append(
+                "## 当前已在运行中的浏览器窗口（操作对应平台时优先直接复用，严禁重复新建或再开第二个窗口）\n"
+                + "\n".join(running_lines)
+            )
+        if stopped_lines:
+            ctx_blocks.append(
+                "## 已有浏览器窗口速览（复用已有窗口优先于新建；详细搜索可调用 list_profiles）\n"
+                + "\n".join(stopped_lines)
+            )
 
     mem_lines: list[str] = []
     for pid in relevant_ids:
@@ -1006,6 +1069,7 @@ class AgentSession:
     pinned_profile_ids: list[str] = field(default_factory=list)
     attached_endpoints: list[dict[str, Any]] = field(default_factory=list)
     workspace: str = ""
+    input_mode: str = "auto"
     scrape_window: str = ""  # collection window chosen via the card in this conversation
     scrape_allow_ops: bool = False
     touched_profile_ids: set[str] = field(default_factory=set)
@@ -1166,6 +1230,7 @@ class AgentOrchestrator:
         user_message: str,
         session_id: str = "",
         mode: str = "",
+        input_mode: str = "",
         model: str = "",
         pinned_profile_ids: list[str] | None = None,
         attached_endpoints: list[dict[str, Any]] | None = None,
@@ -1220,10 +1285,19 @@ class AgentOrchestrator:
                 if derived and derived != "新对话":
                     sess.title = derived
 
-            settings = db.get_settings({SETTING_MODE: "confirm_account", "agent_local_only": False})
+            settings = db.get_settings({
+                SETTING_MODE: "confirm_account",
+                SETTING_INPUT_MODE: "auto",
+                "agent_local_only": False,
+            })
             eff_mode = mode if mode in AGENT_MODES else settings[SETTING_MODE]
             if eff_mode not in AGENT_MODES:
                 eff_mode = "confirm_account"
+            raw_in_mode = (input_mode or "").strip().lower()
+            eff_input_mode = raw_in_mode if raw_in_mode in AGENT_INPUT_MODES else str(settings[SETTING_INPUT_MODE] or "auto")
+            if eff_input_mode not in AGENT_INPUT_MODES:
+                eff_input_mode = "auto"
+            sess.input_mode = eff_input_mode
             resolved = resolve_model_target(model)
             local_only = bool(settings["agent_local_only"]) or os.environ.get("MOLTSKIN_AGENT_LOCAL_ONLY", "").strip() == "1"
             if local_only and not is_local_llm_url(str(resolved.get("base_url") or "")):
@@ -1239,6 +1313,7 @@ class AgentOrchestrator:
                     "session_id": sess.session_id,
                     "title": sess.title,
                     "mode": eff_mode,
+                    "input_mode": eff_input_mode,
                     "model": resolved["model"],
                     "provider": resolved["provider"],
                     "pinned_profile_ids": sess.pinned_profile_ids,
@@ -1582,7 +1657,7 @@ class AgentOrchestrator:
             yield _sse({"type": "done", "awaiting_confirm": False})
 
     def _preposition_publish_cursors(
-        self, remaining_calls: list[dict[str, Any]]
+        self, remaining_calls: list[dict[str, Any]], *, input_mode: str = "auto"
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         """Concurrently glide real CDP cursors onto target buttons before pausing at a publish gate."""
         hover_targets: list[tuple[str, str]] = []
@@ -1616,7 +1691,7 @@ class AgentOrchestrator:
             try:
                 pdir = _running_profile_dir(pid)
                 live_view.live_manager.ensure_passive_ready(pid, pdir, wait_client_ms=80)
-                cdp.hover(pdir, selector=sel, humanize_input="auto", speed=1.25)
+                cdp.hover(pdir, selector=sel, humanize_input=input_mode, speed=1.25)
                 snap = _capture_preview_jpeg(pid)
                 prof_pub = _strip_dir(_profile_brief(pid))
                 cur = live_view.live_manager.get_last_cursor(pid)
@@ -1648,6 +1723,11 @@ class AgentOrchestrator:
         paused_for_confirm = False
 
         # Pre-parse tool call specs once
+        _forced_input_tools = {
+            "type_text_human", "click_element", "scroll_page",
+            "press_key", "run_browser_steps", "batch_dispatch_windows",
+        }
+        forced_input = sess.input_mode if sess.input_mode in ("fast", "human") else ""
         parsed_specs: list[dict[str, Any]] = []
         for idx, tc in enumerate(tool_calls):
             fn = tc.get("function") or {}
@@ -1657,6 +1737,21 @@ class AgentOrchestrator:
                 p_args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
             except Exception:  # noqa: BLE001
                 p_args = {}
+            if forced_input and t_name in _forced_input_tools:
+                p_args.pop("humanize", None)
+                p_args["input_mode"] = forced_input
+                if t_name == "run_browser_steps" and isinstance(p_args.get("steps"), list):
+                    p_args["steps"] = [
+                        {**{k: v for k, v in st.items() if k != "humanize"}, "input_mode": forced_input}
+                        if isinstance(st, dict) else st
+                        for st in p_args["steps"]
+                    ]
+                elif t_name == "batch_dispatch_windows" and isinstance(p_args.get("tasks"), list):
+                    p_args["tasks"] = [
+                        {**{k: v for k, v in tk.items() if k != "humanize"}, "input_mode": forced_input}
+                        if isinstance(tk, dict) else tk
+                        for tk in p_args["tasks"]
+                    ]
             call_id = str(tc.get("id") or f"call_{idx}")
             if t_name == "run_scrape" and not p_args.get("profile") and not p_args.get("new_window"):
                 if sess.scrape_window:
@@ -1809,7 +1904,7 @@ class AgentOrchestrator:
                     gate_frames: list[dict[str, Any]] = []
                     gate_cursors: dict[str, Any] = {}
                     if gate_kind == "publish":
-                        gate_frames, gate_cursors = self._preposition_publish_cursors(remaining)
+                        gate_frames, gate_cursors = self._preposition_publish_cursors(remaining, input_mode=sess.input_mode)
 
                     sess.pending = PendingConfirmation(
                         confirm_id=confirm_id,

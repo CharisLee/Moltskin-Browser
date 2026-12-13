@@ -12,19 +12,7 @@
       </header>
       <div class="scroll">
         <div class="cm-error" id="cmError" role="alert" hidden></div>
-        <nav class="cm-flow" id="cmFlow" aria-label="客户开发流程">
-          <button type="button" class="cm-flow-step" data-cm-flow="setup" data-state="active">
-            <b>1</b><span><strong>设定目标</strong><small id="cmFlowSetupSub">产品 · 客户画像 · 执行窗口</small></span>
-          </button>
-          <span class="cm-flow-link" aria-hidden="true"></span>
-          <button type="button" class="cm-flow-step" data-cm-flow="live" data-state="todo">
-            <b>2</b><span><strong>AI 找客现场</strong><small id="cmFlowLiveSub">窗口搜索 · 读评论 · AI 判定</small></span>
-          </button>
-          <span class="cm-flow-link" aria-hidden="true"></span>
-          <button type="button" class="cm-flow-step" data-cm-flow="leads" data-state="todo">
-            <b>3</b><span><strong>线索与首次联系</strong><small id="cmFlowLeadsSub">核实证据 · 推进破冰</small></span>
-          </button>
-        </nav>
+        <nav class="cm-taskbar" id="cmTaskBar" aria-label="切换开发任务" hidden></nav>
         <div class="cm-start" id="cmStart" hidden>
           <form id="cmForm" class="card cm-card">
             <div class="cm-between cm-top">
@@ -234,10 +222,10 @@
             <div class="cm-between cm-results-head">
               <div>
                 <h2>开发出的线索</h2>
-                <span class="cm-note">已录入的客户自动进入「首次联系」队列，核实证据后即可破冰</span>
+                <span class="cm-note">已录入的客户自动沉淀进「客户表」，可集中筛选、导出或一键唤起对应指纹窗口联系</span>
               </div>
               <button class="btn primary" type="button" id="cmGoOutreach" disabled>
-                <svg class="i" aria-hidden="true"><use href="#i-send"/></svg><span>去首次联系</span><b id="cmOutreachCount">0</b>
+                <svg class="i" aria-hidden="true"><use href="#i-list"/></svg><span>在客户表中查看</span><b id="cmOutreachCount">0</b>
               </button>
             </div>
             <div class="cm-between cm-tools">
@@ -301,8 +289,7 @@
           <div class="foot">
             <button type="button" class="btn" id="cmIgnore">忽略</button>
             <button type="button" class="btn primary" id="cmConfirm"><svg class="i"><use href="#i-check"/></svg>确认录入</button>
-            <button type="button" class="btn" id="cmOutreach"><svg class="i"><use href="#i-send"/></svg>首次联系</button>
-            <button type="button" class="btn primary" id="cmLead">打开客户档案<svg class="i"><use href="#i-right"/></svg></button>
+            <button type="button" class="btn primary" id="cmLead">在客户表中打开<svg class="i"><use href="#i-right"/></svg></button>
           </div>
         </div>
       </dialog>

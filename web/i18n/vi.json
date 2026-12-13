@@ -2675,7 +2675,7 @@
     "未绑代理 IP": "Chưa gắn IP proxy",
     "未绑代理或 IP 异常 · 禁止打开": "Chưa gắn proxy hoặc IP bất thường · Cấm mở",
     "未绑代理禁开": "Chưa gắn proxy, cấm mở",
-    "未绑定": "Chưa gắn",
+    "未绑定": "Chưa gán",
     "未绑定 2FA 密钥": "Chưa gắn khóa 2FA",
     "未绑定代理 IP（已禁止本机直连）": "Chưa gắn IP proxy (đã chặn kết nối trực tiếp từ máy)",
     "未绑定代理的窗口默认跟随此出口": "Cửa sổ chưa gắn proxy sẽ mặc định đi qua đầu ra này",
@@ -5192,7 +5192,91 @@
     "已结束": "Đã kết thúc",
     "请先设定目标并开始开发": "Hãy đặt mục tiêu và bắt đầu trước",
     "任务继续执行": "Tác vụ tiếp tục",
-    "重试失败的来源": "Thử lại nguồn lỗi"
+    "重试失败的来源": "Thử lại nguồn lỗi",
+    "一键导入客户表": "Nhập vào bảng khách hàng",
+    "主页 / 联系链接": "Trang cá nhân / Liên kết liên hệ",
+    "从数据采集任务导入客户": "Nhập khách từ tác vụ thu thập",
+    "保存入表": "Lưu vào bảng",
+    "保存资料": "Lưu thông tin",
+    "先去「客户开发」派多指纹窗口自动找客，或手动录入 / 导入 CSV 客户表。": "Chạy tác vụ Tìm khách đa cửa sổ trước, hoặc thêm thủ công / nhập tệp CSV.",
+    "全选当前页客户": "Chọn tất cả khách đang hiển thị",
+    "全部来源任务": "Tất cả tác vụ tìm khách",
+    "关联指纹窗口": "Cửa sổ liên kết",
+    "关闭客户详情": "Đóng chi tiết khách hàng",
+    "关闭详情": "Đóng chi tiết",
+    "删除客户": "Xóa khách hàng",
+    "删除选中": "Xóa mục đã chọn",
+    "原帖 / 客户主页链接": "Liên kết bài đăng / trang cá nhân",
+    "原帖 / 筛选依据": "Bài gốc / Lý do lọc",
+    "原帖摘要 / 需求备注": "Trích đoạn bài / Ghi chú",
+    "去客户开发": "Đi tới Tìm khách hàng",
+    "取消勾选": "Bỏ chọn",
+    "回看任务": "Xem tác vụ",
+    "回看开发任务": "Quay lại tác vụ tìm khách",
+    "在客户表中打开": "Mở trong bảng khách hàng",
+    "在客户表中查看": "Xem trong bảng khách hàng",
+    "在指纹窗打开主页": "Mở trang cá nhân bằng cửa sổ",
+    "在指纹窗看原帖": "Xem bài gốc bằng cửa sổ",
+    "多指纹窗口实时找到的潜在客户集中沉淀在此；筛选、标记进度、导出 CSV，或一键唤起原指纹窗口去联系。": "Khách tiềm năng tìm được từ nhiều cửa sổ tập trung tại đây. Lọc, cập nhật tiến độ, xuất CSV hoặc mở ngay cửa sổ liên kết để liên hệ.",
+    "多窗并行搜索 · 自动筛选入表": "Tìm đa cửa sổ · Tự động lưu vào bảng",
+    "客户备注": "Ghi chú khách hàng",
+    "客户称呼": "Tên khách hàng",
+    "客户表里还没有潜在客户": "Bảng khách hàng chưa có dữ liệu",
+    "客户评级": "Xếp hạng",
+    "客户详情": "Chi tiết khách hàng",
+    "导出当前列表 CSV": "Xuất CSV danh sách hiện tại",
+    "导出选中": "Xuất mục đã chọn",
+    "已勾选 0 位": "Đã chọn 0",
+    "已录入的客户自动沉淀进「客户表」，可集中筛选、导出或一键唤起对应指纹窗口联系": "Khách đã lưu tự động vào Bảng khách hàng để lọc, xuất CSV hoặc mở cửa sổ liên kết để liên hệ",
+    "已报价": "Đã báo giá",
+    "录入潜在客户": "Thêm khách tiềm năng",
+    "待联系": "Chờ liên hệ",
+    "手工录入": "Nhập thủ công",
+    "批量修改状态": "Đổi trạng thái hàng loạt",
+    "批量分配指纹窗口": "Gán cửa sổ hàng loạt",
+    "批量分配窗口…": "Gán cửa sổ…",
+    "批量改状态…": "Đổi trạng thái…",
+    "按开发任务筛选": "Lọc theo tác vụ tìm khách",
+    "按评级筛选": "Lọc theo xếp hạng",
+    "按跟进状态筛选": "Lọc theo trạng thái",
+    "搜索客户、账号、原帖摘要、筛选理由…": "Tìm khách, tài khoản, trích đoạn hoặc lý do…",
+    "来源与任务": "Nguồn & Tác vụ",
+    "查看全部客户": "Xem tất cả khách hàng",
+    "沉淀到客户表": "Lưu vào Bảng khách",
+    "潜在客户表": "Bảng khách tiềm năng",
+    "筛选导出 · 唤起指纹窗": "Lọc, xuất · Mở cửa sổ liên kết",
+    "筛选导出 · 唤起指纹窗跟进": "Lọc, xuất · Mở cửa sổ để liên hệ",
+    "粘贴客户主页简介、社媒评论或邮件询盘（自动提取字段）": "Dán tiểu sử, bình luận hoặc email hỏi hàng (tự động trích xuất trường)",
+    "记一句沟通进度或报价备忘，回车保存…": "Ghi nhanh tiến độ hoặc báo giá, nhấn Enter để lưu…",
+    "跟进状态 / 评级": "Trạng thái / Hạng",
+    "默认关联指纹窗口": "Cửa sổ liên kết mặc định",
+    "去联系": "Liên hệ",
+    "看原帖": "Xem bài",
+    "销售与获客窗口": "Cửa sổ Bán hàng & Tìm khách",
+    "其他窗口": "Cửa sổ khác",
+    "手工录入 / 导入": "Thủ công / Đã nhập",
+    "评论者": "Người bình luận",
+    "CSV 导入": "Nhập CSV",
+    "窗口建档": "Lưu từ cửa sổ",
+    "暂无摘录": "Chưa có trích đoạn",
+    "绑定窗口后打开": "Gán cửa sổ để mở",
+    "原帖链接 ↗": "Bài đăng gốc ↗",
+    "客户主页 ↗": "Trang cá nhân ↗",
+    "暂无跟进备忘": "Chưa có ghi chú",
+    "客户资料已保存": "Đã lưu thông tin khách hàng",
+    "已删除客户": "Đã xóa khách hàng",
+    "当前筛选条件下没有匹配的客户": "Không có khách nào khớp bộ lọc hiện tại",
+    "试试清空搜索关键词或切换来源任务、状态筛选。": "Thử xóa từ khóa tìm kiếm hoặc đổi bộ lọc tác vụ/trạng thái.",
+    "在客户表中跟进": "Theo dõi trong bảng",
+    "打开指纹窗": "Mở cửa sổ",
+    "状态变更": "Đổi trạng thái",
+    "操控模式": "Chế độ điều khiển",
+    "智能操控": "Tự động",
+    "极速操控": "Siêu tốc AI",
+    "生物特征": "Sinh trắc học",
+    "智能操控：社媒与高风控页自动走生物特征拟人，常规页走极速直达": "Tự động: dùng thao tác sinh trắc học trên trang mạng xã hội/rủi ro cao, siêu tốc trên trang thường",
+    "极速操控：AI 毫秒级直达点击与输入，无拟人延迟，速度最快": "Siêu tốc AI: nhấp và nhập trực tiếp ở mức mili giây, không có độ trễ mô phỏng",
+    "生物特征：全程强制拟人贝塞尔轨迹与真人击键节奏，更稳更抗风控": "Sinh trắc học: luôn dùng quỹ đạo chuột Bezier và nhịp gõ như người thật để chống phát hiện ổn định nhất"
   },
   "tpl": [
     [
@@ -7094,6 +7178,58 @@
     [
       "部分来源失败：已录入 ${X} 位客户，可修复窗口后重试",
       "Một số nguồn lỗi: đã thêm ${1}, sửa cửa sổ rồi thử lại"
+    ],
+    [
+      "当前仅显示开发任务「${X}」沉淀的客户（${X} 位）",
+      "Đang hiển thị khách từ tác vụ “${1}” (${2})"
+    ],
+    [
+      "共 ${X} 位客户 · 待联系 ${X} 位",
+      "Tổng ${1} khách · Chờ liên hệ ${2}"
+    ],
+    [
+      "已录入 ${X} 位 · 待联系 ${X} 位",
+      "Đã lưu ${1} · Chờ liên hệ ${2}"
+    ],
+    [
+      "已勾选 ${X} 位",
+      "Đã chọn ${1}"
+    ],
+    [
+      "跨窗口重复 ${X} 条",
+      "${1} trùng lặp giữa các cửa sổ"
+    ],
+    [
+      "撞号 (${X})",
+      "Trùng (${1})"
+    ],
+    [
+      "来自任务：${X}",
+      "Từ tác vụ: ${1}"
+    ],
+    [
+      "已批量更新 ${X} 位客户状态",
+      "Đã cập nhật trạng thái cho ${1} khách"
+    ],
+    [
+      "已为 ${X} 位客户分配指纹窗口",
+      "Đã gán cửa sổ cho ${1} khách"
+    ],
+    [
+      "已删除 ${X} 位客户",
+      "Đã xóa ${1} khách"
+    ],
+    [
+      "已录入客户「${X}」",
+      "Đã thêm khách “${1}”"
+    ],
+    [
+      "已在指纹窗口「${X}」打开原帖",
+      "Đã mở bài gốc trong cửa sổ “${1}”"
+    ],
+    [
+      "已在指纹窗口「${X}」打开客户主页",
+      "Đã mở trang khách trong cửa sổ “${1}”"
     ]
   ]
 }

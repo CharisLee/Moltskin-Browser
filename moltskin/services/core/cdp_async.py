@@ -355,16 +355,17 @@ class AsyncCDPBrowserSession:
 
     async def attach_page(self, target_id: str = "", *, activate: bool = False) -> tuple[str, dict[str, Any]]:
         target = await self.resolve_page_target(target_id)
-        if activate:
-            try:
-                await self.call("Target.activateTarget", {"targetId": target["target_id"]})
-            except Exception:
-                pass
         attached = await self.call(
             "Target.attachToTarget",
             {"targetId": target["target_id"], "flatten": True},
         )
-        return attached["sessionId"], target
+        sid = attached["sessionId"]
+        if activate:
+            try:
+                await self.call("Emulation.setFocusEmulationEnabled", {"enabled": True}, session_id=sid)
+            except Exception:
+                pass
+        return sid, target
 
     async def eval_isolated(
         self,

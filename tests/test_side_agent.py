@@ -1601,6 +1601,227 @@ def test_confirm_gate_session_trust_autofill_override_selective_and_reject_note(
         assert seen_feedback and "改用微信扫码登录" in seen_feedback[0]
 
 
+def test_agent_input_mode_config_and_forced_tool_override(data_dir, monkeypatch):
+    with TestClient(main.app, headers={"Authorization": f"Bearer {get_token()}"}) as client:
+        p1 = (
+            client.post("/api/v1/profiles", json={"name": "Control Mode Win", "modules": ["sales"]})
+            .raise_for_status()
+            .json()["data"]["id"]
+        )
+        cfg0 = client.get("/api/v1/agent/config").raise_for_status().json()["data"]
+        assert cfg0["input_mode"] == "auto"
+
+        cfg_fast = client.put("/api/v1/agent/config", json={"input_mode": "fast"}).raise_for_status().json()["data"]
+        assert cfg_fast["input_mode"] == "fast"
+        cfg_human = client.put("/api/v1/agent/config", json={"input_mode": "human"}).raise_for_status().json()["data"]
+        assert cfg_human["input_mode"] == "human"
+        assert client.put("/api/v1/agent/config", json={"input_mode": "turbo_bad"}).status_code == 422
+
+    captured: list[tuple[str, dict[str, Any]]] = []
+
+    def fake_exec(tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
+        captured.append((tool_name, dict(args)))
+        return {"result": {"ok": True}, "summary": "ok", "preview_image": None, "window_frames": [], "card": None}
+
+    monkeypatch.setattr(side_agent, "execute_agent_tool", fake_exec)
+
+    for chosen in ("fast", "human"):
+        turn = {"n": 0}
+
+        def fake_llm(messages, *, model, api_key, cancel_event):
+            turn["n"] += 1
+            if turn["n"] == 1:
+                yield {
+                    "type": "_assistant_done",
+                    "message": {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "id": f"c_click_{chosen}",
+                                "type": "function",
+                                "function": {
+                                    "name": "click_element",
+                                    "arguments": json.dumps({
+                                        "profile_id": p1, "selector": "#go", "input_mode": "auto",
+                                    }),
+                                },
+                            },
+                            {
+                                "id": f"c_steps_{chosen}",
+                                "type": "function",
+                                "function": {
+                                    "name": "run_browser_steps",
+                                    "arguments": json.dumps({
+                                        "profile_id": p1,
+                                        "steps": [{"action": "click", "selector": "#ok", "humanize": True}],
+                                    }),
+                                },
+                            },
+                        ],
+                    },
+                }
+            else:
+                yield {"type": "_assistant_done", "message": {"role": "assistant", "content": "done"}}
+
+        evs = [
+            json.loads(c[5:].strip())
+            for c in side_agent.orchestrator.stream_user_turn(
+                user_message="点击按钮", mode="auto", input_mode=chosen, completion_fn=fake_llm
+            )
+            if c.startswith("data:")
+        ]
+        sess_ev = next(e for e in evs if e["type"] == "session")
+        assert sess_ev["input_mode"] == chosen
+
+    assert captured[0] == ("click_element", {"profile_id": p1, "selector": "#go", "input_mode": "fast"})
+    assert captured[1][1]["input_mode"] == "fast"
+    assert captured[1][1]["steps"][0] == {"action": "click", "selector": "#ok", "input_mode": "fast"}
+    assert captured[2] == ("click_element", {"profile_id": p1, "selector": "#go", "input_mode": "human"})
+    assert captured[3][1]["input_mode"] == "human"
+    assert captured[3][1]["steps"][0] == {"action": "click", "selector": "#ok", "input_mode": "human"}
+
+
+def test_cdp_attach_page_emulates_focus_without_os_activate_target():
+    """attach_page(activate=True) must use Emulation.setFocusEmulationEnabled without Target.activateTarget."""
+    import asyncio
+    from moltskin.services.core import cdp, cdp_async
+
+    sync_calls: list[tuple[str, dict[str, Any] | None, str | None]] = []
+
+    class _FakeSyncSession(cdp.CDPBrowserSession):
+        def __init__(self):
+            pass
+
+        def resolve_page_target(self, target_id: str = "", *, create_if_empty: bool = True):
+            return {"target_id": target_id or "t1", "title": "Douyin", "url": "https://www.douyin.com/", "attached": False}
+
+        def call(self, method: str, params=None, *, session_id=None, timeout=None):
+            sync_calls.append((method, params, session_id))
+            if method == "Target.attachToTarget":
+                return {"sessionId": "sid_sync_1"}
+            return {}
+
+    sid, tgt = _FakeSyncSession().attach_page("t1", activate=True)
+    assert sid == "sid_sync_1" and tgt["target_id"] == "t1"
+    assert [m for m, _, _ in sync_calls] == ["Target.attachToTarget", "Emulation.setFocusEmulationEnabled"]
+    assert sync_calls[1] == ("Emulation.setFocusEmulationEnabled", {"enabled": True}, "sid_sync_1")
+    assert all(m != "Target.activateTarget" for m, _, _ in sync_calls)
+
+    async_calls: list[tuple[str, dict[str, Any] | None, str | None]] = []
+
+    class _FakeAsyncSession(cdp_async.AsyncCDPBrowserSession):
+        def __init__(self):
+            pass
+
+        async def resolve_page_target(self, target_id: str = "", *, create_if_empty: bool = True):
+            return {"target_id": target_id or "t2", "title": "Douyin", "url": "https://www.douyin.com/", "attached": False}
+
+        async def call(self, method: str, params=None, *, session_id=None, timeout=None):
+            async_calls.append((method, params, session_id))
+            if method == "Target.attachToTarget":
+                return {"sessionId": "sid_async_2"}
+            return {}
+
+    sid2, tgt2 = asyncio.run(_FakeAsyncSession().attach_page("t2", activate=True))
+    assert sid2 == "sid_async_2" and tgt2["target_id"] == "t2"
+    assert [m for m, _, _ in async_calls] == ["Target.attachToTarget", "Emulation.setFocusEmulationEnabled"]
+    assert async_calls[1] == ("Emulation.setFocusEmulationEnabled", {"enabled": True}, "sid_async_2")
+    assert all(m != "Target.activateTarget" for m, _, _ in async_calls)
+
+
+def test_agent_live_tab_awareness_cn_platform_matching_and_duplicate_guard(data_dir, monkeypatch):
+    """Side Agent discovers already-running windows via live open tabs, matches CN/EN aliases, and blocks duplicate creates."""
+    from moltskin.services.core import cdp, config, db, launcher
+
+    with TestClient(main.app, headers={"Authorization": f"Bearer {get_token()}"}) as client:
+        p_stopped = (
+            client.post("/api/v1/profiles", json={"name": "备用抖音号", "social_platform": "douyin"})
+            .raise_for_status()
+            .json()["data"]["id"]
+        )
+        p_running = (
+            client.post("/api/v1/profiles", json={"name": "11"})
+            .raise_for_status()
+            .json()["data"]["id"]
+        )
+
+    # Mark p_running as actively running with a live DevToolsActivePort browsing douyin.com
+    p_run_dir = config.profile_directory(p_running)
+    p_run_dir.mkdir(parents=True, exist_ok=True)
+    (p_run_dir / "DevToolsActivePort").write_text("9222\n/devtools/browser/fake\n", encoding="utf-8")
+    with db.session() as conn:
+        conn.execute(
+            "INSERT INTO sessions(id, profile_id, pid, state, started_at) VALUES (?, ?, ?, 'running', ?)",
+            ("sess_dy_live", p_running, 42424, db.now()),
+        )
+        conn.execute("UPDATE profiles SET status='running', last_session_id='sess_dy_live' WHERE id=?", (p_running,))
+
+    monkeypatch.setattr(launcher, "_session_alive", lambda row: row["profile_id"] == p_running)
+    live_pages = [
+        {"target_id": "tab_other", "title": "Google", "url": "https://www.google.com/", "attached": False},
+        {"target_id": "tab_dy_1", "title": "抖音-记录美好生活", "url": "https://www.douyin.com/", "attached": False},
+    ]
+    monkeypatch.setattr(cdp, "list_pages", lambda pdir, timeout=5.0: live_pages if str(pdir) == str(p_run_dir) else [])
+
+    # 1) Unpinned system prompt immediately surfaces the running window and its open Douyin tab
+    scoped = side_agent.build_scoped_llm_messages(
+        [{"role": "user", "content": "操控抖音窗口刷抖音"}],
+        pinned_profile_ids=[],
+        touched_profile_ids=set(),
+    )
+    sys_prompt = scoped[0]["content"]
+    assert "当前已在运行中的浏览器窗口" in sys_prompt
+    assert p_running in sys_prompt
+    assert "https://www.douyin.com/" in sys_prompt
+    assert "抖音-记录美好生活" in sys_prompt
+
+    # 2) list_profiles matches CN/EN platform aliases & live open tabs and sorts running windows FIRST
+    for args in ({"platform": "douyin"}, {"platform": "抖音"}, {"query": "抖音"}):
+        res = side_agent.execute_agent_tool("list_profiles", args)["result"]
+        assert res["running_count"] == 1
+        assert res["profiles"][0]["id"] == p_running
+        assert res["profiles"][0]["status"] == "running"
+        assert "douyin" in res["profiles"][0]["inferred_platforms"]
+        assert any(t["url"] == "https://www.douyin.com/" for t in res["profiles"][0]["open_tabs"])
+
+    # 3) create_profile intercepts duplicate Douyin creation while a Douyin window is already running
+    dup = side_agent.execute_agent_tool(
+        "create_profile",
+        {"name": "抖音窗口", "module": "social", "startup_url": "https://www.douyin.com/"},
+    )["result"]
+    assert dup["ok"] is False
+    assert dup["reused_existing"] is True
+    assert dup["recommended_profile_id"] == p_running
+
+    # Passing force_new=True explicitly allows creating a second window when requested
+    forced = side_agent.execute_agent_tool(
+        "create_profile",
+        {"name": "抖音窗口", "module": "social", "startup_url": "https://www.douyin.com/", "force_new": True},
+    )["result"]
+    assert forced["ok"] is True
+    assert forced["profile"]["id"] not in (p_running, p_stopped)
+
+    # 4) navigate_page reuses the already-open exact Douyin tab without clobbering Google or forcing a reload
+    nav_calls: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(cdp, "navigate", lambda pdir, url, **kw: (nav_calls.append((url, kw)) or {"target_id": kw.get("target_id", ""), "url": url, "title": "Douyin"}))
+    monkeypatch.setattr(side_agent, "_capture_preview_jpeg", lambda pid, **kw: None)
+    exact_nav = side_agent.execute_agent_tool(
+        "navigate_page", {"profile_id": p_running, "url": "https://www.douyin.com"}
+    )["result"]
+    assert exact_nav["target_id"] == "tab_dy_1"
+    assert nav_calls == []  # Already open at exact URL -> reused without reload
+
+    # Navigating to a subpage on douyin.com targets tab_dy_1 rather than clobbering tab_other (Google)
+    sub_nav = side_agent.execute_agent_tool(
+        "navigate_page", {"profile_id": p_running, "url": "https://www.douyin.com/discover"}
+    )["result"]
+    assert sub_nav["target_id"] == "tab_dy_1"
+    assert len(nav_calls) == 1 and nav_calls[0][1].get("target_id") == "tab_dy_1"
+
+
+
+
 
 
 

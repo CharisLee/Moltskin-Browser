@@ -285,7 +285,109 @@ def capture_frontmost_pid() -> int:
         return 0
 
 
-_objc_activate_fn = None
+_objc_appkit_lock = Lock()
+_objc_appkit_fns: tuple[Any, Any, Any] | None = None
+
+
+def _macos_appkit_fns():
+    """Return cached (activate_pid_fn, hide_pid_fn, is_hidden_pid_fn) via in-process AppKit (<5ms)."""
+    global _objc_appkit_fns
+    if sys.platform != "darwin":
+        return None
+    if _objc_appkit_fns is not None:
+        return _objc_appkit_fns
+    with _objc_appkit_lock:
+        if _objc_appkit_fns is not None:
+            return _objc_appkit_fns
+        import ctypes
+
+        ctypes.cdll.LoadLibrary("/System/Library/Frameworks/AppKit.framework/AppKit")
+        objc = ctypes.cdll.LoadLibrary("/usr/lib/libobjc.A.dylib")
+        objc.objc_getClass.restype = ctypes.c_void_p
+        objc.objc_getClass.argtypes = [ctypes.c_char_p]
+        objc.sel_registerName.restype = ctypes.c_void_p
+        objc.sel_registerName.argtypes = [ctypes.c_char_p]
+        cls = objc.objc_getClass(b"NSRunningApplication")
+        sel_pid = objc.sel_registerName(b"runningApplicationWithProcessIdentifier:")
+        sel_act = objc.sel_registerName(b"activateWithOptions:")
+        sel_hide = objc.sel_registerName(b"hide")
+        sel_is_hidden = objc.sel_registerName(b"isHidden")
+        msg_pid = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int)(("objc_msgSend", objc))
+        msg_act = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong)(("objc_msgSend", objc))
+        msg_bool = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)(("objc_msgSend", objc))
+
+        def _do_activate(pid: int) -> bool:
+            if pid <= 0:
+                return False
+            app = msg_pid(cls, sel_pid, int(pid))
+            return bool(msg_act(app, sel_act, 3)) if app else False
+
+        def _do_hide(pid: int) -> bool:
+            if pid <= 0:
+                return False
+            app = msg_pid(cls, sel_pid, int(pid))
+            if not app:
+                return False
+            msg_bool(app, sel_hide)
+            return bool(msg_bool(app, sel_is_hidden))
+
+        def _do_is_hidden(pid: int) -> bool:
+            if pid <= 0:
+                return False
+            app = msg_pid(cls, sel_pid, int(pid))
+            return bool(msg_bool(app, sel_is_hidden)) if app else False
+
+        _objc_appkit_fns = (_do_activate, _do_hide, _do_is_hidden)
+        return _objc_appkit_fns
+
+
+def activate_pid_fast(pid: int) -> bool:
+    """Activate a macOS PID in-process via AppKit (<5ms, zero subprocess)."""
+    if sys.platform != "darwin" or pid <= 0:
+        return False
+    try:
+        fns = _macos_appkit_fns()
+        return bool(fns and fns[0](pid))
+    except Exception:
+        return False
+
+
+def hide_pid_fast(pid: int) -> bool:
+    """Hide a macOS GUI app (AppKit hide) so Chromium stays normal-compositing in background without popping up."""
+    if sys.platform != "darwin" or pid <= 0:
+        return False
+    try:
+        fns = _macos_appkit_fns()
+        return bool(fns and fns[1](pid))
+    except Exception:
+        return False
+
+
+def is_pid_hidden_fast(pid: int) -> bool:
+    """Return True if a macOS GUI app is currently hidden via AppKit."""
+    if sys.platform != "darwin" or pid <= 0:
+        return False
+    try:
+        fns = _macos_appkit_fns()
+        return bool(fns and fns[2](pid))
+    except Exception:
+        return False
+
+
+def hide_profile_window_fast(profile_dir: Path) -> bool:
+    """Hide a running Chromium profile app on macOS without Dock miniaturization."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        lock = Path(profile_dir) / "SingletonLock"
+        if not lock.is_symlink():
+            return False
+        pid_str = os.readlink(lock).rsplit("-", 1)[-1]
+        if not pid_str.isdigit():
+            return False
+        return hide_pid_fast(int(pid_str))
+    except Exception:
+        return False
 
 
 def _activate_windows_panel() -> bool:
@@ -305,7 +407,6 @@ def _activate_windows_panel() -> bool:
 
 def activate_panel_window_fast() -> bool:
     """Activate the Moltskin desktop panel in-process (<45ms, zero subprocess)."""
-    global _objc_activate_fn
     if sys.platform == "win32":
         return _activate_windows_panel()
     if sys.platform != "darwin":
@@ -317,27 +418,7 @@ def activate_panel_window_fast() -> bool:
         pid_str = os.readlink(lock).rsplit("-", 1)[-1]
         if not pid_str.isdigit():
             return False
-        panel_pid = int(pid_str)
-        if _objc_activate_fn is None:
-            import ctypes
-            ctypes.cdll.LoadLibrary("/System/Library/Frameworks/AppKit.framework/AppKit")
-            objc = ctypes.cdll.LoadLibrary("/usr/lib/libobjc.A.dylib")
-            objc.objc_getClass.restype = ctypes.c_void_p
-            objc.objc_getClass.argtypes = [ctypes.c_char_p]
-            objc.sel_registerName.restype = ctypes.c_void_p
-            objc.sel_registerName.argtypes = [ctypes.c_char_p]
-            cls = objc.objc_getClass(b"NSRunningApplication")
-            sel_pid = objc.sel_registerName(b"runningApplicationWithProcessIdentifier:")
-            sel_act = objc.sel_registerName(b"activateWithOptions:")
-            msg_pid = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int)(("objc_msgSend", objc))
-            msg_act = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong)(("objc_msgSend", objc))
-
-            def _do_activate(pid: int) -> bool:
-                app = msg_pid(cls, sel_pid, pid)
-                return bool(msg_act(app, sel_act, 3)) if app else False
-
-            _objc_activate_fn = _do_activate
-        return _objc_activate_fn(panel_pid)
+        return activate_pid_fast(int(pid_str))
     except Exception:
         return False
 
@@ -361,6 +442,8 @@ def restore_frontmost_pid(pid: int, delay: float = 0.0) -> None:
     try:
         if delay > 0:
             time.sleep(delay)
+        if activate_pid_fast(pid):
+            return
         subprocess.run(
             [
                 "osascript",
@@ -1036,7 +1119,23 @@ def _launch_impl(
         raise LaunchError("LAUNCH_CANCELLED", "启动已取消")
 
     if background and not headless:
-        def _keep_background_silent(pid_to_keep: int, pdir: Path) -> None:
+        def _keep_background_silent(pid_to_keep: int, browser_pid: int, pdir: Path) -> None:
+            if sys.platform == "darwin":
+                # On macOS, Dock-minimizing suspends ui::Compositor and forces immediate un-minimize
+                # ping-pong whenever live view or screenshots run. Instead, hide via AppKit
+                # (NSRunningApplication.hide) so the window stays normal-compositing for 60fps
+                # live view & screenshots with zero desktop flash or focus stealing.
+                hidden_ticks = 0
+                for delay in (0.06, 0.16, 0.28, 0.45):
+                    time.sleep(delay)
+                    if not os.environ.get("PYTEST_CURRENT_TEST"):
+                        if hide_pid_fast(browser_pid):
+                            hidden_ticks += 1
+                    if pid_to_keep > 0:
+                        activate_pid_fast(pid_to_keep)
+                    if hidden_ticks >= 2:
+                        break
+                return
             if pid_to_keep > 0:
                 restore_frontmost_pid(pid_to_keep, 0.15)
             if not os.environ.get("PYTEST_CURRENT_TEST"):
@@ -1048,7 +1147,7 @@ def _launch_impl(
                 restore_frontmost_pid(pid_to_keep, 0.35)
                 restore_frontmost_pid(pid_to_keep, 0.70)
 
-        Thread(target=_keep_background_silent, args=(front_pid, profile_dir), daemon=True).start()
+        Thread(target=_keep_background_silent, args=(front_pid, proc.pid, profile_dir), daemon=True).start()
     elif not headless and not os.environ.get("PYTEST_CURRENT_TEST"):
         def _bring_to_foreground(pdir: Path, pid: int) -> None:
             from . import window_manager as _wm

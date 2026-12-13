@@ -5,6 +5,16 @@ const AGENT_MODE_HINTS = {
   confirm_publish: "自动模式：开窗与写草稿自动执行，仅在最终发布前请你确认。",
   auto: "Solo模式：全程自主并发操控，实时画面同步回传，可随时中断。",
 };
+const AGENT_INPUT_MODE_HINTS = {
+  auto: "智能操控：社媒与高风控页自动走生物特征拟人，常规页走极速直达",
+  fast: "极速操控：AI 毫秒级直达点击与输入，无拟人延迟，速度最快",
+  human: "生物特征：全程强制拟人贝塞尔轨迹与真人击键节奏，更稳更抗风控",
+};
+const AGENT_INPUT_MODE_ICONS = {
+  auto: "#i-sliders",
+  fast: "#i-bolt",
+  human: "#i-finger",
+};
 
 const AGENT_PLATFORMS = {
   x: ["x", "#09090b"],
@@ -113,6 +123,7 @@ const agentState = {
   sessionId: "",
   title: "新对话",
   mode: "confirm_account",
+  inputMode: "auto",
   provider: "deepseek",
   providerName: "DeepSeek",
   baseUrl: "https://api.deepseek.com",
@@ -238,6 +249,7 @@ function applyAgentConfigPayload(cfg) {
   agentState.model = cfg.model || "deepseek-chat";
   agentState.modelLabel = cfg.model_label || agentState.model;
   agentState.mode = cfg.mode || "confirm_account";
+  agentState.inputMode = cfg.input_mode || "auto";
   syncProviderFormScope("quick", agentState.provider, agentState.model);
   syncProviderFormScope("settings", agentState.provider, agentState.model);
   syncAgentModeUI();
@@ -286,6 +298,17 @@ function syncAgentModeUI() {
   }
   if ($("agentModeWrap")) {
     $("agentModeWrap").title = AGENT_MODE_HINTS[agentState.mode] || "安全执行模式";
+  }
+  const inMode = ["auto", "fast", "human"].includes(agentState.inputMode) ? agentState.inputMode : "auto";
+  if ($("agentInputModeSelect")) {
+    $("agentInputModeSelect").value = inMode;
+  }
+  if ($("agentInputModeWrap")) {
+    $("agentInputModeWrap").dataset.inputMode = inMode;
+    $("agentInputModeWrap").title = AGENT_INPUT_MODE_HINTS[inMode] || "操控模式";
+  }
+  if ($("agentInputModeIcon")) {
+    $("agentInputModeIcon").setAttribute("href", AGENT_INPUT_MODE_ICONS[inMode] || "#i-sliders");
   }
   if ($("agentModeHint")) $("agentModeHint").textContent = AGENT_MODE_HINTS[agentState.mode] || "";
   if ($("sAgentDefaultMode")) {

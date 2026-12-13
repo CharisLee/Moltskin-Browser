@@ -180,6 +180,7 @@ def chat_side_agent_stream(payload: dict[str, Any]):
         raise HTTPException(422, detail={"code": "EMPTY_MESSAGE", "message": "请输入对话指令"})
     session_id = str(payload.get("session_id") or "")
     mode = str(payload.get("mode") or "")
+    input_mode = str(payload.get("input_mode") or "").strip().lower()
     model = str(payload.get("model") or "")
     raw_pinned = payload.get("pinned_profile_ids")
     pinned = [str(x) for x in raw_pinned if x] if isinstance(raw_pinned, list) else None
@@ -191,6 +192,7 @@ def chat_side_agent_stream(payload: dict[str, Any]):
             user_message=message,
             session_id=session_id,
             mode=mode,
+            input_mode=input_mode,
             model=model,
             pinned_profile_ids=pinned,
             attached_endpoints=attached_endpoints,

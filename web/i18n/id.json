@@ -2675,7 +2675,7 @@
     "未绑代理 IP": "Tanpa IP Proxy",
     "未绑代理或 IP 异常 · 禁止打开": "Tanpa Proxy atau IP Bermasalah · Buka Diblokir",
     "未绑代理禁开": "Wajib Proxy",
-    "未绑定": "Belum Tertaut",
+    "未绑定": "Belum ditautkan",
     "未绑定 2FA 密钥": "Kunci 2FA belum tertaut",
     "未绑定代理 IP（已禁止本机直连）": "IP proxy belum tertaut (koneksi langsung lokal diblokir)",
     "未绑定代理的窗口默认跟随此出口": "Jalur bawaan untuk jendela tanpa proxy tertaut",
@@ -5192,7 +5192,91 @@
     "已结束": "Selesai",
     "请先设定目标并开始开发": "Tetapkan target dan mulai dulu",
     "任务继续执行": "Tugas dilanjutkan",
-    "重试失败的来源": "Mengulang sumber gagal"
+    "重试失败的来源": "Mengulang sumber gagal",
+    "一键导入客户表": "Impor ke Tabel Prospek",
+    "主页 / 联系链接": "Profil / Tautan kontak",
+    "从数据采集任务导入客户": "Impor prospek dari tugas pengumpulan",
+    "保存入表": "Simpan ke tabel",
+    "保存资料": "Simpan detail",
+    "先去「客户开发」派多指纹窗口自动找客，或手动录入 / 导入 CSV 客户表。": "Mulai pencarian prospek multi-jendela, atau tambah manual / impor CSV.",
+    "全选当前页客户": "Pilih semua prospek yang tampil",
+    "全部来源任务": "Semua tugas pencarian",
+    "关联指纹窗口": "Jendela terkait",
+    "关闭客户详情": "Tutup detail prospek",
+    "关闭详情": "Tutup detail",
+    "删除客户": "Hapus prospek",
+    "删除选中": "Hapus terpilih",
+    "原帖 / 客户主页链接": "Tautan postingan / profil",
+    "原帖 / 筛选依据": "Postingan / Alasan filter",
+    "原帖摘要 / 需求备注": "Ringkasan postingan / Catatan",
+    "去客户开发": "Buka Pencarian Prospek",
+    "取消勾选": "Batalkan pilihan",
+    "回看任务": "Lihat tugas",
+    "回看开发任务": "Kembali ke tugas pencarian",
+    "在客户表中打开": "Buka di Tabel Prospek",
+    "在客户表中查看": "Lihat di Tabel Prospek",
+    "在指纹窗打开主页": "Buka profil di jendela",
+    "在指纹窗看原帖": "Buka postingan di jendela",
+    "多指纹窗口实时找到的潜在客户集中沉淀在此；筛选、标记进度、导出 CSV，或一键唤起原指纹窗口去联系。": "Prospek yang ditemukan di berbagai jendela terkumpul di sini. Filter, perbarui status, ekspor CSV, atau buka jendela terkait untuk menghubungi langsung.",
+    "多窗并行搜索 · 自动筛选入表": "Pencarian multi-jendela · Otomatis masuk tabel",
+    "客户备注": "Catatan prospek",
+    "客户称呼": "Nama",
+    "客户表里还没有潜在客户": "Belum ada prospek di tabel",
+    "客户评级": "Tingkat",
+    "客户详情": "Detail prospek",
+    "导出当前列表 CSV": "Ekspor daftar saat ini ke CSV",
+    "导出选中": "Ekspor terpilih",
+    "已勾选 0 位": "0 dipilih",
+    "已录入的客户自动沉淀进「客户表」，可集中筛选、导出或一键唤起对应指纹窗口联系": "Prospek tersimpan otomatis masuk ke Tabel Prospek untuk difilter, diekspor, atau dibuka di jendela terkait",
+    "已报价": "Ditawarkan",
+    "录入潜在客户": "Tambah prospek",
+    "待联系": "Belum dihubungi",
+    "手工录入": "Tambah manual",
+    "批量修改状态": "Ubah status massal",
+    "批量分配指纹窗口": "Tetapkan jendela massal",
+    "批量分配窗口…": "Tetapkan jendela…",
+    "批量改状态…": "Ubah status…",
+    "按开发任务筛选": "Filter menurut tugas",
+    "按评级筛选": "Filter menurut tingkat",
+    "按跟进状态筛选": "Filter menurut status",
+    "搜索客户、账号、原帖摘要、筛选理由…": "Cari prospek, akun, cuplikan, atau alasan…",
+    "来源与任务": "Sumber & Tugas",
+    "查看全部客户": "Lihat semua prospek",
+    "沉淀到客户表": "Tabel Prospek",
+    "潜在客户表": "Tabel Prospek",
+    "筛选导出 · 唤起指纹窗": "Filter, ekspor · Buka jendela",
+    "筛选导出 · 唤起指纹窗跟进": "Filter, ekspor · Buka jendela untuk tindak lanjut",
+    "粘贴客户主页简介、社媒评论或邮件询盘（自动提取字段）": "Tempel bio, komentar, atau email pertanyaan (ekstrak kolom otomatis)",
+    "记一句沟通进度或报价备忘，回车保存…": "Catat progres atau penawaran singkat, tekan Enter untuk menyimpan…",
+    "跟进状态 / 评级": "Status / Tingkat",
+    "默认关联指纹窗口": "Jendela terkait default",
+    "去联系": "Hubungi",
+    "看原帖": "Lihat post",
+    "销售与获客窗口": "Jendela Penjualan & Prospek",
+    "其他窗口": "Jendela lainnya",
+    "手工录入 / 导入": "Manual / Impor",
+    "评论者": "Komentator",
+    "CSV 导入": "Impor CSV",
+    "窗口建档": "Tangkap jendela",
+    "暂无摘录": "Belum ada cuplikan",
+    "绑定窗口后打开": "Tautkan jendela untuk buka",
+    "原帖链接 ↗": "Postingan asli ↗",
+    "客户主页 ↗": "Profil prospek ↗",
+    "暂无跟进备忘": "Belum ada catatan",
+    "客户资料已保存": "Detail prospek disimpan",
+    "已删除客户": "Prospek dihapus",
+    "当前筛选条件下没有匹配的客户": "Tidak ada prospek yang cocok dengan filter",
+    "试试清空搜索关键词或切换来源任务、状态筛选。": "Coba hapus kata pencarian atau ubah filter tugas/status.",
+    "在客户表中跟进": "Pantau di Tabel Prospek",
+    "打开指纹窗": "Buka jendela",
+    "状态变更": "Status berubah",
+    "操控模式": "Mode kontrol",
+    "智能操控": "Kontrol otomatis",
+    "极速操控": "AI Cepat",
+    "生物特征": "Biometrik",
+    "智能操控：社媒与高风控页自动走生物特征拟人，常规页走极速直达": "Otomatis: gerakan biometrik di situs sosial/berisiko tinggi, kontrol cepat di halaman biasa",
+    "极速操控：AI 毫秒级直达点击与输入，无拟人延迟，速度最快": "AI Cepat: klik dan ketik langsung dalam milidetik tanpa jeda simulasi",
+    "生物特征：全程强制拟人贝塞尔轨迹与真人击键节奏，更稳更抗风控": "Biometrik: selalu menggunakan lintasan mouse Bezier dan ritme ketik manusia untuk stabilitas maksimal"
   },
   "tpl": [
     [
@@ -7094,6 +7178,58 @@
     [
       "部分来源失败：已录入 ${X} 位客户，可修复窗口后重试",
       "Sebagian sumber gagal: ${1} ditambahkan—perbaiki jendela lalu coba lagi"
+    ],
+    [
+      "当前仅显示开发任务「${X}」沉淀的客户（${X} 位）",
+      "Menampilkan prospek dari tugas “${1}” (${2})"
+    ],
+    [
+      "共 ${X} 位客户 · 待联系 ${X} 位",
+      "Total ${1} prospek · ${2} belum dihubungi"
+    ],
+    [
+      "已录入 ${X} 位 · 待联系 ${X} 位",
+      "${1} disimpan · ${2} belum dihubungi"
+    ],
+    [
+      "已勾选 ${X} 位",
+      "${1} dipilih"
+    ],
+    [
+      "跨窗口重复 ${X} 条",
+      "${1} duplikat lintas jendela"
+    ],
+    [
+      "撞号 (${X})",
+      "Duplikat (${1})"
+    ],
+    [
+      "来自任务：${X}",
+      "Dari tugas: ${1}"
+    ],
+    [
+      "已批量更新 ${X} 位客户状态",
+      "Status ${1} prospek diperbarui"
+    ],
+    [
+      "已为 ${X} 位客户分配指纹窗口",
+      "Jendela ditetapkan untuk ${1} prospek"
+    ],
+    [
+      "已删除 ${X} 位客户",
+      "${1} prospek dihapus"
+    ],
+    [
+      "已录入客户「${X}」",
+      "Prospek “${1}” ditambahkan"
+    ],
+    [
+      "已在指纹窗口「${X}」打开原帖",
+      "Postingan dibuka di jendela “${1}”"
+    ],
+    [
+      "已在指纹窗口「${X}」打开客户主页",
+      "Profil dibuka di jendela “${1}”"
     ]
   ]
 }

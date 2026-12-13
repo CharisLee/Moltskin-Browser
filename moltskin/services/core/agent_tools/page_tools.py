@@ -30,18 +30,62 @@ def _tool_input_mode(args: dict[str, Any], *, default: str = "auto") -> str:
         raise AgentError(str(exc)) from exc
 
 
+def _pick_reusable_tab_for_url(pdir, url: str) -> tuple[str, dict[str, Any] | None]:
+    """If an open tab already sits on the same site host, prefer reusing it instead of clobbering another tab."""
+    target_parsed = urlparse(url)
+    target_host = (target_parsed.hostname or "").lower().removeprefix("www.")
+    if not target_host:
+        return "", None
+    try:
+        pages = cdp.list_pages(pdir, timeout=1.2)
+    except Exception:  # noqa: BLE001
+        return "", None
+    same_host: dict[str, Any] | None = None
+    norm_req = url.rstrip("/")
+    for p in pages:
+        p_url = str(p.get("url") or "").strip()
+        if not p_url:
+            continue
+        if p_url.rstrip("/") == norm_req:
+            return str(p["target_id"]), p
+        p_host = (urlparse(p_url).hostname or "").lower().removeprefix("www.")
+        if p_host and (p_host == target_host or p_host.endswith("." + target_host) or target_host.endswith("." + p_host)):
+            if same_host is None:
+                same_host = p
+    if same_host:
+        return str(same_host["target_id"]), None
+    return "", None
+
+
 def _tool_navigate_page(args: dict[str, Any]) -> dict[str, Any]:
     pid = str(args["profile_id"])
     url = _validate_agent_navigation_url(str(args["url"]))
     pdir = _hook("_running_profile_dir", _running_profile_dir)(pid)
-    res = cdp.navigate(pdir, url, wait_until="domcontentloaded", timeout=22.0)
-    time.sleep(0.35)
+    target_id = str(args.get("target_id") or "").strip()
+    exact_existing: dict[str, Any] | None = None
+    if not target_id:
+        target_id, exact_existing = _pick_reusable_tab_for_url(pdir, url)
+    if exact_existing is not None:
+        res = {
+            "target_id": exact_existing["target_id"],
+            "url": exact_existing.get("url") or url,
+            "title": exact_existing.get("title") or "",
+            "reused_existing_tab": True,
+        }
+    else:
+        nav_kw: dict[str, Any] = {"wait_until": "domcontentloaded", "timeout": 22.0}
+        if target_id:
+            nav_kw["target_id"] = target_id
+        res = cdp.navigate(pdir, url, **nav_kw)
+        time.sleep(0.35)
     final_url = res.get("url", url)
-    snap = _hook("_capture_preview_jpeg", _capture_preview_jpeg)(pid)
+    nav_target_id = str(res.get("target_id") or target_id)
+    cap_fn = _hook("_capture_preview_jpeg", _capture_preview_jpeg)
+    snap = cap_fn(pid, target_id=nav_target_id) if nav_target_id else cap_fn(pid)
     mem = _hook("upsert_window_memory", upsert_window_memory)(pid, append_recent=f"访问页面 {final_url}", last_url=final_url)
     prof_pub = mem["profile"] if mem else _strip_dir(_hook("_profile_brief", _profile_brief)(pid))
     return {
-        "result": {"url": final_url, "title": res.get("title", "")},
+        "result": {"url": final_url, "title": res.get("title", ""), "target_id": res.get("target_id") or target_id},
         "summary": f"已进入 {res.get('title') or final_url}",
         "preview_image": snap,
         "window_frames": [{"profile": prof_pub, "preview_image": snap, "url": final_url}] if (snap and prof_pub) else [],

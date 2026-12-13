@@ -1004,6 +1004,22 @@
   transition: background-color .12s, color .12s;
 }
 .agent-mode-wrap:hover { background-color: #f1f5f9; color: #0f172a; }
+.agent-input-mode-wrap[data-input-mode="fast"] {
+  background-color: #fffbeb;
+  color: #b45309;
+}
+.agent-input-mode-wrap[data-input-mode="fast"]:hover {
+  background-color: #fef3c7;
+  color: #92400e;
+}
+.agent-input-mode-wrap[data-input-mode="human"] {
+  background-color: #ecfdf5;
+  color: #047857;
+}
+.agent-input-mode-wrap[data-input-mode="human"]:hover {
+  background-color: #d1fae5;
+  color: #065f46;
+}
 .agent-mode-wrap > .i {
   position: absolute; left: 7px; width: 12.5px; height: 12.5px; pointer-events: none; color: currentColor; opacity: .78;
 }
@@ -1505,6 +1521,14 @@
 :root[data-mode="dark"] .agent-model-select:hover { background-color: #1f2a3c; color: #f8fafc; }
 :root[data-mode="dark"] .agent-mode-wrap { color: #94a3b8; }
 :root[data-mode="dark"] .agent-mode-wrap:hover { background-color: #1f2a3c; color: #f8fafc; }
+:root[data-mode="dark"] .agent-input-mode-wrap[data-input-mode="fast"] {
+  background-color: rgb(245 158 11 / 14%);
+  color: #fbbf24;
+}
+:root[data-mode="dark"] .agent-input-mode-wrap[data-input-mode="human"] {
+  background-color: rgb(16 185 129 / 14%);
+  color: #34d399;
+}
 :root[data-mode="dark"] .agent-send-btn {
   background: #243146; color: #94a3b8;
 }

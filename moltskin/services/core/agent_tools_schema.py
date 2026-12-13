@@ -51,12 +51,12 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "list_profiles",
-            "description": "查询当前所有指纹浏览器窗口环境（返回序号 seq、profile_id、名称、社媒平台 social_platform、账号用户名 account_username、运行状态 status、代理 IP，以及该窗口是否存有独立记忆 has_memory）。当用户提到某个平台或账号时，请先调用此工具。",
+            "description": "查询当前所有指纹浏览器窗口环境（返回序号 seq、profile_id、名称、社媒平台 social_platform、推断平台 inferred_platforms、账号用户名 account_username、运行状态 status、代理 IP、运行中窗口的实时打开标签页 open_tabs，以及该窗口是否存有独立记忆 has_memory）。运行中窗口自动排在最前；支持中英文平台名（如 抖音/douyin、小红书/xiaohongshu、B站/bilibili、油管/youtube、推特/x）。操作前优先调用以复用已有/运行中窗口。",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "可选：按名称、账号用户名或备注模糊筛选"},
-                    "platform": {"type": "string", "description": "可选：按社媒平台筛选，如 x, tiktok, instagram, facebook, reddit, youtube"},
+                    "query": {"type": "string", "description": "可选：按名称、账号用户名、备注、已打开标签页标题/URL 或中文平台名模糊筛选"},
+                    "platform": {"type": "string", "description": "可选：按社媒平台筛选，如 douyin/抖音, xiaohongshu/小红书, tiktok, x, instagram, facebook, reddit, youtube, bilibili"},
                 },
             },
         },
@@ -188,7 +188,7 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "create_profile",
-            "description": "由 AI 自动创建一个全新的独立指纹浏览器窗口（自动开启 Canvas/Audio 指纹噪声隔离，默认归入指定模块），适用于当前窗口被风控/地区受限或用户希望用干净新窗口执行采集/操作时。",
+            "description": "由 AI 创建一个全新的独立指纹浏览器窗口（自动开启 Canvas/Audio 指纹噪声隔离，默认归入指定模块）。严禁在已有同平台运行中或已有窗口可用时盲目重复新建；仅当用户明确要求新建窗口或当前窗口被风控/地区受限需要全新环境时调用。",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -200,6 +200,7 @@ AGENT_TOOLS: list[dict[str, Any]] = [
                     },
                     "startup_url": {"type": "string", "description": "可选：窗口启动页网址"},
                     "allow_collect": {"type": "boolean", "description": "是否同时允许直接用于数据采集（默认 true）"},
+                    "force_new": {"type": "boolean", "description": "默认 false；仅当用户明确要求在已有同平台运行窗口之外再新建第二个窗口时传 true"},
                 },
                 "required": ["name"],
             },
@@ -336,12 +337,13 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "navigate_page",
-            "description": "在已打开的浏览器窗口中跳转到指定网址。",
+            "description": "在已打开的浏览器窗口中跳转到指定网址（若窗口内已有同站点标签页，会自动复用该标签页）。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "profile_id": {"type": "string"},
                     "url": {"type": "string"},
+                    "target_id": {"type": "string", "description": "可选：指定要跳转的标签页 target_id"},
                 },
                 "required": ["profile_id", "url"],
             },

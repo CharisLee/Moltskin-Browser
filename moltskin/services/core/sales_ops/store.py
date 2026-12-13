@@ -347,7 +347,101 @@ def _compute_rhythm(
     return "active", False, False, False, hrs
 
 
-def _serialize_lead(row, profile_map: dict[str, dict[str, Any]], conflicts_map: dict[str, list[dict[str, Any]]] | None = None) -> dict[str, Any]:
+def _collapse_excerpt(text: str, limit: int = 320) -> str:
+    clean = re.sub(r"\s+", " ", (text or "").strip())
+    return clean[:limit]
+
+
+def _load_discovery_map(
+    conn,
+    lead_ids: list[str] | None = None,
+) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    """Attach structured Lead Discovery provenance (task, item type, post URL, reason) to leads."""
+    has_table = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sales_comment_items'"
+    ).fetchone()
+    if not has_table:
+        return {}, []
+
+    params: tuple[Any, ...] = ()
+    where = "WHERE i.state = 'accepted' AND i.lead_id IS NOT NULL"
+    if lead_ids is not None:
+        if not lead_ids:
+            return {}, []
+        placeholders = ",".join("?" for _ in lead_ids)
+        where += f" AND i.lead_id IN ({placeholders})"
+        params = tuple(lead_ids)
+
+    rows = conn.execute(
+        f"""
+        SELECT i.lead_id, i.job_id, i.intent, i.reason, i.raw, i.created_at,
+               j.name AS job_name, j.created_at AS job_created_at
+        FROM sales_comment_items i
+        LEFT JOIN sales_comment_jobs j ON j.id = i.job_id
+        {where}
+        ORDER BY i.id DESC
+        """,
+        params,
+    ).fetchall()
+
+    by_lead: dict[str, dict[str, Any]] = {}
+    job_meta: dict[str, dict[str, Any]] = {}
+    job_leads: dict[str, set[str]] = {}
+    for r in rows:
+        lid = str(r["lead_id"] or "")
+        if not lid:
+            continue
+        jid = str(r["job_id"] or "")
+        jname = str(r["job_name"] or "")
+        if jid:
+            job_leads.setdefault(jid, set()).add(lid)
+            if jid not in job_meta:
+                job_meta[jid] = {"id": jid, "name": jname or jid, "created_at": str(r["job_created_at"] or "")}
+        try:
+            raw = json.loads(r["raw"] or "{}")
+            if not isinstance(raw, dict):
+                raw = {}
+        except Exception:  # noqa: BLE001
+            raw = {}
+        if lid not in by_lead:
+            item_type = str(raw.get("item_type") or "comment")
+            if item_type not in ("post_author", "comment"):
+                item_type = "comment"
+            post_url = _clean_url(str(raw.get("comment_url") or raw.get("source_url") or ""))
+            by_lead[lid] = {
+                "job_id": jid,
+                "job_name": jname,
+                "job_ids": [jid] if jid else [],
+                "item_type": item_type,
+                "intent": str(r["intent"] or ""),
+                "reason": str(r["reason"] or ""),
+                "excerpt": _collapse_excerpt(str(raw.get("text") or ""), 400),
+                "post_url": post_url,
+                "evidence_count": 1,
+            }
+        else:
+            info = by_lead[lid]
+            info["evidence_count"] += 1
+            if jid and jid not in info["job_ids"]:
+                info["job_ids"].append(jid)
+
+    jobs = sorted(
+        (
+            {"id": jid, "name": meta["name"], "lead_count": len(job_leads.get(jid, ())), "created_at": meta["created_at"]}
+            for jid, meta in job_meta.items()
+        ),
+        key=lambda x: x["created_at"],
+        reverse=True,
+    )
+    return by_lead, [{"id": j["id"], "name": j["name"], "lead_count": j["lead_count"]} for j in jobs]
+
+
+def _serialize_lead(
+    row,
+    profile_map: dict[str, dict[str, Any]],
+    conflicts_map: dict[str, list[dict[str, Any]]] | None = None,
+    discovery_map: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     pid = str(row["profile_id"] or "")
     pinfo = profile_map.get(pid) or {}
     try:
@@ -376,6 +470,9 @@ def _serialize_lead(row, profile_map: dict[str, dict[str, Any]], conflicts_map: 
         next_followup_at=next_fu,
     )
     conflicts = (conflicts_map or {}).get(lid, [])
+    disc = (discovery_map or {}).get(lid) or {}
+    source_ref = str(row["source_ref"] or "")
+    post_url = disc.get("post_url") or (_clean_url(source_ref) if source_ref.startswith(("http://", "https://")) else "")
     return {
         "id": lid,
         "name": str(row["name"] or ""),
@@ -401,7 +498,16 @@ def _serialize_lead(row, profile_map: dict[str, dict[str, Any]], conflicts_map: 
         "profile_name": pinfo.get("name", ""),
         "profile_status": pinfo.get("status", ""),
         "source_type": str(row["source_type"] or "manual"),
-        "source_ref": str(row["source_ref"] or ""),
+        "source_ref": source_ref,
+        "discovery_job_id": str(disc.get("job_id") or ""),
+        "discovery_job_name": str(disc.get("job_name") or ""),
+        "discovery_job_ids": list(disc.get("job_ids") or []),
+        "discovery_item_type": str(disc.get("item_type") or ("post_author" if row["source_type"] == "post_author" else "comment" if row["source_type"] == "comment" else "")),
+        "discovery_intent": str(disc.get("intent") or ""),
+        "discovery_reason": str(disc.get("reason") or (signal_reasons[0] if signal_reasons else "")),
+        "discovery_excerpt": str(disc.get("excerpt") or ""),
+        "discovery_post_url": post_url,
+        "discovery_evidence_count": int(disc.get("evidence_count") or 0),
         "last_message_snippet": str(row["last_message_snippet"] or ""),
         "next_followup_at": next_fu,
         "overdue": _is_overdue(next_fu, stage),
@@ -511,6 +617,7 @@ def list_leads(
     tier: str = "",
     stage: str = "",
     profile_id: str = "",
+    job_id: str = "",
     overdue_only: bool = False,
     rhythm: str = "",
 ) -> dict[str, Any]:
@@ -519,18 +626,20 @@ def list_leads(
     tier_filter = (tier or "").strip().upper()
     stage_filter = (stage or "").strip().lower()
     pid_filter = (profile_id or "").strip()
+    job_filter = (job_id or "").strip()
     rhythm_filter = (rhythm or "").strip().lower()
 
     with db.session() as conn:
         _ensure_tables(conn)
         pmap = _load_profile_map(conn)
         rows = conn.execute("SELECT * FROM sales_leads ORDER BY updated_at DESC, created_at DESC").fetchall()
+        discovery_map, discovery_jobs = _load_discovery_map(conn)
         radar_pending = int(
             conn.execute("SELECT COUNT(*) FROM sales_radar_candidates WHERE status = 'pending'").fetchone()[0]
         )
 
     conflicts_map = _build_conflicts_map(rows, pmap)
-    all_items = [_serialize_lead(r, pmap, conflicts_map) for r in rows]
+    all_items = [_serialize_lead(r, pmap, conflicts_map, discovery_map) for r in rows]
 
     today_prefix = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     by_stage = {s: 0 for s in SALES_STAGES}
@@ -580,6 +689,8 @@ def list_leads(
             continue
         if pid_filter and it["profile_id"] != pid_filter:
             continue
+        if job_filter and job_filter not in (it.get("discovery_job_ids") or []):
+            continue
         if overdue_only and not (it["overdue"] or it["followup_48h"]):
             continue
         if rhythm_filter:
@@ -594,7 +705,8 @@ def list_leads(
                 it["name"], it["company"], it["role_title"], it["social_handle"],
                 it["email"], it["whatsapp"], it["phone"], it["country"],
                 it["profile_name"], it["owner"], it["last_message_snippet"],
-                it["notes"], " ".join(it["tags"]), " ".join(it["signal_reasons"]),
+                it["notes"], it["discovery_job_name"], it["discovery_reason"],
+                it["discovery_excerpt"], " ".join(it["tags"]), " ".join(it["signal_reasons"]),
             ]).lower()
             if query not in hay:
                 continue
@@ -614,6 +726,7 @@ def list_leads(
 
     return {
         "items": filtered,
+        "discovery_jobs": discovery_jobs,
         "summary": {
             "total": total_all,
             "today_new": today_new,
@@ -651,7 +764,8 @@ def get_lead(lead_id: str) -> dict[str, Any]:
             "SELECT * FROM sales_activities WHERE lead_id = ? ORDER BY created_at DESC LIMIT 80",
             (lead_id,),
         ).fetchall()
-    item = _serialize_lead(row, pmap, {lead_id: conflicts})
+        discovery_map, _ = _load_discovery_map(conn, [lead_id])
+    item = _serialize_lead(row, pmap, {lead_id: conflicts}, discovery_map)
     item["activities"] = [
         {
             "id": str(a["id"]),
@@ -917,6 +1031,48 @@ def delete_lead(lead_id: str) -> None:
     db.log("sales.lead.delete", None, {"lead_id": lead_id})
 
 
+def batch_update_leads(
+    lead_ids: list[str],
+    *,
+    stage: str | None = None,
+    intent_tier: str | None = None,
+    profile_id: str | None = None,
+) -> dict[str, Any]:
+    clean_ids = [str(i).strip() for i in (lead_ids or []) if str(i).strip()]
+    if not clean_ids:
+        raise ValueError("请先勾选至少一条客户记录")
+    patch: dict[str, Any] = {}
+    if stage is not None and str(stage).strip():
+        patch["stage"] = normalize_stage(str(stage))
+    if intent_tier is not None and str(intent_tier).strip():
+        patch["intent_tier"] = normalize_tier(str(intent_tier))
+    if profile_id is not None:
+        patch["profile_id"] = str(profile_id).strip()
+    if not patch:
+        raise ValueError("未指定要批量修改的字段")
+    updated = 0
+    for lid in dict.fromkeys(clean_ids):
+        try:
+            update_lead(lid, patch)
+            updated += 1
+        except KeyError:
+            continue
+    return {"updated": updated}
+
+
+def batch_delete_leads(lead_ids: list[str]) -> dict[str, Any]:
+    clean_ids = list(dict.fromkeys(str(i).strip() for i in (lead_ids or []) if str(i).strip()))
+    if not clean_ids:
+        raise ValueError("请先勾选至少一条客户记录")
+    placeholders = ",".join("?" for _ in clean_ids)
+    with db.session() as conn:
+        _ensure_tables(conn)
+        cur = conn.execute(f"DELETE FROM sales_leads WHERE id IN ({placeholders})", tuple(clean_ids))
+        deleted = int(cur.rowcount or 0)
+    db.log("sales.lead.batch_delete", None, {"count": deleted})
+    return {"deleted": deleted}
+
+
 def add_activity(
     lead_id: str,
     *,
@@ -998,17 +1154,31 @@ def add_activity(
 LEAD_CSV_FIELDS = (
     "id", "name", "company", "role_title", "channel", "social_handle", "intent_tier", "stage",
     "estimated_value", "currency", "followers_count", "email", "whatsapp", "phone", "country",
-    "profile_name", "profile_url", "conversation_url", "tags", "owner", "next_followup_at",
-    "last_contacted_at", "contact_count", "notes", "last_inbound_at", "last_outbound_at",
+    "profile_name", "profile_url", "conversation_url", "discovery_job_name", "discovery_post_url",
+    "discovery_reason", "tags", "owner", "next_followup_at", "last_contacted_at", "contact_count",
+    "notes", "last_inbound_at", "last_outbound_at",
 )
 
 
-def export_leads_csv() -> str:
+def export_leads_csv(
+    *,
+    ids: list[str] | None = None,
+    q: str = "",
+    channel: str = "",
+    tier: str = "",
+    stage: str = "",
+    profile_id: str = "",
+    job_id: str = "",
+) -> str:
     buf = io.StringIO()
     buf.write("\ufeff")
     writer = csv.DictWriter(buf, fieldnames=LEAD_CSV_FIELDS, extrasaction="ignore")
     writer.writeheader()
-    for item in list_leads()["items"]:
+    id_set = {str(i).strip() for i in (ids or []) if str(i).strip()}
+    items = list_leads(q=q, channel=channel, tier=tier, stage=stage, profile_id=profile_id, job_id=job_id)["items"]
+    for item in items:
+        if id_set and item["id"] not in id_set:
+            continue
         writer.writerow({**item, "tags": ",".join(item["tags"])})
     return buf.getvalue()
 

@@ -323,7 +323,7 @@
     if (!sourceList.childElementCount) {
       $("cmForm").reset();
       $("cmMode").value = modelReady ? "ai" : "local";
-      $("cmBrief").value = job?.brief || "";
+      $("cmBrief").value = "";
       autoSelectionInit = false;
       selectedWindows.clear();
       addSource();
@@ -331,7 +331,7 @@
     syncEntryMode();
     syncProfiles();
     modeHelp();
-    syncFlow();
+    renderHistory();
   }
 
   $("cmEntryMode").onclick = e => {
@@ -471,12 +471,56 @@
 
   const controls = { running: ["pause", "暂停"], paused: ["resume", "继续"], failed: ["retry", "重试失败来源"] };
 
+  function renderTaskBar() {
+    const bar = $("cmTaskBar");
+    if (!bar) return;
+    if (!history.length) {
+      bar.hidden = true;
+      bar.replaceChildren();
+      return;
+    }
+    bar.hidden = false;
+    // Show running tasks first, then most recent tasks (up to 7 quick tabs).
+    const running = history.filter(h => h.status === "running");
+    const others = history.filter(h => h.status !== "running");
+    const visible = [...running, ...others].slice(0, 7);
+    if (!editing && job && !visible.some(h => h.id === job.id)) visible[visible.length - 1] = job;
+    const tabs = visible.map(item => {
+      const active = !editing && job?.id === item.id;
+      const accepted = item.summary?.accepted ?? item.accepted ?? 0;
+      const meta = item.status === "running" ? "进行中"
+        : item.status === "failed" ? "需重试"
+        : item.status === "paused" ? "已暂停"
+        : accepted ? `${accepted} 位` : "已完成";
+      return `<button type="button" class="cm-task-tab" data-cm-task="${esc(item.id)}" aria-pressed="${active}" title="${esc(item.name)}">
+        <span class="cm-task-dot" data-status="${esc(item.status)}"></span>
+        <span class="cm-task-name-txt" translate="no">${esc(item.name)}</span>
+        <span class="cm-task-meta">${esc(meta)}</span>
+      </button>`;
+    }).join("");
+    bar.innerHTML = `<button type="button" class="cm-task-tab cm-task-tab-new" data-cm-task="__new__" aria-pressed="${editing}">
+      <svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><span>新建任务</span>
+    </button><span class="cm-task-tab-sep" aria-hidden="true"></span>${tabs}`;
+  }
+
   function renderHistory() {
-    $("cmHistory").hidden = !history.length;
+    $("cmHistory").hidden = history.length <= 1;
     $("cmHistory").innerHTML = '<option disabled value="">历史任务</option>' + history.map(item =>
       `<option translate="no" value="${esc(item.id)}">${esc(fmtTime(item.created_at))} · ${esc(item.name)}</option>`).join("");
     $("cmHistory").value = editing ? "" : job?.id || "";
+    renderTaskBar();
   }
+
+  $("cmTaskBar")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-cm-task]");
+    if (!btn) return;
+    const id = btn.dataset.cmTask;
+    if (id === "__new__") {
+      if (!editing) compose();
+      return;
+    }
+    if (editing || job?.id !== id) selectJob(id);
+  });
 
   // Compact source summary. Respect a deliberate toggle even while the task is polling.
   let sourceChoice = null;
@@ -728,34 +772,11 @@
       funnelStep("items", "读到线索", f ? f.items : s.total, f?.authors ? `发帖人 ${f.authors}` : "发帖人 + 评论", false),
       funnelStep("analyzed", "AI 判定", s.analyzed, `待核实 ${s.review}`, stages.has("judging")),
       funnelStep("leads", "入客户表", s.accepted, `新录入 ${s.created} 位`, false),
-      funnelStep("outreach", "待首次联系", f ? f.outreach : "–", "可直接破冰", false),
+      funnelStep("outreach", "待联系", f ? f.outreach : "–", "在客户表中跟进", false),
     ].filter(Boolean);
     paint("cmStats", `<div class="cm-sr" role="status"><span>已分析 ${s.analyzed} 条评论</span>
       <span>新录入 ${s.created} 人</span> <span>追加 ${s.appended} 条原评</span> <span>待核实</span> ${s.review}</div>
       <div class="cm-funnel" aria-hidden="true">${steps.join("")}</div>`);
-  }
-
-  function syncFlow() {
-    const st = { setup: "active", live: "todo", leads: "todo" };
-    const accepted = job?.summary?.accepted || 0;
-    const outreach = live?.funnel?.outreach ?? 0;
-    if (job && !editing) {
-      st.setup = "done";
-      if (job.status === "running" || job.status === "paused") {
-        st.live = "active";
-        st.leads = accepted ? "ready" : "todo";
-      } else {
-        st.live = "done";
-        st.leads = "active";
-      }
-    }
-    for (const b of $("cmFlow").querySelectorAll("[data-cm-flow]")) b.dataset.state = st[b.dataset.cmFlow];
-    $("cmFlowSetupSub").textContent = job && !editing ? (job.brief || job.name || "").slice(0, 30) : "产品 · 客户画像 · 执行窗口";
-    const busy = (live?.windows || []).filter(w => w.current).length;
-    $("cmFlowLiveSub").textContent = !job || editing ? "窗口搜索 · 读评论 · AI 判定" :
-      job.status === "running" ? `${busy} 个窗口工作中 · 已判定 ${job.summary?.analyzed || 0} 条` :
-      `已判定 ${job.summary?.analyzed || 0} 条 · 录入 ${accepted} 位`;
-    $("cmFlowLeadsSub").textContent = !job || editing ? "核实证据 · 推进破冰" : `已录入 ${accepted} 位 · 待首次联系 ${outreach}`;
   }
 
   function renderLive() {
@@ -767,10 +788,9 @@
     const running = isRunning();
     pill.dataset.live = String(running);
     pill.textContent = running ? "实时" : job.status === "paused" ? "已暂停" : job.status === "failed" ? "需处理" : "已结束";
-    const count = live?.funnel?.outreach || 0;
+    const count = live?.funnel?.leads ?? ((job.summary?.created || 0) + (job.summary?.appended || 0));
     $("cmOutreachCount").textContent = count;
     $("cmGoOutreach").disabled = !count;
-    syncFlow();
   }
 
   async function refreshLive(id) {
@@ -851,18 +871,12 @@
     const b = e.target.closest("[data-cm-lead]");
     if (b) window.openCommentCustomer(b.dataset.cmLead);
   };
-  $("cmGoOutreach").onclick = () => window.openOutreachForLeads?.(live?.outreach_lead_ids || []);
-  $("cmFlow").onclick = e => {
-    const b = e.target.closest("[data-cm-flow]");
-    if (!b) return;
-    const step = b.dataset.cmFlow;
-    if (step === "setup") {
-      if (!editing) compose();
-      return;
+  $("cmGoOutreach").onclick = () => {
+    if (job?.id && typeof window.openLeadTableForJob === "function") {
+      window.openLeadTableForJob(job.id, job.name);
+    } else {
+      window.openOutreachForLeads?.(live?.outreach_lead_ids || []);
     }
-    if (!job) return toast("请先设定目标并开始开发", true);
-    if (editing) selectJob(job.id, job);
-    requestAnimationFrame(() => $(step === "live" ? "cmLive" : "cmResults").scrollIntoView({ block: "start", behavior: "smooth" }));
   };
   scroll.addEventListener("scroll", () => {
     if (live && !frameTimer && liveInView()) scheduleFrames();
@@ -894,6 +908,9 @@
     if (control) $("cmAction").textContent = control[1];
     renderSources();
     renderLive();
+    const hIdx = history.findIndex(h => h.id === job.id);
+    if (hIdx >= 0) history[hIdx] = { ...history[hIdx], status: job.status, summary: job.summary };
+    renderTaskBar();
     for (const button of $("cmTabs").children) {
       button.querySelector("b").textContent = s[button.dataset.cmState];
     }
@@ -1178,7 +1195,6 @@
     $("cmThread").innerHTML = evidenceBlock(item);
     $("cmReason").value = drafts.get(item.id) || "";
     $("cmLead").hidden = !accepted;
-    $("cmOutreach").hidden = !accepted || !item.lead_id;
     $("cmMoreEvidence").hidden = true;
     $("cmIgnore").hidden = item.state !== "review";
     $("cmOverride").hidden = $("cmConfirm").hidden = accepted;
@@ -1214,11 +1230,6 @@
     markCurrentRow();
   });
   $("cmMoreEvidence").onclick = moreEvidence;
-  $("cmOutreach").onclick = () => {
-    const lead = evidence.item.lead_id;
-    closeModal("cmEvidence");
-    window.openOutreachForLeads?.([lead]);
-  };
   $("cmLead").onclick = () => {
     const lead = evidence.item.lead_id;
     closeModal("cmEvidence");
@@ -1247,7 +1258,7 @@
 
   window.salesComments = {
     syncProfiles,
-    async open() {
+    async open(opts = {}) {
       const revision = ++session;
       try {
         const data = await api(base + "/jobs");
@@ -1256,12 +1267,22 @@
         modelReady = data.model_ready;
         maxParallel = Number(data.max_parallel || 8);
         renderHistory();
-        if (editing || !history.length) compose();
+        if (opts?.mode === "setup") compose();
+        else if (opts?.jobId && history.some(h => h.id === opts.jobId)) selectJob(opts.jobId);
+        else if (editing || !history.length) compose();
         else if (job && history.some(h => h.id === job.id)) refresh();
         else selectJob(history[0].id);
       } catch (err) {
         if (session === revision) error(err.message);
       }
+    },
+    openSetup() {
+      go("sales-comments");
+      this.open({ mode: "setup" });
+    },
+    openJob(jobId) {
+      go("sales-comments");
+      this.open({ jobId });
     },
     leave() {
       session++;

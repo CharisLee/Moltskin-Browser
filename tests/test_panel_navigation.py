@@ -84,8 +84,9 @@ def test_sales_comments_default_workspace_and_round_trip(panel):
     expect(panel.locator("#cmTable tbody")).to_contain_text("@lucy")
     panel.locator("[data-cm-evidence]").click()
     panel.click("#cmLead")
-    expect(panel.locator("#scCustomerName")).to_have_text("@lucy")
-    expect(panel.locator("#scRecordList")).to_contain_text("人工核实配送需求")
+    expect(panel.locator("#salesDetailDrawer")).to_be_visible()
+    expect(panel.locator("#sdName")).to_have_text("@lucy")
+    expect(panel.locator("#sdTimeline")).to_contain_text("人工核实配送需求")
     assert len(writes) == 2 and writes[-1].endswith("/review")
     panel.goto("http://panel.test/#/sales-comments")
     panel.reload()
@@ -115,10 +116,11 @@ def test_sales_comments_create_in_background_and_keep_the_outreach_draft_empty(p
     expect(panel.locator("#cmTable tbody tr")).to_have_count(1)
     expect(panel.locator("#cmStart")).to_be_hidden()
     panel.evaluate("go('sales-hub')")
-    expect(panel.locator("#salesBadgeOutreach")).to_have_text("1")
-    panel.click("#salesTabOutreachBtn")
-    expect(panel.locator("#oqContext")).to_contain_text("原评不能成为私信")
-    expect(panel.locator("#oqMessageBox")).to_have_value("")
+    expect(panel.locator("#salesTableBody tr")).to_have_count(1)
+    expect(panel.locator("#salesTableBody")).to_contain_text("原评不能成为私信")
+    panel.locator("#salesTableBody [data-open-detail]").click()
+    expect(panel.locator("#salesDetailDrawer")).to_be_visible()
+    expect(panel.locator("#sdDiscExcerpt")).to_contain_text("原评不能成为私信")
 
 
 def _import_sales_comments(panel, lines):
@@ -228,18 +230,24 @@ def test_sales_comments_review_drafts_follow_their_rows(panel):
 
 def test_sales_comments_war_room_feed_flow_and_first_contact_handoff(panel):
     _import_sales_comments(panel, ["@alex | 怎么卖？", "@bob | 👍"])
-    expect(panel.locator('[data-cm-flow="leads"]')).to_have_attribute("data-state", "active")
-    expect(panel.locator('[data-cm-flow="setup"]')).to_have_attribute("data-state", "done")
     feed = panel.locator("#cmFeed")
     expect(feed).to_contain_text("任务完成")
     expect(feed).to_contain_text("@alex")
     expect(panel.locator("#cmLiveWindows")).to_contain_text("导入数据")
     expect(panel.locator("#cmStats .cm-fstep-leads strong")).to_have_text("1")
     expect(panel.locator("#cmOutreachCount")).to_have_text("1")
+    # Persistent multi-task bar allows switching freely between New Task and running/completed tasks.
+    expect(panel.locator("#cmTaskBar")).to_be_visible()
+    panel.click('#cmTaskBar [data-cm-task="__new__"]')
+    expect(panel.locator("#cmStart")).to_be_visible()
+    expect(panel.locator("#cmTaskBar")).to_be_visible()
+    panel.locator('#cmTaskBar [data-cm-task]:not([data-cm-task="__new__"])').first.click()
+    expect(panel.locator("#cmWorkspace")).to_be_visible()
     panel.click("#cmGoOutreach")
-    expect(panel.locator("#salesTabOutreachBtn")).to_have_attribute("aria-pressed", "true")
-    expect(panel.locator("#oqName")).to_have_text("@alex")
-    panel.click("#salesGoDiscoveryBtn")
+    expect(panel.locator("#salesJobBanner")).to_be_visible()
+    expect(panel.locator("#salesTableBody tr")).to_have_count(1)
+    expect(panel.locator("#salesTableBody")).to_contain_text("@alex")
+    panel.click("#salesJobBannerOpen")
     expect(panel.locator("#cmWorkspace")).to_be_visible()
 
 
@@ -1590,241 +1598,138 @@ def test_proxy_inventory_mobile_address_and_actions_fit(proxy_inventory):
     expect(row).to_be_visible()
 
 
-def test_sales_inbox_isolates_drafts_delayed_ai_and_outreach(panel):
+def test_sales_table_filters_inline_edits_and_batch_actions(panel):
     from moltskin.services.core import sales_ops
 
-    first, second = [sales_ops.create_lead({
-        "name": name, "stage": "chatting", "last_message_snippet": "Question", "intent_tier": tier,
-    }) for name, tier in [("Buyer A", "S"), ("Buyer B", "A")]]
-    for name in ("Prospect C", "Prospect D"):
-        sales_ops.create_lead({"name": name, "stage": "to_contact"})
-
-    panel.set_viewport_size({"width": 1600, "height": 900})
-    panel.evaluate("go('sales-hub')")
-    expect(panel.locator("#scCustomerName")).to_have_text(first["name"])
-    panel.fill("#scComposer", "Only A")
-    panel.fill("#recLogInput", "Note A")
-    panel.locator(f'[data-chat-select="{second["id"]}"]').click()
-    expect(panel.locator("#scCustomerName")).to_have_text(second["name"])
-    expect(panel.locator("#scComposer")).to_have_value("")
-    expect(panel.locator("#recLogInput")).to_have_value("")
-
-    pending = []
-    panel.route("**/reply-options", lambda route: pending.append(route))
-    with panel.expect_request("**/reply-options"):
-        panel.click("#scGenOptionsBtn")
-    panel.locator(f'[data-chat-select="{first["id"]}"]').click()
-    expect(panel.locator("#scCustomerName")).to_have_text(first["name"])
-    with panel.expect_response("**/reply-options"):
-        pending.pop().fulfill(json={"data": {"options": [{"text": "Only B", "style": "test"}]}})
-    expect(panel.locator("#scComposer")).to_have_value("Only A")
-    expect(panel.locator("#recLogInput")).to_have_value("Note A")
-    expect(panel.locator("#scAiOptionsBox")).to_be_hidden()
-
-    panel.fill("#salesSearchInput", "Buyer A")
-    expect(panel.locator("[data-chat-select]")).to_have_count(1)
-    panel.click("#salesTabOutreachBtn")
-    expect(panel.locator("#oqProgressText")).to_contain_text("1 / 2")
-    panel.fill("#oqMessageBox", "Draft for first prospect")
-    panel.click("#oqNextBtn")
-    expect(panel.locator("#oqMessageBox")).to_have_value("")
-    panel.click("#oqPrevBtn")
-    expect(panel.locator("#oqMessageBox")).to_have_value("Draft for first prospect")
-    panel.click("#salesTabChatBtn")
-    panel.fill("#salesSearchInput", "No match")
-    expect(panel.locator("[data-reset]")).to_be_visible()
-    panel.locator("[data-reset]").click()
-    expect(panel.locator("#scComposer")).to_have_value("Only A")
-
-
-def test_sales_empty_workspace_returns_from_browser_without_losing_intake(panel):
-    panel.set_viewport_size({"width": 1600, "height": 900})
-    panel.wait_for_function("!state.loading && !dashboardLoading")
-    panel.evaluate("""() => {
-        state.profiles = Array.from({length: 22}, (_, i) => ({
-          id: 'window-' + i, name: 'International sales team '.repeat(5) + i, status: 'stopped'
-        }));
-        go('sales-hub');
-    }""")
-    paste = panel.locator("#scPaste")
-    paste.fill("Unfinished inquiry")
-    rows = panel.locator("[data-quick-win]")
-    expect(rows).to_have_count(22)
-    assert rows.evaluate_all("""rows => rows.every(row => {
-        const name = row.querySelector('.ellipsis');
-        const label = row.querySelector('.muted');
-        const range = document.createRange();
-        range.selectNodeContents(label);
-        return name.scrollWidth > name.clientWidth && range.getClientRects().length === 1
-          && label.scrollWidth <= label.clientWidth && row.scrollWidth <= row.clientWidth;
-    })""")
-    button = panel.locator("#scFreeWindow")
-    button.click()
-    expect(button).to_have_accessible_name("快速录入")
-    expect(panel.locator("#scBrowser")).to_be_visible()
-    button.click()
-    expect(paste).to_be_visible()
-    expect(paste).to_have_value("Unfinished inquiry")
-    expect(button).to_have_accessible_name("浏览器窗口")
-
-    panel.set_viewport_size({"width": 390, "height": 844})
-    button.click()
-    panel.click("#scListBtn")
-    panel.click("#salesTabChatBtn")
-    expect(paste).to_be_visible()
-    expect(panel.locator("#scListBtn")).to_have_attribute("aria-expanded", "false")
-    expect(paste).to_have_value("Unfinished inquiry")
-
-
-def test_sales_drawer_backdrop_only_for_overlay(panel):
-    from moltskin.services.core import sales_ops
-
-    sales_ops.create_lead({"name": "Buyer"})
-    panel.set_viewport_size({"width": 1800, "height": 900})
-    panel.evaluate("go('sales-hub')")
-    toggle = panel.locator("#scToggleDrawerBtn")
-    drawer = panel.locator("#salesRightCard")
-    backdrop = panel.locator("#scDrawerBackdrop")
-    toggle.click()
-    expect(drawer).to_be_visible()
-    expect(backdrop).to_be_hidden()
-    panel.set_viewport_size({"width": 1100, "height": 850})
-    expect(backdrop).to_be_visible()
-    expect(drawer).to_have_css("position", "absolute")
-    assert backdrop.evaluate("""el => {
-      const rect = el.getBoundingClientRect();
-      const color = getComputedStyle(el).backgroundColor;
-      return color.startsWith("rgba(") && color !== "rgba(0, 0, 0, 0)"
-        && document.elementFromPoint(rect.x + 15, rect.y + 60) === el;
-    }""")
-    backdrop.click(position={"x": 15, "y": 60})
-    expect(drawer).to_be_hidden()
-    expect(toggle).to_be_focused()
-    toggle.click()
-    expect(panel.locator("#scCloseDrawerBtn")).to_be_focused()
-    panel.keyboard.press("Escape")
-    expect(backdrop).to_be_hidden()
-    expect(toggle).to_be_focused()
-
-
-def test_sales_outreach_navigation_requires_two_prospects(panel):
-    from moltskin.services.core import sales_ops
-
-    sales_ops.create_lead({"name": "Only", "stage": "to_contact"})
-    panel.evaluate("go('sales-hub')")
-    expect(panel.locator("#salesBadgeOutreach")).to_have_text("1")
-    panel.click("#salesTabOutreachBtn")
-    prev, following = panel.locator("#oqPrevBtn"), panel.locator("#oqNextBtn")
-    expect(panel.locator("#oqProgressText")).to_contain_text("1 / 1")
-    expect(prev).to_be_disabled()
-    expect(following).to_be_disabled()
-
-    second = sales_ops.create_lead({"name": "Second", "stage": "to_contact"})
-    panel.evaluate("loadSalesHub()")
-    expect(prev).to_be_enabled()
-    expect(following).to_be_enabled()
-    following.click()
-    expect(panel.locator("#oqName")).to_have_text("Second")
-    sales_ops.delete_lead(second["id"])
-    panel.evaluate("loadSalesHub()")
-    expect(panel.locator("#oqName")).to_have_text("Only")
-    expect(prev).to_be_disabled()
-    expect(following).to_be_disabled()
-
-
-def test_sales_inbound_capture_and_compact_layout(panel):
-    panel.set_viewport_size({"width": 390, "height": 844})
-    panel.evaluate("go('sales-hub')")
-    expect(panel.locator("#scPaste")).to_be_visible()
-    panel.fill("#scPaste", "Lee - Buyer @ Pacific | lee@pacific.test")
-    panel.check("#scPasteInquiry")
-    panel.click("#scParsePaste")
-    expect(panel.locator("#slEmail")).to_have_value("lee@pacific.test")
-    expect(panel.locator("#slInbound")).to_be_checked()
-    panel.fill("#slName", "New inquiry")
-    panel.check("#slInbound")
-    panel.fill("#slSnippet", "Sample cost?")
-    panel.locator("#salesCreateForm [type=submit]").click()
-    expect(panel.locator("#scCustomerName")).to_have_text("New inquiry")
-    expect(panel.locator("#scRecordList")).to_contain_text("Sample cost?")
-    expect(panel.locator("#srCntReply")).to_have_text("1")
-    expect(panel.locator("#srCntIce")).to_have_text("0")
-    expect(panel.locator("#scComposer")).to_be_in_viewport()
-    panel.click("#scListBtn")
-    expect(panel.locator("[data-chat-select]")).to_have_count(1)
-    panel.locator("[data-chat-select]").click()
-    panel.fill("#recLogInput", "Packaging details")
-    panel.click("#recLogAddBtn")
-    expect(panel.locator("#scRecordList")).to_contain_text("Packaging details")
-    expect(panel.locator("#scRecordList")).to_contain_text("Sample cost?")
-    expect(panel.locator("#srCntReply")).to_have_text("1")
-    panel.fill("#scComposer", "Sample cost is $15.")
-    panel.click("#scLogSentQuickBtn")
-    expect(panel.locator("#srCntReply")).to_have_text("0")
-    expect(panel.locator("#scComposer")).to_have_value("")
-    expect(panel.locator("#scRecordList")).to_contain_text("Sample cost is $15.")
-
-
-def test_sales_window_drafts_and_manual_reminder(panel):
-    from moltskin.services.core import sales_ops
-
-    panel.set_viewport_size({"width": 1600, "height": 900})
-    lead = sales_ops.create_lead({"name": "Profile test", "stage": "to_contact"})
-    profiles = panel.evaluate("""async () => {
-        const ids = [];
-        for (const name of ['A', 'B']) {
-          const p = await api('/profiles', {method: 'POST', body: JSON.stringify({name})});
-          ids.push(p.id);
-        }
+    first = sales_ops.create_lead({
+        "name": "Buyer A", "channel": "tiktok", "stage": "chatting",
+        "last_message_snippet": "Need 500 bearings", "intent_tier": "S",
+    })
+    second = sales_ops.create_lead({
+        "name": "Buyer B", "channel": "linkedin", "stage": "to_contact",
+        "last_message_snippet": "Looking for factory quote", "intent_tier": "A",
+    })
+    third = sales_ops.create_lead({
+        "name": "Buyer C", "channel": "tiktok", "stage": "to_contact",
+        "last_message_snippet": "Wholesale inquiry", "intent_tier": "B",
+    })
+    pid = panel.evaluate("""async () => {
+        const p = await api('/profiles', {method: 'POST', body: JSON.stringify({name: 'TikTok 获客号', modules: ['sales']})});
         await refresh({ silent: true });
-        go('sales-hub');
-        return ids;
+        return p.id;
     }""")
-    expect(panel.locator("#scCustomerName")).to_have_text(lead["name"])
-    panel.fill("#scComposer", "Unbound draft")
-    panel.click("#scOpenChatBtn")
-    panel.select_option("#scBindProfileSelect", profiles[0])
-    expect(panel.locator("#scBinding")).to_contain_text("A")
-    expect(panel.locator("#scComposer")).to_have_value("")
-    panel.click("#scCloseDrawerBtn")
-    panel.fill("#scComposer", "Bound draft")
-    panel.click("#scDueShortcut")
-    panel.fill("#scDueInput", "2035-05-14T11:20")
-    with panel.expect_response(lambda r: r.request.method == "PATCH" and lead["id"] in r.url):
-        panel.click("#scSaveDue")
-    expect(panel.locator("#scDueShortcut time")).to_have_text("05-14 11:20")
-    panel.click("#scCloseDrawerBtn")
-    panel.click("#scBrowserBtn")
-    panel.select_option("#scStageProfileSelect", profiles[1])
-    expect(panel.locator("#scLeadContextBar")).to_be_hidden()
-    expect(panel.locator("#scComposer")).to_have_value("")
-    panel.fill("#scComposer", "Free draft B")
-    panel.select_option("#scStageProfileSelect", profiles[0])
-    expect(panel.locator("#scComposer")).to_have_value("")
-    panel.select_option("#scStageProfileSelect", profiles[1])
-    expect(panel.locator("#scComposer")).to_have_value("Free draft B")
-    panel.locator("[data-chat-select]").click()
-    expect(panel.locator("#scComposer")).to_have_value("Bound draft")
-    panel.click("#scLogSentQuickBtn")
-    expect(panel.locator("#scRecordList")).to_contain_text("Bound draft")
-    expect(panel.locator("#scDueShortcut time")).to_have_text("05-14 11:20")
 
-    # The refresh between opening a thread and streaming it must not connect a default tab.
-    panel.route("**/open-chat", lambda route: route.fulfill(json={"data": {
-        "profile_id": profiles[0], "profile_name": "A", "navigation": {"target_id": "thread-A"},
-    }}))
-    panel.route("**/live/session", lambda route: route.fulfill(
-        status=409, json={"error": {"code": "offline", "message": "Offline fixture"}},
-    ))
-    panel.evaluate("""() => {
-        refresh = async () => {
-            for (const profile of state.profiles) profile.status = 'running';
-            await loadSalesHub();
-        };
+    panel.set_viewport_size({"width": 1440, "height": 900})
+    panel.evaluate("go('sales-hub')")
+    expect(panel.locator("#stCntAll")).to_have_text("3")
+    expect(panel.locator("#stCntPending")).to_have_text("2")
+    expect(panel.locator("#stCntChatting")).to_have_text("1")
+    expect(panel.locator("#salesTableBody tr")).to_have_count(3)
+
+    # Filter by stage pill and search
+    panel.click('[data-stage-group="pending"]')
+    expect(panel.locator("#salesTableBody tr")).to_have_count(2)
+    panel.fill("#salesSearchInput", "Buyer B")
+    expect(panel.locator("#salesTableBody tr")).to_have_count(1)
+    expect(panel.locator("#salesTableBody")).to_contain_text("Buyer B")
+    panel.fill("#salesSearchInput", "")
+    panel.click('[data-stage-group=""]')
+    expect(panel.locator("#salesTableBody tr")).to_have_count(3)
+
+    # Inline stage and tier updates persist via PATCH
+    with panel.expect_response(lambda r: r.request.method == "PATCH" and second["id"] in r.url):
+        panel.locator(f'[data-inline-stage="{second["id"]}"]').select_option("quoted")
+    expect(panel.locator("#stCntQuoted")).to_have_text("1")
+    with panel.expect_response(lambda r: r.request.method == "PATCH" and second["id"] in r.url):
+        panel.locator(f'[data-inline-tier="{second["id"]}"]').select_option("S")
+    assert sales_ops.get_lead(second["id"])["stage"] == "quoted"
+    assert sales_ops.get_lead(second["id"])["intent_tier"] == "S"
+
+    # Multi-row selection + batch assign window + batch stage + batch delete
+    panel.locator(f'[data-lead-check="{first["id"]}"]').check()
+    panel.locator(f'[data-lead-check="{third["id"]}"]').check()
+    expect(panel.locator("#salesBatchBar")).to_be_visible()
+    expect(panel.locator("#salesBatchCount")).to_have_text("已勾选 2 位")
+    with panel.expect_response(lambda r: r.request.method == "POST" and "/sales-ops/leads/batch" in r.url):
+        panel.select_option("#salesBatchProfile", pid)
+    assert sales_ops.get_lead(first["id"])["profile_id"] == pid
+    assert sales_ops.get_lead(third["id"])["profile_id"] == pid
+
+    panel.on("dialog", lambda d: d.accept())
+    with panel.expect_response(lambda r: r.request.method == "POST" and "/sales-ops/leads/batch" in r.url):
+        panel.click("#salesBatchDeleteBtn")
+    expect(panel.locator("#salesTableBody tr")).to_have_count(1)
+    expect(panel.locator("#salesTableBody")).to_contain_text("Buyer B")
+
+
+def test_sales_table_drawer_discovery_card_and_real_window_open(panel):
+    from moltskin.services.core import sales_ops
+
+    pid = panel.evaluate("""async () => {
+        const p = await api('/profiles', {method: 'POST', body: JSON.stringify({name: 'TikTok 主号', modules: ['sales']})});
+        await refresh({ silent: true });
+        return p.id;
     }""")
-    with panel.expect_request("**/live/session") as request:
-        panel.click("#scOpenChatBtn")
-    assert request.value.post_data_json["target_id"] == "thread-A"
+    lead = sales_ops.create_lead({
+        "name": "@bearing_pro",
+        "channel": "tiktok",
+        "social_handle": "@bearing_pro",
+        "profile_id": pid,
+        "profile_url": "https://www.tiktok.com/@bearing_pro",
+        "source_type": "post_author",
+        "source_ref": "https://www.tiktok.com/@bearing_pro/video/7660425104553355543",
+        "signal_reasons": ["发布挖机回转轴承更换流程，属潜在采购方"],
+        "notes": "Excavator bearing replacement #shorts #workshop",
+    })
+    sales_ops.create_lead({"name": "Duplicate Account", "channel": "tiktok", "social_handle": "@bearing_pro"})
+
+    opened_payloads = []
+    panel.route("**/open-chat", lambda route: (
+        opened_payloads.append(route.request.post_data_json),
+        route.fulfill(json={"data": {"profile_id": pid, "profile_name": "TikTok 主号", "url": "https://www.tiktok.com/@bearing_pro"}}),
+    ))
+
+    panel.set_viewport_size({"width": 1440, "height": 900})
+    panel.evaluate("go('sales-hub')")
+    row = panel.locator(f'tr[data-lead-row="{lead["id"]}"]')
+    expect(row).to_contain_text("撞号")
+
+    # Click Post and Contact buttons right from the table row
+    row.locator('[data-open-target="post"]').click()
+    row.locator('[data-open-target="profile"]').click()
+    assert [p["target"] for p in opened_payloads] == ["post", "profile"]
+
+    # Open slide-over drawer, verify conflict warning & discovery card, add note, and close via Escape
+    row.locator("[data-open-detail]").click()
+    expect(panel.locator("#salesDetailDrawer")).to_be_visible()
+    expect(panel.locator("#sdConflictWarn")).to_contain_text("Duplicate Account")
+    expect(panel.locator("#sdDiscReason")).to_contain_text("潜在采购方")
+    panel.fill("#sdNoteInput", "已通过 TikTok 窗口发目录")
+    panel.click("#sdNoteAddBtn")
+    expect(panel.locator("#sdTimeline")).to_contain_text("已通过 TikTok 窗口发目录")
+    panel.keyboard.press("Escape")
+    expect(panel.locator("#salesDetailDrawer")).to_be_hidden()
+
+
+def test_sales_table_manual_intake_and_empty_state(panel):
+    panel.set_viewport_size({"width": 1280, "height": 844})
+    panel.evaluate("go('sales-hub')")
+    expect(panel.locator("#salesEmptyState")).to_be_visible()
+    panel.click("#salesEmptyNewBtn")
+    expect(panel.locator("#salesCreateMask")).to_be_visible()
+    panel.fill("#salesSmartText", "Lee - Buyer @ Pacific | lee@pacific.test | Looking for bearing OEM")
+    panel.click("#salesSmartParseBtn")
+    expect(panel.locator("#slEmail")).to_have_value("lee@pacific.test")
+    panel.fill("#slName", "Lee Pacific")
+    panel.locator("#salesCreateForm [type=submit]").click()
+    expect(panel.locator("#salesCreateMask")).to_be_hidden()
+    expect(panel.locator("#salesEmptyState")).to_be_hidden()
+    expect(panel.locator("#salesTableBody tr")).to_have_count(1)
+    expect(panel.locator("#salesTableBody")).to_contain_text("Lee Pacific")
+
+    for width in (1440, 900, 390):
+        panel.set_viewport_size({"width": width, "height": 800})
+        expect(panel.locator("#salesTableCard")).to_be_visible()
 
 
 def test_dashboard_coalesces_idle_reads_and_rejects_stale_refreshes(panel):
@@ -1903,70 +1808,6 @@ def test_snapshot_unicode_boundaries_in_form_fields(panel):
         page.close()
 
 
-def test_sales_window_summary_requires_review_and_tracks_exact_tab(panel, monkeypatch):
-    from moltskin.services.core import cdp, db, sales_ops
-
-    panel.set_viewport_size({"width": 1440, "height": 900})
-    panel.wait_for_function("!state.loading && !dashboardLoading")
-    pid = panel.evaluate("""async () => {
-        const profile = await api('/profiles', {method:'POST', body:JSON.stringify({name:'Review'})});
-        await refresh();
-        return profile.id;
-    }""")
-    url = "https://example.test/inbox/a"
-    lead = sales_ops.create_lead({"name": "Review customer", "profile_id": pid, "conversation_url": url})
-    with db.session() as conn:
-        conn.execute("UPDATE profiles SET status='running' WHERE id=?", (pid,))
-    monkeypatch.setattr(cdp, "snapshot", lambda directory, **kwargs: {
-        "target_id": kwargs["target_id"], "url": url, "text": "Order history\nYou: sample quote",
-    })
-    panel.route("**/live/session", lambda route: route.fulfill(json={"data": {
-        "target_id": "A", "ws_url": "ws://mock.test/preview", "url": url,
-    }}))
-    panel.evaluate("""() => {
-        window.WebSocket = class {
-            static OPEN=1;
-            readyState=1;
-            close(){this.readyState=3;}
-            constructor(){
-                window.previewSocket=this;
-                setTimeout(()=>{
-                    this.onopen?.();
-                    const c=document.createElement("canvas");
-                    c.toBlob(async blob=>{
-                        const jpg=await blob.arrayBuffer();
-                        const bytes=new Uint8Array(6+jpg.byteLength);
-                        new DataView(bytes.buffer).setUint32(0,2,false);
-                        bytes.set([123,125],4);bytes.set(new Uint8Array(jpg),6);
-                        this.onmessage?.({data:bytes.buffer});
-                    },"image/jpeg");
-                }, 10);
-            }
-        };
-        state.profiles[0].status="running";
-        go("sales-hub");
-    }""")
-    expect(panel.locator("#scCustomerName")).to_have_text(lead["name"])
-    panel.click("#scBrowserBtn")
-    panel.click("#scSyncWindowBtn", timeout=5000)
-    expect(panel.locator("#salesPreviewMask")).to_be_visible()
-    expect(panel.locator("#scPreviewUrl")).to_have_text(url)
-    assert not sales_ops.get_lead(lead["id"])["activities"]
-    panel.evaluate("""previewSocket.onmessage({data:JSON.stringify({type:'meta',target_id:'B'})})""")
-    expect(panel.locator("#salesPreviewMask")).to_be_hidden()
-    assert not sales_ops.get_lead(lead["id"])["activities"]
-    panel.evaluate("""previewSocket.onmessage({data:JSON.stringify({type:'meta',target_id:'A'})})""")
-    panel.click("#scSyncWindowBtn")
-    panel.fill("#scPreviewText", "Reviewed note")
-    panel.click("#scPreviewSave")
-    expect(panel.locator("#scRecordList")).to_contain_text("Reviewed note")
-    saved = sales_ops.get_lead(lead["id"])
-    assert not saved["needs_reply"] and saved["contact_count"] == 0 and saved["last_inbound_at"] == ""
-    assert len(saved["activities"]) == 1
-    assert saved["activities"][0]["direction"] == "internal"
-    assert saved["activities"][0]["meta"]["target_id"] == "A"
-
-
 def test_sales_csv_report_shows_unprocessed_rows(panel):
     panel.evaluate("go('sales-hub')")
     panel.locator("#salesCsvFileInput").set_input_files({
@@ -1977,53 +1818,6 @@ def test_sales_csv_report_shows_unprocessed_rows(panel):
     expect(panel.locator("#scCsvTotal")).to_have_text("3001")
     expect(panel.locator("#scCsvRemaining")).to_have_text("1")
     expect(panel.locator("#scCsvErrors")).to_have_text("1 (#3)")
-
-
-def test_sales_lazy_views_refresh_and_pending_total(panel):
-    from moltskin.services.core import sales_ops
-
-    lead = sales_ops.create_lead({"name": "Jia", "email": "jia@example.test", "last_message_snippet": "Hello"})
-    sales_ops.save_radar_candidates([{"name": f"Candidate {i}", "channel": "x"} for i in range(121)])
-    requests = []
-    panel.on("request", lambda req: requests.append(req.url.split("/sales-ops/")[1]) if "/sales-ops/" in req.url else None)
-    panel.set_viewport_size({"width": 1600, "height": 900})
-    panel.evaluate("go('sales-hub')")
-    expect(panel.locator("#scCustomerName")).to_have_text(lead["name"])
-    expect(panel.locator("#salesBadgeRadar")).to_have_text("121")
-    assert set(requests) == {"overview?view=inbox", f"leads/{lead['id']}"}
-    panel.fill("#scComposer", "Unsaved response")
-    requests.clear()
-    assert panel.evaluate("""async () => {
-      const nodes = ["[data-chat-select]", "#scRecordList > *", "#scBindProfileSelect option"].map(
-        s => document.querySelector(s));
-      await loadSalesHub();
-      return nodes.every(node => node?.isConnected);
-    }""")
-    assert requests == ["overview?view=inbox"]
-    sales_ops.create_lead({"name": "Duplicate", "email": lead["email"]})
-    panel.evaluate("loadSalesHub()")
-    expect(panel.locator("#scConflictCard")).to_contain_text("Duplicate")
-    assert requests[-1] == "overview?view=inbox"
-    sales_ops.add_activity(lead["id"], kind="note", direction="internal", content="Updated elsewhere")
-    panel.evaluate("loadSalesHub()")
-    expect(panel.locator("#scRecordList")).to_contain_text("Updated elsewhere")
-    expect(panel.locator("#scComposer")).to_have_value("Unsaved response")
-    assert requests[-1] == f"leads/{lead['id']}"
-
-    panel.click("#salesTabRadarBtn")
-    expect(panel.locator("#radarCountHint")).to_have_text("120 / 121")
-    expect(panel.locator("[data-radar-skip]")).to_have_count(120)
-    assert requests[-1] == "overview?view=radar"
-    panel.locator("[data-radar-skip]").first.click()
-    expect(panel.locator("#salesBadgeRadar")).to_have_text("120")
-    expect(panel.locator("#radarCountHint")).to_have_text("120")
-    expect(panel.locator("[data-radar-skip]")).to_have_count(120)
-    panel.click("#salesTabChatBtn")
-    expect(panel.locator("#scComposer")).to_have_value("Unsaved response")
-    panel.click("#salesIoMenu summary")
-    panel.click("#salesImportScraperBtn")
-    expect(panel.locator("#salesScraperMask")).to_be_visible()
-    assert requests[-1] == "overview?view=import"
 
 
 def test_i18n_dynamic_changes_stay_local_and_restore(panel):

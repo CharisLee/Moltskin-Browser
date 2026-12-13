@@ -5195,7 +5195,91 @@
     "已结束": "Finished",
     "请先设定目标并开始开发": "Set a goal and start discovery first",
     "任务继续执行": "Task resumed",
-    "重试失败的来源": "Retrying failed sources"
+    "重试失败的来源": "Retrying failed sources",
+    "一键导入客户表": "Import into Leads Table",
+    "主页 / 联系链接": "Profile / Contact URL",
+    "从数据采集任务导入客户": "Import Leads from Scraper Task",
+    "保存入表": "Save to Table",
+    "保存资料": "Save Details",
+    "先去「客户开发」派多指纹窗口自动找客，或手动录入 / 导入 CSV 客户表。": "Start a multi-window Lead Discovery task, or add leads manually / import a CSV.",
+    "全选当前页客户": "Select all visible leads",
+    "全部来源任务": "All Discovery Tasks",
+    "关联指纹窗口": "Bound Window",
+    "关闭客户详情": "Close lead details",
+    "关闭详情": "Close details",
+    "删除客户": "Delete Lead",
+    "删除选中": "Delete Selected",
+    "原帖 / 客户主页链接": "Post / Profile URL",
+    "原帖 / 筛选依据": "Post / AI Reason",
+    "原帖摘要 / 需求备注": "Post Excerpt / Notes",
+    "去客户开发": "Open Lead Discovery",
+    "取消勾选": "Clear Selection",
+    "回看任务": "View Task",
+    "回看开发任务": "Back to Discovery Task",
+    "在客户表中打开": "Open in Leads Table",
+    "在客户表中查看": "View in Leads Table",
+    "在指纹窗打开主页": "Open Profile in Window",
+    "在指纹窗看原帖": "Open Post in Window",
+    "多指纹窗口实时找到的潜在客户集中沉淀在此；筛选、标记进度、导出 CSV，或一键唤起原指纹窗口去联系。": "Leads found across your isolated browser windows land here. Filter, track progress, export CSV, or open the bound window to reach out directly.",
+    "多窗并行搜索 · 自动筛选入表": "Multi-window search · Auto-saved to table",
+    "客户备注": "Lead Notes",
+    "客户称呼": "Name",
+    "客户表里还没有潜在客户": "No leads in your table yet",
+    "客户评级": "Tier",
+    "客户详情": "Lead Details",
+    "导出当前列表 CSV": "Export Visible Leads CSV",
+    "导出选中": "Export Selected",
+    "已勾选 0 位": "0 selected",
+    "已录入的客户自动沉淀进「客户表」，可集中筛选、导出或一键唤起对应指纹窗口联系": "Saved leads automatically appear in the Leads Table for filtering, CSV export, or opening their bound browser window.",
+    "已报价": "Quoted",
+    "录入潜在客户": "Add Lead",
+    "待联系": "To Contact",
+    "手工录入": "Add Manually",
+    "批量修改状态": "Batch update status",
+    "批量分配指纹窗口": "Batch assign window",
+    "批量分配窗口…": "Assign window…",
+    "批量改状态…": "Set status…",
+    "按开发任务筛选": "Filter by discovery task",
+    "按评级筛选": "Filter by tier",
+    "按跟进状态筛选": "Filter by follow-up status",
+    "搜索客户、账号、原帖摘要、筛选理由…": "Search leads, handles, post excerpts, or reasons…",
+    "来源与任务": "Source & Task",
+    "查看全部客户": "Show All Leads",
+    "沉淀到客户表": "Leads Table",
+    "潜在客户表": "Leads Table",
+    "筛选导出 · 唤起指纹窗": "Filter, export · Open bound window",
+    "筛选导出 · 唤起指纹窗跟进": "Filter, export · Open window to follow up",
+    "粘贴客户主页简介、社媒评论或邮件询盘（自动提取字段）": "Paste a profile bio, social comment, or email inquiry (auto-extracts fields)",
+    "记一句沟通进度或报价备忘，回车保存…": "Log a quick progress or quote note, press Enter to save…",
+    "跟进状态 / 评级": "Status / Tier",
+    "默认关联指纹窗口": "Default Bound Window",
+    "去联系": "Contact",
+    "看原帖": "Post",
+    "销售与获客窗口": "Sales & Leads Windows",
+    "其他窗口": "Other Windows",
+    "手工录入 / 导入": "Manual / Imported",
+    "评论者": "Commenter",
+    "CSV 导入": "CSV Import",
+    "窗口建档": "Window Capture",
+    "暂无摘录": "No excerpt",
+    "绑定窗口后打开": "Bind Window to Open",
+    "原帖链接 ↗": "Original Post ↗",
+    "客户主页 ↗": "Lead Profile ↗",
+    "暂无跟进备忘": "No notes yet",
+    "客户资料已保存": "Lead details saved",
+    "已删除客户": "Lead deleted",
+    "当前筛选条件下没有匹配的客户": "No leads match current filters",
+    "试试清空搜索关键词或切换来源任务、状态筛选。": "Try clearing your search query or switching the task/status filter.",
+    "在客户表中跟进": "Track in Leads Table",
+    "打开指纹窗": "Open Window",
+    "状态变更": "Status Changed",
+    "操控模式": "Control Mode",
+    "智能操控": "Auto Control",
+    "极速操控": "Fast AI",
+    "生物特征": "Biometric",
+    "智能操控：社媒与高风控页自动走生物特征拟人，常规页走极速直达": "Auto: biometric human motion on social/high-risk pages, fast direct control on regular pages",
+    "极速操控：AI 毫秒级直达点击与输入，无拟人延迟，速度最快": "Fast AI: millisecond direct clicks and typing with zero humanization delay",
+    "生物特征：全程强制拟人贝塞尔轨迹与真人击键节奏，更稳更抗风控": "Biometric: always uses Bezier mouse trajectories and human keystroke cadence for maximum anti-detection stability"
   },
   "tpl": [
     [
@@ -7097,6 +7181,58 @@
     [
       "部分来源失败：已录入 ${X} 位客户，可修复窗口后重试",
       "Some sources failed: ${1} leads added—fix the windows and retry"
+    ],
+    [
+      "当前仅显示开发任务「${X}」沉淀的客户（${X} 位）",
+      "Showing leads from task “${1}” (${2})"
+    ],
+    [
+      "共 ${X} 位客户 · 待联系 ${X} 位",
+      "${1} leads total · ${2} to contact"
+    ],
+    [
+      "已录入 ${X} 位 · 待联系 ${X} 位",
+      "${1} added · ${2} to contact"
+    ],
+    [
+      "已勾选 ${X} 位",
+      "${1} selected"
+    ],
+    [
+      "跨窗口重复 ${X} 条",
+      "${1} cross-window duplicates"
+    ],
+    [
+      "撞号 (${X})",
+      "Duplicate (${1})"
+    ],
+    [
+      "来自任务：${X}",
+      "From task: ${1}"
+    ],
+    [
+      "已批量更新 ${X} 位客户状态",
+      "Updated status for ${1} leads"
+    ],
+    [
+      "已为 ${X} 位客户分配指纹窗口",
+      "Assigned window to ${1} leads"
+    ],
+    [
+      "已删除 ${X} 位客户",
+      "Deleted ${1} leads"
+    ],
+    [
+      "已录入客户「${X}」",
+      "Added lead “${1}”"
+    ],
+    [
+      "已在指纹窗口「${X}」打开原帖",
+      "Opened original post in window “${1}”"
+    ],
+    [
+      "已在指纹窗口「${X}」打开客户主页",
+      "Opened lead profile in window “${1}”"
     ]
   ]
 }

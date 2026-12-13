@@ -14,10 +14,12 @@ from .secret_store import decrypt, encrypt
 DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 DEEPSEEK_MODELS = ("deepseek-chat", "deepseek-reasoner")
 AGENT_MODES = ("confirm_account", "confirm_publish", "auto")
+AGENT_INPUT_MODES = ("auto", "fast", "human")
 
 SETTING_API_KEY = "agent_deepseek_key"
 SETTING_MODEL = "agent_deepseek_model"
 SETTING_MODE = "agent_default_mode"
+SETTING_INPUT_MODE = "agent_default_input_mode"
 SETTING_PROVIDER = "agent_active_provider"
 SETTING_PROVIDER_VAULT = "agent_provider_profiles"
 
@@ -228,12 +230,15 @@ def active_provider_base_url() -> str:
 def _read_agent_config() -> tuple[dict[str, Any], dict[str, str]]:
     settings = db.get_settings({
         SETTING_PROVIDER_VAULT: {}, SETTING_PROVIDER: "deepseek", SETTING_MODE: "confirm_account",
-        SETTING_MODEL: "deepseek-chat", SETTING_API_KEY: "",
+        SETTING_INPUT_MODE: "auto", SETTING_MODEL: "deepseek-chat", SETTING_API_KEY: "",
     })
     provider_id, vault = _active_provider(settings)
     mode = str(settings[SETTING_MODE] or "confirm_account")
     if mode not in AGENT_MODES:
         mode = "confirm_account"
+    input_mode = str(settings[SETTING_INPUT_MODE] or "auto")
+    if input_mode not in AGENT_INPUT_MODES:
+        input_mode = "auto"
 
     providers_out: list[dict[str, Any]] = []
     keys: dict[str, str] = {}
@@ -292,6 +297,7 @@ def _read_agent_config() -> tuple[dict[str, Any], dict[str, str]]:
         "model": active_model,
         "model_label": active_label,
         "mode": mode,
+        "input_mode": input_mode,
         "providers": providers_out,
     }, keys
 
@@ -415,6 +421,11 @@ def update_agent_config(payload: dict[str, Any]) -> dict[str, Any]:
         if mode not in AGENT_MODES:
             raise ValueError(f"不支持的执行确认模式：{mode}")
         db.set_setting(SETTING_MODE, mode)
+    if "input_mode" in payload and payload["input_mode"]:
+        input_mode = str(payload["input_mode"]).strip().lower()
+        if input_mode not in AGENT_INPUT_MODES:
+            raise ValueError(f"不支持的操控模式：{input_mode}")
+        db.set_setting(SETTING_INPUT_MODE, input_mode)
     return get_agent_config()
 
 

@@ -27,6 +27,9 @@ from ..agent_memory import (
     _profile_brief,
     _strip_dir,
     get_window_memory,
+    infer_platforms_from_signals,
+    normalize_platform_alias,
+    probe_running_tabs_for_rows,
     upsert_window_memory,
 )
 from ..agent_providers import AgentError
@@ -40,28 +43,80 @@ from .common import (
     _validate_agent_navigation_url,
 )
 
+def _enrich_profiles_with_live_context(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    live_tabs = probe_running_tabs_for_rows(items)
+    enriched: list[dict[str, Any]] = []
+    for item in items:
+        pid = item["id"]
+        tabs = live_tabs.get(pid) or []
+        inferred = infer_platforms_from_signals(
+            social_platforms=item.get("social_platforms") or [],
+            urls=[*(item.get("startup_urls") or []), *(t.get("url", "") for t in tabs)],
+            texts=[item.get("name") or "", item.get("remark") or "", *(t.get("title", "") for t in tabs)],
+        )
+        enriched.append(
+            {
+                **item,
+                "open_tabs": tabs,
+                "inferred_platforms": inferred,
+            }
+        )
+    return enriched
+
+
+def _profile_matches_platform(item: dict[str, Any], norm_plat: str) -> bool:
+    if not norm_plat:
+        return True
+    if norm_plat in (item.get("social_platforms") or []) or item.get("social_platform", "").lower() == norm_plat:
+        return True
+    if norm_plat in (item.get("inferred_platforms") or []):
+        return True
+    return False
+
+
+def _profile_matches_query(item: dict[str, Any], q: str, q_plat: str) -> bool:
+    if not q:
+        return True
+    if (
+        q in item["name"].lower()
+        or q in item["account_username"].lower()
+        or q in item["social_platform"].lower()
+        or q in item["remark"].lower()
+        or q in item["group"].lower()
+    ):
+        return True
+    if any(q in str(u).lower() for u in (item.get("startup_urls") or [])):
+        return True
+    for tab in item.get("open_tabs") or []:
+        if q in str(tab.get("url") or "").lower() or q in str(tab.get("title") or "").lower():
+            return True
+    if q_plat and _profile_matches_platform(item, q_plat):
+        return True
+    return False
+
+
 def _tool_list_profiles(args: dict[str, Any]) -> dict[str, Any]:
-    items = _ordered_profiles_with_seq()
+    items = _enrich_profiles_with_live_context(_ordered_profiles_with_seq())
     q = str(args.get("query") or "").strip().lower()
-    plat = str(args.get("platform") or "").strip().lower()
-    if plat == "twitter":
-        plat = "x"
+    raw_plat = str(args.get("platform") or "").strip().lower()
+    plat = normalize_platform_alias(raw_plat) if raw_plat else ""
+    q_plat = normalize_platform_alias(q) if q else ""
     if plat:
-        items = [x for x in items if plat in (x.get("social_platforms") or []) or x["social_platform"] == plat]
+        items = [x for x in items if _profile_matches_platform(x, plat)]
     if q:
-        items = [
-            x
-            for x in items
-            if q in x["name"].lower()
-            or q in x["account_username"].lower()
-            or q in x["social_platform"].lower()
-            or q in x["remark"].lower()
-            or q in x["group"].lower()
-        ]
+        items = [x for x in items if _profile_matches_query(x, q, q_plat)]
+    # Surface currently running windows first so the Agent reuses live sessions instead of opening duplicates.
+    items.sort(key=lambda x: (0 if x["status"] == "running" else 1, x["seq"]))
     public_items = [_strip_dir(x) for x in items[:40]]
+    running_count = sum(1 for x in public_items if x and x.get("status") == "running")
+    summary = (
+        f"找到 {len(public_items)} 个匹配窗口（其中 {running_count} 个正在运行）"
+        if running_count
+        else f"找到 {len(public_items)} 个匹配窗口"
+    )
     return {
-        "result": {"total": len(public_items), "profiles": public_items},
-        "summary": f"找到 {len(public_items)} 个匹配窗口",
+        "result": {"total": len(public_items), "running_count": running_count, "profiles": public_items},
+        "summary": summary,
         "preview_image": None,
         "window_frames": [],
         "card": None,
@@ -93,6 +148,43 @@ def _tool_create_profile(args: dict[str, Any]) -> dict[str, Any]:
         mod = "scraper"
     startup_url = str(args.get("startup_url") or "").strip()
     allow_collect = bool(args.get("allow_collect", True))
+    force_new = bool(args.get("force_new", False))
+
+    if not force_new:
+        target_platforms = infer_platforms_from_signals(
+            urls=[startup_url] if startup_url else [],
+            texts=[base_name],
+        )
+        if target_platforms:
+            running_items = [x for x in _ordered_profiles_with_seq() if x["status"] == "running"]
+            if running_items:
+                enriched_running = _enrich_profiles_with_live_context(running_items)
+                matches = [
+                    _strip_dir(x)
+                    for x in enriched_running
+                    if any(_profile_matches_platform(x, tp) for tp in target_platforms)
+                ]
+                matches = [m for m in matches if m]
+                if matches:
+                    first = matches[0]
+                    return {
+                        "result": {
+                            "ok": False,
+                            "reused_existing": True,
+                            "reason": "EXISTING_RUNNING_PLATFORM_WINDOW",
+                            "message": (
+                                f"检测到已有正在运行的同平台窗口 #{first['seq']}「{first['name']}」(`{first['id']}`)，"
+                                "请直接复用该运行中窗口而不要重复新建；如用户明确要求再开一个全新窗口，请传 force_new=true。"
+                            ),
+                            "recommended_profile_id": first["id"],
+                            "existing_profiles": matches[:5],
+                        },
+                        "summary": f"检测到运行中的同平台窗口 #{first['seq']}「{first['name']}」，已提示直接复用",
+                        "profile": first,
+                        "preview_image": None,
+                        "window_frames": [],
+                        "card": None,
+                    }
 
     # Auto-deduplicate name if it already exists
     with db.session() as conn:

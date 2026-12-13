@@ -31,6 +31,7 @@ def sales_overview(
     tier: str = "",
     stage: str = "",
     profile_id: str = "",
+    job_id: str = "",
     overdue_only: bool = False,
     rhythm: str = "",
     view: Literal["full", "inbox", "radar", "import"] = "full",
@@ -52,6 +53,7 @@ def sales_overview(
         tier=tier,
         stage=stage,
         profile_id=profile_id,
+        job_id=job_id,
         overdue_only=overdue_only,
         rhythm=rhythm,
     )
@@ -104,6 +106,47 @@ def delete_sales_lead(lead_id: str):
     return {"data": {"deleted": lead_id}}
 
 
+@router.post("/api/v1/sales-ops/leads/batch")
+def batch_sales_leads(request: Request, payload: dict[str, Any]):
+    action = str(payload.get("action") or "update").strip().lower()
+    raw_ids = payload.get("lead_ids")
+    lead_ids = [str(x).strip() for x in raw_ids if str(x).strip()] if isinstance(raw_ids, list) else []
+    auth = getattr(request.state, "auth", None)
+    if auth is not None and lead_ids:
+        pids: list[str] = []
+        for lid in lead_ids:
+            try:
+                cur_pid = str(sales_ops.get_lead(lid).get("profile_id") or "").strip()
+                if cur_pid:
+                    pids.append(cur_pid)
+            except KeyError:
+                continue
+        if pids:
+            ok_acl, acl_code, acl_msg = security.check_profile_acl(auth, list(dict.fromkeys(pids)))
+            if not ok_acl:
+                raise HTTPException(403, detail={"code": acl_code or "PROFILE_ACL_DENIED", "message": acl_msg})
+    if action == "delete":
+        try:
+            return {"data": sales_ops.batch_delete_leads(lead_ids)}
+        except ValueError as exc:
+            raise HTTPException(422, detail={"code": "INVALID_BATCH", "message": str(exc)}) from exc
+    if action != "update":
+        raise HTTPException(422, detail={"code": "INVALID_BATCH", "message": "不支持的批量操作"})
+    pid = str(payload.get("profile_id")).strip() if "profile_id" in payload and payload.get("profile_id") is not None else None
+    if pid:
+        _enforce_profile_acl(request, pid)
+    try:
+        res = sales_ops.batch_update_leads(
+            lead_ids,
+            stage=str(payload["stage"]) if "stage" in payload and payload.get("stage") else None,
+            intent_tier=str(payload["intent_tier"]) if "intent_tier" in payload and payload.get("intent_tier") else None,
+            profile_id=pid,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_BATCH", "message": str(exc)}) from exc
+    return {"data": res}
+
+
 @router.post("/api/v1/sales-ops/leads/{lead_id}/activities", status_code=201)
 def add_sales_activity(lead_id: str, request: Request, payload: dict[str, Any]):
     _enforce_profile_acl(request, str(payload.get("profile_id") or ""))
@@ -132,13 +175,14 @@ def add_sales_activity(lead_id: str, request: Request, payload: dict[str, Any]):
 def open_sales_lead_chat(lead_id: str, request: Request, payload: dict[str, Any] | None = None):
     body = payload or {}
     override_pid = str(body.get("profile_id") or "").strip()
+    target = "post" if str(body.get("target") or "").strip().lower() == "post" else "profile"
     try:
         lead = sales_ops.get_lead(lead_id)
     except KeyError as exc:
         raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
     _enforce_profile_acl(request, override_pid or str(lead.get("profile_id") or ""))
     try:
-        res = sales_ops.open_lead_chat(lead_id, override_profile_id=override_pid)
+        res = sales_ops.open_lead_chat(lead_id, override_profile_id=override_pid, target=target)
     except KeyError as exc:
         raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
     except ValueError as exc:
@@ -234,8 +278,19 @@ def import_sales_csv(
 
 
 @router.get("/api/v1/sales-ops/export-csv")
-def export_sales_csv():
-    csv_text = sales_ops.export_leads_csv()
+def export_sales_csv(
+    ids: str = "",
+    q: str = "",
+    channel: str = "",
+    tier: str = "",
+    stage: str = "",
+    profile_id: str = "",
+    job_id: str = "",
+):
+    id_list = [s.strip() for s in ids.split(",") if s.strip()] if ids else None
+    csv_text = sales_ops.export_leads_csv(
+        ids=id_list, q=q, channel=channel, tier=tier, stage=stage, profile_id=profile_id, job_id=job_id,
+    )
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     return Response(
         content=csv_text.encode("utf-8"),

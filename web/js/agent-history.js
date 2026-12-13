@@ -569,6 +569,13 @@ if ($("agentModeSelect")) {
     try { await api("/agent/config", { method: "PUT", body: JSON.stringify({ mode: agentState.mode }) }); } catch (_) {}
   };
 }
+if ($("agentInputModeSelect")) {
+  $("agentInputModeSelect").onchange = async (e) => {
+    agentState.inputMode = e.target.value;
+    syncAgentModeUI();
+    try { await api("/agent/config", { method: "PUT", body: JSON.stringify({ input_mode: agentState.inputMode }) }); } catch (_) {}
+  };
+}
 
 $("agentModelSelect").onchange = async (e) => {
   const rawVal = e.target.value;

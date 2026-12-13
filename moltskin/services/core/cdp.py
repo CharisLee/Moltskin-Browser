@@ -346,16 +346,20 @@ class CDPBrowserSession:
 
     def attach_page(self, target_id: str = "", *, activate: bool = False) -> tuple[str, dict[str, Any]]:
         target = self.resolve_page_target(target_id)
-        if activate:
-            try:
-                self.call("Target.activateTarget", {"targetId": target["target_id"]})
-            except Exception:
-                pass
         attached = self.call(
             "Target.attachToTarget",
             {"targetId": target["target_id"], "flatten": True},
         )
-        return attached["sessionId"], target
+        sid = attached["sessionId"]
+        if activate:
+            # Emulate Blink focus without Target.activateTarget, which invokes
+            # BrowserWindowCocoa::Activate() on macOS and steals OS foreground focus / un-hides
+            # the external Chromium window on every click, scroll, keypress, or navigation.
+            try:
+                self.call("Emulation.setFocusEmulationEnabled", {"enabled": True}, session_id=sid)
+            except Exception:
+                pass
+        return sid, target
 
     def eval_isolated(
         self,
@@ -1014,9 +1018,9 @@ def apply_session_cookies_and_open(
             if sid is not None:
                 session.call("Page.navigate", {"url": urls[0]}, session_id=sid)
                 for extra in urls[1:]:
-                    session.call("Target.createTarget", {"url": extra})
+                    session.call("Target.createTarget", {"url": extra, "background": True})
             else:
                 for u in urls:
-                    session.call("Target.createTarget", {"url": u})
+                    session.call("Target.createTarget", {"url": u, "background": True})
     return len(params)
 

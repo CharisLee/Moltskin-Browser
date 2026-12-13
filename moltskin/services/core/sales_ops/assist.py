@@ -53,8 +53,13 @@ def _safe_http_url(url: str) -> str:
     return clean
 
 
-def open_lead_chat(lead_id: str, *, override_profile_id: str = "") -> dict[str, Any]:
-    """Open or focus the lead's bound fingerprint browser window and navigate directly to the chat URL."""
+def open_lead_chat(
+    lead_id: str,
+    *,
+    override_profile_id: str = "",
+    target: str = "profile",
+) -> dict[str, Any]:
+    """Open or focus the lead's bound fingerprint browser window and navigate to the post or profile URL."""
     lead = store.get_lead(lead_id)
     pid = (override_profile_id or lead.get("profile_id") or "").strip()
     if not pid:
@@ -65,11 +70,13 @@ def open_lead_chat(lead_id: str, *, override_profile_id: str = "") -> dict[str, 
     if row is None:
         raise KeyError("绑定的指纹窗口不存在")
 
-    target_url = (
+    post_url = _safe_http_url(lead.get("discovery_post_url", "")) or _safe_http_url(lead.get("source_ref", ""))
+    profile_target = (
         _safe_http_url(lead.get("conversation_url", ""))
         or _safe_http_url(lead.get("profile_url", ""))
         or _CHANNEL_DEFAULT_URLS.get(lead.get("channel", ""), "")
     )
+    target_url = (post_url or profile_target) if target == "post" else (profile_target or post_url)
     launched_now = False
     if row["status"] != "running":
         launcher.launch(pid)
@@ -103,13 +110,14 @@ def open_lead_chat(lead_id: str, *, override_profile_id: str = "") -> dict[str, 
     except Exception:  # noqa: BLE001
         pass
 
+    action_label = "原帖" if target == "post" else "会话"
     store.add_activity(
         lead_id,
         kind="window_open",
         direction="internal",
-        content=f"已通过指纹窗口「{row['name']}」打开会话：{target_url or '当前窗口页'}",
+        content=f"已通过指纹窗口「{row['name']}」打开{action_label}：{target_url or '当前窗口页'}",
         profile_id=pid,
-        meta={"launched_now": launched_now, "url": target_url},
+        meta={"launched_now": launched_now, "url": target_url, "target": target},
     )
     return {
         "lead_id": lead_id,
@@ -117,6 +125,7 @@ def open_lead_chat(lead_id: str, *, override_profile_id: str = "") -> dict[str, 
         "profile_name": str(row["name"]),
         "launched_now": launched_now,
         "url": target_url,
+        "target": target,
         "navigation": nav_result,
     }
 

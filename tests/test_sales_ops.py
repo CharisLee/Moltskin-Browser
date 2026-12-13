@@ -812,3 +812,94 @@ def test_sales_overview_views_load_only_requested_sections(data_dir, monkeypatch
         monkeypatch.setattr(sales_ops, "radar_page", unexpected)
         monkeypatch.setattr(sales_ops, "list_radar_candidates", unexpected)
         assert client.get(endpoint + "?view=import").json()["data"] == {"scraper_jobs": full["scraper_jobs"]}
+
+
+def test_sales_discovery_provenance_batch_actions_and_post_target(data_dir, monkeypatch):
+    import time
+    from moltskin.services.core import cdp, window_manager
+
+    db.init_db()
+    headers = {"Authorization": f"Bearer {security.get_token()}"}
+    with TestClient(app, headers=headers) as client:
+        p1 = client.post("/api/v1/profiles", json={"name": "TikTok Sales", "modules": ["sales"]}).json()["data"]
+        p2 = client.post("/api/v1/profiles", json={"name": "LinkedIn Sales", "modules": ["sales"]}).json()["data"]
+
+        # Create a Lead Discovery job so leads carry structured provenance.
+        r_job = client.post("/api/v1/sales-ops/comments/jobs", json={
+            "name": "轴承买家开发",
+            "brief": "找需要工业轴承的采购商",
+            "mode": "local",
+            "sources": [{
+                "kind": "import",
+                "channel": "tiktok",
+                "url": "https://www.tiktok.com/@buyer_shop/video/7660425104553355543",
+                "content": "@buyer_shop | 这款轴承 500 套怎么卖？ #bearing #workshop",
+            }],
+        })
+        assert r_job.status_code == 200, r_job.text
+        job = r_job.json()["data"]
+        for _ in range(60):
+            cur = client.get(f"/api/v1/sales-ops/comments/jobs/{job['id']}").json()["data"]
+            if cur["status"] == "completed":
+                break
+            time.sleep(0.05)
+
+        manual = sales_ops.create_lead({"name": "Manual Buyer", "stage": "to_contact", "profile_id": p1["id"]})
+
+        ov = client.get("/api/v1/sales-ops/overview?view=inbox").json()["data"]
+        assert len(ov["discovery_jobs"]) == 1
+        assert ov["discovery_jobs"][0]["id"] == job["id"]
+        assert ov["discovery_jobs"][0]["name"] == "轴承买家开发"
+
+        # Filter by discovery job_id
+        by_job = client.get(f"/api/v1/sales-ops/overview?view=inbox&job_id={job['id']}").json()["data"]
+        assert len(by_job["items"]) == 1
+        disc_lead = by_job["items"][0]
+        assert disc_lead["name"] == "@buyer_shop"
+        assert disc_lead["discovery_job_id"] == job["id"]
+        assert disc_lead["discovery_job_name"] == "轴承买家开发"
+        assert disc_lead["discovery_post_url"] == "https://www.tiktok.com/@buyer_shop/video/7660425104553355543"
+        assert "\n\n" not in disc_lead["discovery_excerpt"]
+
+        # Batch update stage + assign window
+        r_upd = client.post("/api/v1/sales-ops/leads/batch", json={
+            "action": "update",
+            "lead_ids": [disc_lead["id"], manual["id"]],
+            "stage": "quoted",
+            "profile_id": p2["id"],
+        })
+        assert r_upd.status_code == 200 and r_upd.json()["data"]["updated"] == 2
+        refreshed = client.get(f"/api/v1/sales-ops/leads/{disc_lead['id']}").json()["data"]
+        assert refreshed["stage"] == "quoted" and refreshed["profile_id"] == p2["id"]
+
+        # Filtered CSV export includes only selected ID and discovery columns
+        r_csv = client.get(f"/api/v1/sales-ops/export-csv?ids={disc_lead['id']}")
+        assert r_csv.status_code == 200
+        csv_text = r_csv.content.decode("utf-8-sig")
+        assert "@buyer_shop" in csv_text and "Manual Buyer" not in csv_text
+        assert "轴承买家开发" in csv_text and "7660425104553355543" in csv_text
+
+        # open-chat target="post" navigates to the original post URL; target="profile" opens profile URL
+        opened_urls = []
+        with db.session() as conn:
+            conn.execute("UPDATE profiles SET status='running' WHERE id=?", (p2["id"],))
+        monkeypatch.setattr(cdp, "list_pages", lambda _dir: [])
+        monkeypatch.setattr(cdp, "new_page", lambda _dir, url, background=False: opened_urls.append(url) or {"target_id": "t1"})
+        monkeypatch.setattr(window_manager, "bring_profile_to_front", lambda _dir: None)
+
+        r_post = client.post(f"/api/v1/sales-ops/leads/{disc_lead['id']}/open-chat", json={"target": "post"})
+        assert r_post.status_code == 200
+        assert r_post.json()["data"]["url"] == "https://www.tiktok.com/@buyer_shop/video/7660425104553355543"
+        r_prof = client.post(f"/api/v1/sales-ops/leads/{disc_lead['id']}/open-chat", json={"target": "profile"})
+        assert r_prof.status_code == 200
+        assert r_prof.json()["data"]["url"] == "https://www.tiktok.com/@buyer_shop"
+        assert opened_urls == [
+            "https://www.tiktok.com/@buyer_shop/video/7660425104553355543",
+            "https://www.tiktok.com/@buyer_shop",
+        ]
+
+        # Batch delete removes selected lead cleanly
+        r_del = client.post("/api/v1/sales-ops/leads/batch", json={"action": "delete", "lead_ids": [manual["id"]]})
+        assert r_del.status_code == 200 and r_del.json()["data"]["deleted"] == 1
+        assert len(client.get("/api/v1/sales-ops/overview?view=inbox").json()["data"]["items"]) == 1
+

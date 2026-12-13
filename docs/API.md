@@ -607,7 +607,11 @@ Collection depends on rendered pages. Login prompts and missing or changed comme
 | `radar` | `radar_presets`, up to 120 pending `radar_candidates` and the total pending count in `summary.radar_pending` |
 | `import` | `scraper_jobs` for the collection import dialog |
 
-Lead filters apply to `full` and `inbox`. The pending count includes candidates beyond the first 120. An unsupported view returns HTTP 422. `GET /sales-ops/leads/{lead_id}` adds up to 80 recent activities to the lead fields.
+Lead filters (`q`, `channel`, `tier`, `stage`, `profile_id`, `job_id`) apply to `full` and `inbox`. Each lead includes Lead Discovery provenance fields (`discovery_job_id`, `discovery_job_name`, `discovery_item_type`, `discovery_intent`, `discovery_reason`, `discovery_excerpt`, `discovery_post_url`), and the response includes `discovery_jobs` for task filtering. The pending count includes candidates beyond the first 120. An unsupported view returns HTTP 422. `GET /sales-ops/leads/{lead_id}` adds up to 80 recent activities to the lead fields.
+
+`POST /sales-ops/leads/{lead_id}/open-chat` accepts optional `profile_id` and `target` (`"profile"` default, or `"post"` to open the lead's original post/comment URL) and brings the real bound fingerprint browser window to front.
+
+`POST /sales-ops/leads/batch` performs batch table actions (`{"action": "update", "lead_ids": [...], "stage": "...", "intent_tier": "...", "profile_id": "..."}` or `{"action": "delete", "lead_ids": [...]}`), enforcing profile ACLs on affected leads.
 
 ### Reviewing a conversation
 
@@ -617,7 +621,7 @@ After reviewing the source and customer, save selected text with `POST /sales-op
 
 ### CSV transfer
 
-`GET /sales-ops/export-csv` exports customer fields, currency, follower and contact counts, follow-up date, and latest contact, inbound and outbound timestamps. `POST /sales-ops/import-csv` accepts a multipart `file` up to 5 MiB and an optional destination `profile_id`. Imported leads receive new IDs. The exported profile name is informational. Use an explicit destination profile to bind the leads. The file does not contain the full activity timeline.
+`GET /sales-ops/export-csv` exports customer fields (including discovery task name, original post URL, and screening reason), currency, follower and contact counts, follow-up date, and latest contact, inbound and outbound timestamps; it accepts optional filter query params (`ids`, `q`, `channel`, `tier`, `stage`, `profile_id`, `job_id`). `POST /sales-ops/import-csv` accepts a multipart `file` up to 5 MiB and an optional destination `profile_id`. Imported leads receive new IDs. The exported profile name is informational. Use an explicit destination profile to bind the leads. The file does not contain the full activity timeline.
 
 Each import processes up to 3,000 data rows. The result reports `total`, `created`, `skipped_duplicate`, `skipped_empty`, `invalid`, `invalid_lines` (first ten invalid line numbers) and `remaining` rows beyond the limit. `similar_phone` counts imported rows that share a phone suffix with an existing contact. Full digits including the country code determine a telephone match. Use ISO 8601 dates and a decimal point for amounts.
 

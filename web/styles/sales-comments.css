@@ -171,49 +171,90 @@
   flex-wrap: wrap;
 }
 
-/* Three-step flow: setup -> live war room -> leads & first contact */
-.cm-flow { display: flex; align-items: center; gap: 6px; margin-bottom: 12px; min-width: 0; }
-.cm-flow-step {
-  flex: 1 1 0;
-  min-width: 0;
+/* Persistent multi-task switcher bar (switch freely between New Task & parallel/recent tasks) */
+.cm-taskbar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding: 4px;
+  border: 1px solid var(--border);
   border-radius: var(--r-md);
-  border: 1px solid var(--border);
   background: var(--panel);
-  color: var(--muted);
-  text-align: start;
-  cursor: pointer;
-  transition: border-color .12s, background .12s;
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
-.cm-flow-step:hover { border-color: var(--accent-border); }
-.cm-flow-step b {
+.cm-taskbar[hidden] { display: none; }
+.cm-task-tab {
   flex: none;
-  width: 22px;
-  height: 22px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  font-size: 11.5px;
-  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
   color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .12s, color .12s, border-color .12s;
+}
+.cm-task-tab:hover { background: var(--panel-2); color: var(--text); }
+.cm-task-tab[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  border-color: var(--accent-border);
+  font-weight: 600;
+}
+.cm-task-tab-new {
+  color: var(--text);
+  border-color: var(--border);
   background: var(--panel-2);
-  border: 1px solid var(--border);
 }
-.cm-flow-step > span { display: flex; flex-direction: column; min-width: 0; }
-.cm-flow-step strong { font-size: 12.5px; font-weight: 600; color: var(--text); white-space: nowrap; }
-.cm-flow-step small { font-size: 11px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cm-flow-step[data-state="active"] { border-color: var(--accent-border); background: var(--accent-soft); }
-.cm-flow-step[data-state="active"] b { background: var(--accent); border-color: var(--accent); color: #fff; }
-.cm-flow-step[data-state="done"] b {
-  color: var(--ok);
-  background: color-mix(in srgb, var(--ok) 10%, var(--panel));
-  border-color: color-mix(in srgb, var(--ok) 32%, var(--border));
+.cm-task-tab-new .i { width: 13px; height: 13px; }
+.cm-task-tab-sep {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  background: var(--border);
+  margin-inline: 2px;
 }
-.cm-flow-step[data-state="ready"] b { color: var(--accent-strong); border-color: var(--accent-border); }
-.cm-flow-link { flex: 0 0 14px; height: 1px; background: var(--border); }
+.cm-task-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dim);
+}
+.cm-task-dot[data-status="running"] {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent);
+}
+.cm-task-dot[data-status="completed"] { background: var(--ok); }
+.cm-task-dot[data-status="paused"] { background: var(--warn); }
+.cm-task-dot[data-status="failed"] { background: var(--err); }
+.cm-task-name-txt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cm-task-meta {
+  flex: none;
+  font-size: 10.5px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--raised);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.cm-task-tab[aria-pressed="true"] .cm-task-meta {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent-strong);
+}
 
 /* Search plan: each AI query and how far its posts have been read */
 .cm-plan { border: 1px solid var(--border); border-radius: var(--r-md); overflow: hidden; min-width: 0; }
@@ -599,9 +640,9 @@
 .cm-caption {
   position: absolute;
   inset: auto 0 0;
-  padding: 18px 10px 7px;
-  background: linear-gradient(transparent, rgb(0 0 0 / 74%));
-  color: #fff;
+  padding: 6px 10px;
+  background: rgb(15 23 42 / 82%);
+  color: #f8fafc;
   font-size: 11.5px;
   line-height: 1.4;
   text-align: start;
@@ -1007,8 +1048,6 @@
   .cm-fstep:nth-child(odd) { border-inline-start: none; }
   .cm-fstep:nth-child(n+3) { border-top: 1px solid var(--border-soft); }
   .cm-fstep::before { display: none; }
-  .cm-flow-step { padding: 7px 9px; gap: 7px; }
-  .cm-flow-step small, .cm-flow-link { display: none; }
   .cm-plan-row { grid-template-columns: 18px 14px minmax(0, 1fr) 50px; row-gap: 2px; }
   .cm-plan-win, .cm-plan-detail { grid-column: 3 / -1; }
   .cm-tools { padding: 10px 12px; }
