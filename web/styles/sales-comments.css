@@ -368,7 +368,7 @@
 .cm-status { font-weight: 500; }
 .cm-progress:is([data-status="running"], [data-status="completed"]) .cm-status { color: var(--ok); }
 .cm-progress[data-status="failed"] .cm-status, .cm-why { color: var(--err); }
-.cm-why { grid-column: 2 / -1; overflow-wrap: anywhere; }
+.cm-why { grid-column: 2 / -1; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 
 /* Monochrome telemetry strip matching .quota in layout.css */
 .cm-metrics {

@@ -36,6 +36,15 @@
     if (/youtube|油管|\byt\b/.test(hay)) return "youtube";
     return "tiktok";
   }
+  function discoveryTier(p) {
+    const hay = `${p.name || ""} ${p.group_name || ""} ${p.notes || ""} ${(p.tags || []).join(" ")}`.toLowerCase();
+    if (/tiktok|douyin|抖音|linkedin|领英|instagram|youtube|油管/.test(hay)) return 0;
+    if (p.group_id === "grp_preset_ai_web" ||
+        /deepseek|perplexity|grok|chatgpt|claude|gemini|gmail|邮箱|接码|amazon|shopify|shopee|poco|静默巡检|cli-hn|cli-bilibili|cli-amazon|cli-xhs|discord|telegram|reddit|pinterest|facebook|^x\s*·/.test(hay)) {
+      return 2;
+    }
+    return 1;
+  }
   const options = choices => Object.entries(choices)
     .map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join("");
   const post = (url, data = {}) => api(url, { method: "POST", body: JSON.stringify(data) });
@@ -55,6 +64,18 @@
       .toSorted((a, b) => profileSeq(a.id) - profileSeq(b.id));
   }
 
+  function sortedDiscoveryProfiles() {
+    return eligibleProfiles().toSorted((a, b) => {
+      const td = discoveryTier(a) - discoveryTier(b);
+      if (td !== 0) return td;
+      const pd = Number(Boolean(b.proxy_id)) - Number(Boolean(a.proxy_id));
+      if (pd !== 0) return pd;
+      const rd = Number(b.status === "running") - Number(a.status === "running");
+      if (rd !== 0) return rd;
+      return profileSeq(a.id) - profileSeq(b.id);
+    });
+  }
+
   function updateSelectedWinSummary(profiles) {
     const count = selectedWindows.size;
     const total = profiles.length;
@@ -70,14 +91,17 @@
   function renderAutoWindows() {
     const box = $("cmAutoWindows");
     if (!box) return;
-    const profiles = eligibleProfiles();
+    const profiles = sortedDiscoveryProfiles();
     for (const id of [...selectedWindows.keys()]) {
       if (!profiles.some(p => p.id === id)) selectedWindows.delete(id);
     }
     if (!autoSelectionInit && !selectedWindows.size && profiles.length) {
-      const running = profiles.filter(p => p.status === "running");
-      const defaults = (running.length ? running : profiles).slice(0, Math.min(3, maxParallel));
-      for (const p of defaults) selectedWindows.set(p.id, inferPlatform(p));
+      const tier0 = profiles.filter(p => discoveryTier(p) === 0);
+      const tier1 = profiles.filter(p => discoveryTier(p) === 1);
+      const pool = tier0.length ? tier0 : tier1;
+      for (const p of pool.slice(0, Math.min(3, maxParallel))) {
+        selectedWindows.set(p.id, inferPlatform(p));
+      }
       autoSelectionInit = true;
     }
     if (!profiles.length) {
@@ -90,13 +114,14 @@
     }
     box.innerHTML = profiles.map(p => {
       const checked = selectedWindows.has(p.id);
-      const ch = selectedWindows.get(p.id) || inferPlatform(p);
       const running = p.status === "running";
+      const hasProxy = Boolean(p.proxy_id);
+      const stateText = running ? (hasProxy ? "运行中 · 已绑代理" : "运行中") : (hasProxy ? "未启动 · 已绑代理" : "未启动");
       return `<div class="cm-win-card" data-win-id="${esc(p.id)}" data-selected="${checked}">
         <input type="checkbox" aria-label="${esc(profileName(p.id))}" ${checked ? "checked" : ""}>
         <div class="cm-win-info">
           <span class="cm-win-name" title="${esc(profileName(p.id))}" translate="no">${esc(profileName(p.id))}</span>
-          <span class="cm-win-state" data-running="${running}">${running ? "运行中" : "未启动"}</span>
+          <span class="cm-win-state" data-running="${running}">${stateText}</span>
         </div>
         <select class="select cm-win-platform" aria-label="${esc(profileName(p.id))} 目标平台">${options(names)}</select>
       </div>`;
@@ -318,13 +343,15 @@
     if (selectedWindows.has(pid)) selectedWindows.set(pid, sel.value);
   };
   $("cmSelectAllWin").onclick = () => {
-    const profiles = eligibleProfiles();
+    const profiles = sortedDiscoveryProfiles();
     const limit = Math.min(maxParallel, profiles.length);
     if (selectedWindows.size >= limit) {
       selectedWindows.clear();
     } else {
       selectedWindows.clear();
-      for (const p of profiles.slice(0, limit)) {
+      const nonOther = profiles.filter(p => discoveryTier(p) < 2);
+      const pool = nonOther.length ? nonOther : profiles;
+      for (const p of pool.slice(0, limit)) {
         const card = $("cmAutoWindows").querySelector(`[data-win-id="${CSS.escape(p.id)}"]`);
         const ch = card?.querySelector(".cm-win-platform")?.value || inferPlatform(p);
         selectedWindows.set(p.id, ch);
@@ -460,10 +487,30 @@
         ${s.profile_id ? line(profileName(s.profile_id)) : `<span>${s.kind === "scraper" ? "已有记录" : "本地导入"}</span>`}
         <progress max="100" value="${progress}" aria-label="${esc(title)}"></progress>
         <span class="cm-count">${count}</span><span class="cm-status">${desc}</span>
-        ${s.error ? `<span class="cm-why">${esc(s.error)} ${link(s.url, "查看来源")}</span>` : ""}
+        ${s.error ? `<span class="cm-why"><span>${esc(s.error)}</span>${s.profile_id ? `<button type="button" class="cm-link-btn cm-open-win" data-cm-open-win="${esc(s.profile_id)}" data-cm-open-url="${esc(s.url || "")}">${icon("window")}<span>打开窗口登录</span></button>` : ""}${link(s.url, "查看来源")}</span>` : ""}
       </div>`;
     }).join(""));
   }
+  $("cmProgress").onclick = async e => {
+    const btn = e.target.closest(".cm-open-win");
+    if (!btn || btn.disabled) return;
+    const pid = btn.dataset.cmOpenWin;
+    const url = btn.dataset.cmOpenUrl || "";
+    btn.disabled = true;
+    try {
+      await api(`/profiles/${encodeURIComponent(pid)}/launch`, { method: "POST", body: JSON.stringify({ background: false }) });
+      if (/^https:\/\//i.test(url)) {
+        try {
+          await api(`/profiles/${encodeURIComponent(pid)}/pages`, { method: "POST", body: JSON.stringify({ url }) });
+        } catch (_) {}
+      }
+      toast("已唤起窗口，登录或完成验证后点「重试失败来源」即可继续");
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      btn.disabled = false;
+    }
+  };
   $("cmToggleSources").onclick = () => {
     sourceChoice = $("cmProgress").hidden;
     renderSources();

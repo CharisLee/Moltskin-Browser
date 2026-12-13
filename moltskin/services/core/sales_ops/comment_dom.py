@@ -10,6 +10,10 @@ _READ = r"""
 ({platform, discover, advance, first, limit, hosts, expected, include_author, include_comments}) => {
   const url = location.href;
   const out = {url, title: '', items: [], links: [], post_author: null, ready: document.readyState !== 'loading'};
+  if (location.protocol === 'chrome-error:' || document.querySelector('#main-frame-error,.error-code')) {
+    out.net_error = (document.querySelector('.error-code')?.innerText || 'ERR_CONNECTION_FAILED').trim().slice(0, 64);
+    return out;
+  }
   if (location.protocol !== 'https:' || !hosts.includes(location.hostname)) return out;
   // Before any scroll or expansion, ensure the tab is still showing this work.
   if (advance && expected) {
@@ -19,14 +23,20 @@ _READ = r"""
       advance = false;
     }
   }
-  if (/^\/(?:login|authwall|checkpoint|accounts\/login|challenge|captcha|verify)(?:\/|$)/.test(location.pathname)
-      || document.querySelector('iframe[src*="captcha" i],#captcha-verify-container,[data-e2e="captcha"]')) {
+  const visible = e => e && e.getClientRects().length && getComputedStyle(e).visibility === 'visible' &&
+    !e.closest('[hidden],[aria-hidden="true"]');
+  if (/^\/(?:checkpoint|challenge|captcha|verify)(?:\/|$)/i.test(location.pathname)
+      || [...document.querySelectorAll('iframe[src*="captcha" i],#captcha-verify-container,[data-e2e="captcha"],#tiktok-verify-ele,.captcha_verify_container,.secsdk-captcha-wrapper')].some(visible)) {
     out.blocked = true;
+    out.captcha_required = true;
+    return out;
+  }
+  if (/^\/(?:login|uas\/login|authwall|accounts\/login|signin|signup|i\/flow\/login|login\.php)(?:\/|$)/i.test(location.pathname)) {
+    out.blocked = true;
+    out.login_required = true;
     return out;
   }
   const txt = e => (e?.innerText || e?.textContent || '').trim();
-  const visible = e => e && e.getClientRects().length && getComputedStyle(e).visibility === 'visible' &&
-    !e.closest('[hidden],[aria-hidden="true"]');
   const href = e => e?.href || '';
   const pick = (root, selector) => [...root.querySelectorAll(selector)].find(visible);
   const scroll = el => {
@@ -72,6 +82,12 @@ _READ = r"""
         const urn = (block.dataset.urn || block.dataset.id || '').match(/^urn:li:activity:\d+$/);
         if (urn && visible(block)) add('https://www.linkedin.com/feed/update/' + urn[0] + '/', txt(block));
       }
+    }
+    if (!out.links.length && out.ready &&
+        [...document.querySelectorAll('#login-modal,[data-e2e="login-modal"],.authwall-join-form,form.login__form,form#loginForm,#login-pannel')].some(visible)) {
+      out.blocked = true;
+      out.login_required = true;
+      return out;
     }
     if (out.links.length < limit) scroll(document.querySelector(selectors[platform]));
     return out;

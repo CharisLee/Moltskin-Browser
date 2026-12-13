@@ -227,8 +227,9 @@ def test_sales_comments_review_drafts_follow_their_rows(panel):
 
 
 def test_sales_comments_ai_auto_multi_window_and_post_author_filter(panel):
-    # Create two browser profiles and verify default AI auto mode selects windows with inferred platforms.
+    # Create AI + social browser profiles; verify AI windows are NEVER auto-checked while social windows come first.
     panel.evaluate("""(async () => {
+        await api('/profiles', { method: 'POST', body: JSON.stringify({ name: 'DeepSeek · 对话稳定窗' }) });
         await api('/profiles', { method: 'POST', body: JSON.stringify({ name: 'TikTok 轴承拓客' }) });
         await api('/profiles', { method: 'POST', body: JSON.stringify({ name: '抖音 工业维修号' }) });
     })()""")
@@ -237,7 +238,10 @@ def test_sales_comments_ai_auto_multi_window_and_post_author_filter(panel):
     expect(panel.locator("#cmStart")).to_be_visible()
     expect(panel.locator('[data-cm-entry="auto"]')).to_have_attribute("aria-pressed", "true")
     cards = panel.locator("#cmAutoWindows .cm-win-card")
-    expect(cards).to_have_count(2)
+    expect(cards).to_have_count(3)
+    expect(cards.nth(0)).to_have_attribute("data-selected", "true")
+    expect(cards.nth(1)).to_have_attribute("data-selected", "true")
+    expect(cards.nth(2)).to_have_attribute("data-selected", "false")
     expect(cards.nth(0).locator(".cm-win-platform")).to_have_value("tiktok")
     expect(cards.nth(1).locator(".cm-win-platform")).to_have_value("douyin")
     panel.fill("#cmBrief", "给我找一下需要轴承的商家")

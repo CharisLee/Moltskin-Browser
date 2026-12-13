@@ -23,6 +23,8 @@ PACE_CONFIG = {
 def _keyword_url(channel: str, query: str) -> str:
     if channel == "douyin":
         return "https://www.douyin.com/search/" + quote(query, safe="")
+    if channel == "youtube":
+        return "https://www.youtube.com/results?search_query=" + quote(query, safe="")
     return radar.build_platform_radar_url(channel, "keyword_comments", keywords=query)
 
 
@@ -257,7 +259,12 @@ def _matches(spec, current):
         return False
     if spec["kind"] == "keyword":
         now, expected = urlsplit(current), urlsplit(spec["url"])
-        if unquote(now.path).rstrip("/") != unquote(expected.path).rstrip("/"):
+        now_path = unquote(now.path).rstrip("/")
+        exp_path = unquote(expected.path).rstrip("/")
+        same_path = now_path == exp_path or (
+            spec["channel"] == "tiktok" and {now_path, exp_path}.issubset({"/search", "/search/video"})
+        )
+        if not same_path:
             return False
         query = parse_qs(now.query)
         return all(query.get(k) == v for k, v in parse_qs(expected.query).items() if k in ("q", "keywords", "search_query"))
@@ -279,7 +286,7 @@ def _snapshot(path, tid, spec, limit, owned, stopped):
     include_comments = scope != "authors"
     found = {}
     author_captured = False
-    title, first, idle = "", True, 0
+    title, first, idle, blank_rounds = "", True, 0, 0
     rounds = (3 if (owned and not discover and not include_comments) else pace["rounds"]) if owned else 1
     for _ in range(rounds):
         if stopped():
@@ -298,10 +305,19 @@ def _snapshot(path, tid, spec, limit, owned, stopped):
         if result.get("target_id") != tid:
             raise ValueError("所选标签页已变更，请重新选择")
         snap = result.get("result") or {}
+        if snap.get("net_error"):
+            raise ValueError("无法连接目标平台，请检查该窗口的代理 IP 或网络设置")
+        if snap.get("captcha_required"):
+            raise ValueError("平台触发人机验证，请打开该窗口完成验证后重试")
+        if snap.get("login_required"):
+            raise ValueError("该窗口尚未登录目标平台，请打开窗口登录后重试")
         if snap.get("blocked"):
             raise ValueError("平台要求登录或验证，请在所选窗口手动完成后重试")
         current = data.post_url(snap.get("url"))
         if not current and owned and first:
+            blank_rounds += 1
+            if blank_rounds >= 16:
+                raise ValueError("目标页面加载超时，请检查该窗口代理网络是否通畅")
             time.sleep(0.35)
             continue
         if not _matches(spec, current):

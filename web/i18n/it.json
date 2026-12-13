@@ -5125,7 +5125,11 @@
     "选择开发方式": "Scegli modalità di ricerca",
     "选择执行找客的浏览器窗口": "Seleziona le finestre del browser per la ricerca",
     "高级设置（任务名称与自定义搜索词）": "Avanzate (nome attività e termini personalizzati)",
-    "默认使用产品与目标客户描述": "Usa di default la descrizione di prodotto e target"
+    "默认使用产品与目标客户描述": "Usa di default la descrizione di prodotto e target",
+    "打开窗口登录": "Apri finestra per accedere",
+    "运行中 · 已绑代理": "Attivo · Proxy associato",
+    "未启动 · 已绑代理": "Fermo · Proxy associato",
+    "已唤起窗口，登录或完成验证后点「重试失败来源」即可继续": "Finestra aperta. Accedi o completa la verifica, poi riprova."
   },
   "tpl": [
     [

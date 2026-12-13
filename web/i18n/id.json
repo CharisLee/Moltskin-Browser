@@ -5125,7 +5125,11 @@
     "选择开发方式": "Pilih mode pencarian",
     "选择执行找客的浏览器窗口": "Pilih jendela browser untuk pencarian",
     "高级设置（任务名称与自定义搜索词）": "Lanjutan (nama tugas & kata kunci khusus)",
-    "默认使用产品与目标客户描述": "Default menggunakan deskripsi produk & target pelanggan"
+    "默认使用产品与目标客户描述": "Default menggunakan deskripsi produk & target pelanggan",
+    "打开窗口登录": "Buka jendela untuk masuk",
+    "运行中 · 已绑代理": "Aktif · Proxy terhubung",
+    "未启动 · 已绑代理": "Belum berjalan · Proxy terhubung",
+    "已唤起窗口，登录或完成验证后点「重试失败来源」即可继续": "Jendela dibuka. Masuk atau selesaikan verifikasi lalu klik coba lagi."
   },
   "tpl": [
     [

@@ -5125,7 +5125,11 @@
     "选择开发方式": "Escolher modo de prospecção",
     "选择执行找客的浏览器窗口": "Selecione janelas do navegador para prospecção",
     "高级设置（任务名称与自定义搜索词）": "Avançado (nome da tarefa e termos próprios)",
-    "默认使用产品与目标客户描述": "Usa por padrão a descrição do produto e cliente-alvo"
+    "默认使用产品与目标客户描述": "Usa por padrão a descrição do produto e cliente-alvo",
+    "打开窗口登录": "Abrir janela para entrar",
+    "运行中 · 已绑代理": "Em execução · Proxy ativo",
+    "未启动 · 已绑代理": "Parado · Proxy ativo",
+    "已唤起窗口，登录或完成验证后点「重试失败来源」即可继续": "Janela aberta. Faça login ou verificação e clique em Tentar novamente."
   },
   "tpl": [
     [

@@ -751,3 +751,22 @@ def test_post_author_dom_extraction_and_authors_only_scope(client, monkeypatch):
     )
     assert len(eval_calls) == 1
     assert len(rows) == 1 and rows[0]["item_type"] == "post_author" and rows[0]["name"] == "CNC Machine Shop"
+
+
+@pytest.mark.parametrize(("snap_payload", "expected_msg"), [
+    ({"url": "chrome-error://chromewebdata/", "net_error": "ERR_CONNECTION_TIMED_OUT"}, "代理 IP 或网络"),
+    ({"url": "https://www.linkedin.com/uas/login", "blocked": True, "login_required": True}, "尚未登录"),
+    ({"url": "https://www.tiktok.com/search/video?q=bearing", "blocked": True, "captcha_required": True}, "人机验证"),
+])
+def test_specific_diagnostics_for_network_login_and_captcha(client, monkeypatch, snap_payload, expected_msg):
+    pid = profile(client, "诊断窗口")
+    with db.session() as conn:
+        conn.execute("UPDATE profiles SET status='running' WHERE id=?", (pid,))
+    monkeypatch.setattr(sources.cdp, "new_page", lambda *a, **kw: {"target_id": "t_diag"})
+    monkeypatch.setattr(sources.cdp, "list_pages", lambda *a, **kw: [])
+    monkeypatch.setattr(sources.cdp, "evaluate", lambda *a, **kw: {"target_id": "t_diag", "result": snap_payload})
+    spec = {"kind": "keyword", "profile_id": pid, "channel": "tiktok", "url": "https://www.tiktok.com/search/video?q=bearing", "pace": "fast"}
+    with pytest.raises(ValueError, match=expected_msg):
+        sources.collect(spec, 5, lambda: False)
+    assert sources._keyword_url("youtube", "bearing supplier") == "https://www.youtube.com/results?search_query=bearing%20supplier"
+    assert sources._matches(spec, "https://www.tiktok.com/search?q=bearing")
