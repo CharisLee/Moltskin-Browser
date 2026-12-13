@@ -5129,7 +5129,16 @@
     "打开窗口登录": "Giriş için pencereyi aç",
     "运行中 · 已绑代理": "Çalışıyor · Proxy bağlı",
     "未启动 · 已绑代理": "Durduruldu · Proxy bağlı",
-    "已唤起窗口，登录或完成验证后点「重试失败来源」即可继续": "Pencere açıldı. Giriş veya doğrulama sonrası başarısızları yeniden deneyin."
+    "已唤起窗口，登录或完成验证后点「重试失败来源」即可继续": "Pencere açıldı. Giriş veya doğrulama sonrası başarısızları yeniden deneyin.",
+    "销售与获客": "Satış ve Müşteri",
+    "客户开发、多窗找客与线索跟进": "Çok pencereli müşteri bulma ve aday takibi",
+    "显示全部窗口": "Tüm pencereleri göster",
+    "仅看销售与获客": "Yalnızca Satış ve Müşteri",
+    "创建获客窗口": "Müşteri bulma penceresi oluştur",
+    "临时显示全部窗口": "Geçici olarak tümünü göster",
+    "暂无「销售与获客」窗口": "Satış ve Müşteri penceresi yok",
+    "默认仅显示在基础环境中勾选了「销售与获客」模块的窗口；勾选几个窗口就同时派几个窗口搜索刷帖。": "Varsayılan olarak yalnızca Satış ve Müşteri modülü seçili pencereler gösterilir; seçilenler paralel çalışır.",
+    "还没有勾选「销售与获客」模块的窗口。在基础环境新建或编辑窗口时勾选「销售与获客」，即可显示在这里。": "Henüz Satış ve Müşteri modülü seçili pencere yok. Buradan yeni oluşturun veya mevcut bir pencereyi düzenleyin."
   },
   "tpl": [
     [
@@ -6883,6 +6892,10 @@
     [
       "单个任务最多 ${X} 个来源",
       "Görev başına en fazla ${1} kaynak"
+    ],
+    [
+      "显示全部窗口 (${X})",
+      "Tümünü göster (${1})"
     ]
   ]
 }

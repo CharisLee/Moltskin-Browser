@@ -5129,7 +5129,16 @@
     "打开窗口登录": "Mở cửa sổ đăng nhập",
     "运行中 · 已绑代理": "Đang chạy · Đã gắn proxy",
     "未启动 · 已绑代理": "Chưa chạy · Đã gắn proxy",
-    "已唤起窗口，登录或完成验证后点「重试失败来源」即可继续": "Đã mở cửa sổ. Hãy đăng nhập hoặc xác minh rồi nhấn Thử lại nguồn lỗi."
+    "已唤起窗口，登录或完成验证后点「重试失败来源」即可继续": "Đã mở cửa sổ. Hãy đăng nhập hoặc xác minh rồi nhấn Thử lại nguồn lỗi.",
+    "销售与获客": "Bán hàng & Tìm khách",
+    "客户开发、多窗找客与线索跟进": "Tìm khách đa cửa sổ và chăm sóc đầu mối",
+    "显示全部窗口": "Hiện tất cả cửa sổ",
+    "仅看销售与获客": "Chỉ cửa sổ Bán hàng",
+    "创建获客窗口": "Tạo cửa sổ tìm khách",
+    "临时显示全部窗口": "Tạm hiện tất cả cửa sổ",
+    "暂无「销售与获客」窗口": "Chưa có cửa sổ Bán hàng & Tìm khách",
+    "默认仅显示在基础环境中勾选了「销售与获客」模块的窗口；勾选几个窗口就同时派几个窗口搜索刷帖。": "Mặc định chỉ hiển thị các cửa sổ đã tích mô-đun Bán hàng & Tìm khách; các cửa sổ được chọn sẽ chạy song song.",
+    "还没有勾选「销售与获客」模块的窗口。在基础环境新建或编辑窗口时勾选「销售与获客」，即可显示在这里。": "Chưa có cửa sổ nào tích mô-đun Bán hàng & Tìm khách. Hãy tạo mới tại đây hoặc chỉnh sửa cửa sổ ở Môi trường cơ bản."
   },
   "tpl": [
     [
@@ -6883,6 +6892,10 @@
     [
       "单个任务最多 ${X} 个来源",
       "Tối đa ${1} nguồn mỗi tác vụ"
+    ],
+    [
+      "显示全部窗口 (${X})",
+      "Hiện tất cả (${1})"
     ]
   ]
 }

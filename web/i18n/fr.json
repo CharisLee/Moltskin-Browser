@@ -5129,7 +5129,16 @@
     "打开窗口登录": "Ouvrir la fenêtre pour se connecter",
     "运行中 · 已绑代理": "Actif · Proxy lié",
     "未启动 · 已绑代理": "Arrêté · Proxy lié",
-    "已唤起窗口，登录或完成验证后点「重试失败来源」即可继续": "Fenêtre ouverte. Connectez-vous ou validez la vérification puis réessayez."
+    "已唤起窗口，登录或完成验证后点「重试失败来源」即可继续": "Fenêtre ouverte. Connectez-vous ou validez la vérification puis réessayez.",
+    "销售与获客": "Ventes & Prospection",
+    "客户开发、多窗找客与线索跟进": "Prospection multi-fenêtres et suivi des prospects",
+    "显示全部窗口": "Afficher toutes les fenêtres",
+    "仅看销售与获客": "Ventes & Prospection uniquement",
+    "创建获客窗口": "Créer une fenêtre de prospection",
+    "临时显示全部窗口": "Afficher toutes temporairement",
+    "暂无「销售与获客」窗口": "Aucune fenêtre Ventes & Prospection",
+    "默认仅显示在基础环境中勾选了「销售与获客」模块的窗口；勾选几个窗口就同时派几个窗口搜索刷帖。": "Seules les fenêtres cochées « Ventes & Prospection » s’affichent par défaut ; celles sélectionnées tournent en parallèle.",
+    "还没有勾选「销售与获客」模块的窗口。在基础环境新建或编辑窗口时勾选「销售与获客」，即可显示在这里。": "Aucune fenêtre n’a encore le module Ventes & Prospection. Créez-en une ici ou modifiez une fenêtre existante."
   },
   "tpl": [
     [
@@ -6883,6 +6892,10 @@
     [
       "单个任务最多 ${X} 个来源",
       "Jusqu’à ${1} sources par tâche"
+    ],
+    [
+      "显示全部窗口 (${X})",
+      "Tout afficher (${1})"
     ]
   ]
 }

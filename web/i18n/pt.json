@@ -5129,7 +5129,16 @@
     "打开窗口登录": "Abrir janela para entrar",
     "运行中 · 已绑代理": "Em execução · Proxy ativo",
     "未启动 · 已绑代理": "Parado · Proxy ativo",
-    "已唤起窗口，登录或完成验证后点「重试失败来源」即可继续": "Janela aberta. Faça login ou verificação e clique em Tentar novamente."
+    "已唤起窗口，登录或完成验证后点「重试失败来源」即可继续": "Janela aberta. Faça login ou verificação e clique em Tentar novamente.",
+    "销售与获客": "Vendas e Leads",
+    "客户开发、多窗找客与线索跟进": "Prospecção em múltiplas janelas e acompanhamento de leads",
+    "显示全部窗口": "Mostrar todas as janelas",
+    "仅看销售与获客": "Apenas Vendas e Leads",
+    "创建获客窗口": "Criar janela de prospecção",
+    "临时显示全部窗口": "Mostrar todas temporariamente",
+    "暂无「销售与获客」窗口": "Nenhuma janela de Vendas e Leads",
+    "默认仅显示在基础环境中勾选了「销售与获客」模块的窗口；勾选几个窗口就同时派几个窗口搜索刷帖。": "Por padrão, aparecem apenas janelas marcadas com Vendas e Leads; as janelas selecionadas rodam em paralelo.",
+    "还没有勾选「销售与获客」模块的窗口。在基础环境新建或编辑窗口时勾选「销售与获客」，即可显示在这里。": "Nenhuma janela tem o módulo Vendas e Leads marcado ainda. Crie uma janela ou edite uma existente no Ambiente Base."
   },
   "tpl": [
     [
@@ -6883,6 +6892,10 @@
     [
       "单个任务最多 ${X} 个来源",
       "Até ${1} fontes por tarefa"
+    ],
+    [
+      "显示全部窗口 (${X})",
+      "Mostrar todas (${1})"
     ]
   ]
 }

@@ -5129,7 +5129,16 @@
     "打开窗口登录": "Buka jendela untuk masuk",
     "运行中 · 已绑代理": "Aktif · Proxy terhubung",
     "未启动 · 已绑代理": "Belum berjalan · Proxy terhubung",
-    "已唤起窗口，登录或完成验证后点「重试失败来源」即可继续": "Jendela dibuka. Masuk atau selesaikan verifikasi lalu klik coba lagi."
+    "已唤起窗口，登录或完成验证后点「重试失败来源」即可继续": "Jendela dibuka. Masuk atau selesaikan verifikasi lalu klik coba lagi.",
+    "销售与获客": "Penjualan & Prospek",
+    "客户开发、多窗找客与线索跟进": "Pencarian prospek multi-jendela & tindak lanjut",
+    "显示全部窗口": "Tampilkan semua jendela",
+    "仅看销售与获客": "Hanya Penjualan & Prospek",
+    "创建获客窗口": "Buat jendela prospek",
+    "临时显示全部窗口": "Tampilkan semua sementara",
+    "暂无「销售与获客」窗口": "Belum ada jendela Penjualan & Prospek",
+    "默认仅显示在基础环境中勾选了「销售与获客」模块的窗口；勾选几个窗口就同时派几个窗口搜索刷帖。": "Secara default hanya jendela bermodul Penjualan & Prospek yang ditampilkan; jendela terpilih berjalan paralel.",
+    "还没有勾选「销售与获客」模块的窗口。在基础环境新建或编辑窗口时勾选「销售与获客」，即可显示在这里。": "Belum ada jendela dengan modul Penjualan & Prospek. Buat jendela baru di sini atau edit jendela yang ada."
   },
   "tpl": [
     [
@@ -6883,6 +6892,10 @@
     [
       "单个任务最多 ${X} 个来源",
       "Maksimal ${1} sumber per tugas"
+    ],
+    [
+      "显示全部窗口 (${X})",
+      "Tampilkan semua (${1})"
     ]
   ]
 }

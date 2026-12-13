@@ -5132,7 +5132,16 @@
     "打开窗口登录": "Open window to sign in",
     "运行中 · 已绑代理": "Running · Proxy bound",
     "未启动 · 已绑代理": "Stopped · Proxy bound",
-    "已唤起窗口，登录或完成验证后点「重试失败来源」即可继续": "Window opened. Sign in or finish verification, then click Retry failed sources."
+    "已唤起窗口，登录或完成验证后点「重试失败来源」即可继续": "Window opened. Sign in or finish verification, then click Retry failed sources.",
+    "销售与获客": "Sales & Leads",
+    "客户开发、多窗找客与线索跟进": "Lead discovery, multi-window prospecting & follow-ups",
+    "显示全部窗口": "Show all windows",
+    "仅看销售与获客": "Sales & Leads only",
+    "创建获客窗口": "Create sales window",
+    "临时显示全部窗口": "Show all windows temporarily",
+    "暂无「销售与获客」窗口": "No Sales & Leads windows yet",
+    "默认仅显示在基础环境中勾选了「销售与获客」模块的窗口；勾选几个窗口就同时派几个窗口搜索刷帖。": "By default only windows tagged with the Sales & Leads module appear here; selected windows run in parallel.",
+    "还没有勾选「销售与获客」模块的窗口。在基础环境新建或编辑窗口时勾选「销售与获客」，即可显示在这里。": "No windows have the Sales & Leads module checked yet. Create a window here or edit any window in Base Environment to enable it."
   },
   "tpl": [
     [
@@ -6886,6 +6895,10 @@
     [
       "单个任务最多 ${X} 个来源",
       "Up to ${1} sources per task"
+    ],
+    [
+      "显示全部窗口 (${X})",
+      "Show all windows (${1})"
     ]
   ]
 }

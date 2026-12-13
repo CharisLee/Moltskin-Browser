@@ -195,7 +195,7 @@ AGENT_TOOLS: list[dict[str, Any]] = [
                     "name": {"type": "string", "description": "新窗口名称，例如 亚马逊采集-新窗"},
                     "module": {
                         "type": "string",
-                        "enum": ["scraper", "social", "ai_web", "ecommerce"],
+                        "enum": ["scraper", "social", "ai_web", "ecommerce", "sales"],
                         "description": "所属模块，默认 scraper（数据采集）",
                     },
                     "startup_url": {"type": "string", "description": "可选：窗口启动页网址"},

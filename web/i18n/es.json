@@ -5129,7 +5129,16 @@
     "打开窗口登录": "Abrir ventana para iniciar sesión",
     "运行中 · 已绑代理": "Activo · Proxy vinculado",
     "未启动 · 已绑代理": "Detenido · Proxy vinculado",
-    "已唤起窗口，登录或完成验证后点「重试失败来源」即可继续": "Ventana abierta. Inicia sesión o completa la verificación y reintenta."
+    "已唤起窗口，登录或完成验证后点「重试失败来源」即可继续": "Ventana abierta. Inicia sesión o completa la verificación y reintenta.",
+    "销售与获客": "Ventas y Captación",
+    "客户开发、多窗找客与线索跟进": "Captación multiventana y seguimiento de leads",
+    "显示全部窗口": "Mostrar todas las ventanas",
+    "仅看销售与获客": "Solo Ventas y Captación",
+    "创建获客窗口": "Crear ventana de captación",
+    "临时显示全部窗口": "Mostrar todas temporalmente",
+    "暂无「销售与获客」窗口": "Sin ventanas de Ventas y Captación",
+    "默认仅显示在基础环境中勾选了「销售与获客」模块的窗口；勾选几个窗口就同时派几个窗口搜索刷帖。": "Por defecto solo se muestran ventanas marcadas con Ventas y Captación; las seleccionadas corren en paralelo.",
+    "还没有勾选「销售与获客」模块的窗口。在基础环境新建或编辑窗口时勾选「销售与获客」，即可显示在这里。": "Aún no hay ventanas con el módulo Ventas y Captación. Crea una aquí o edita una ventana existente en Entorno base."
   },
   "tpl": [
     [
@@ -6883,6 +6892,10 @@
     [
       "单个任务最多 ${X} 个来源",
       "Hasta ${1} fuentes por tarea"
+    ],
+    [
+      "显示全部窗口 (${X})",
+      "Mostrar todas (${1})"
     ]
   ]
 }

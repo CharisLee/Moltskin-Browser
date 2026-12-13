@@ -185,7 +185,10 @@ _MODULE_ALIASES: dict[str, str] = {
     "sales": "sales",
     "销售": "sales",
     "询盘": "sales",
+    "获客": "sales",
     "销售与询盘": "sales",
+    "销售与获客": "sales",
+    "客户开发": "sales",
 }
 
 _MODULE_LABELS_ZH: dict[str, str] = {
@@ -193,7 +196,7 @@ _MODULE_LABELS_ZH: dict[str, str] = {
     "ai_web": "AI 网页",
     "ecommerce": "跨境电商",
     "scraper": "数据采集",
-    "sales": "销售与询盘",
+    "sales": "销售与获客",
 }
 
 

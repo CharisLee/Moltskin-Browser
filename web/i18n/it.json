@@ -5129,7 +5129,16 @@
     "打开窗口登录": "Apri finestra per accedere",
     "运行中 · 已绑代理": "Attivo · Proxy associato",
     "未启动 · 已绑代理": "Fermo · Proxy associato",
-    "已唤起窗口，登录或完成验证后点「重试失败来源」即可继续": "Finestra aperta. Accedi o completa la verifica, poi riprova."
+    "已唤起窗口，登录或完成验证后点「重试失败来源」即可继续": "Finestra aperta. Accedi o completa la verifica, poi riprova.",
+    "销售与获客": "Vendite e Lead",
+    "客户开发、多窗找客与线索跟进": "Ricerca clienti multi-finestra e follow-up lead",
+    "显示全部窗口": "Mostra tutte le finestre",
+    "仅看销售与获客": "Solo Vendite e Lead",
+    "创建获客窗口": "Crea finestra di ricerca",
+    "临时显示全部窗口": "Mostra tutte temporaneamente",
+    "暂无「销售与获客」窗口": "Nessuna finestra Vendite e Lead",
+    "默认仅显示在基础环境中勾选了「销售与获客」模块的窗口；勾选几个窗口就同时派几个窗口搜索刷帖。": "Di default appaiono solo le finestre con modulo Vendite e Lead; quelle selezionate lavorano in parallelo.",
+    "还没有勾选「销售与获客」模块的窗口。在基础环境新建或编辑窗口时勾选「销售与获客」，即可显示在这里。": "Nessuna finestra ha ancora il modulo Vendite e Lead. Creane una qui o modifica una finestra esistente."
   },
   "tpl": [
     [
@@ -6883,6 +6892,10 @@
     [
       "单个任务最多 ${X} 个来源",
       "Fino a ${1} fonti per attività"
+    ],
+    [
+      "显示全部窗口 (${X})",
+      "Mostra tutte (${1})"
     ]
   ]
 }

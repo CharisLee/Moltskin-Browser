@@ -909,7 +909,7 @@ DEFAULT_STARTER_ECOMMERCE_PROFILES: tuple[dict[str, Any], ...] = (
 )
 
 
-PROFILE_MODULES: tuple[str, ...] = ("social", "ai_web", "ecommerce", "scraper")
+PROFILE_MODULES: tuple[str, ...] = ("social", "ai_web", "ecommerce", "scraper", "sales")
 _MODULE_SOCIAL = {
     "x", "tiktok", "instagram", "facebook", "reddit", "youtube", "discord",
     "linkedin", "telegram", "pinterest", "xiaohongshu", "douyin", "bilibili", "threads",

@@ -101,7 +101,7 @@ def index_prompt() -> str:
 
 
 WORKSPACE_LABELS = {
-    "base": "基础环境", "social": "社媒运营", "ai_web": "AI 网页", "ecommerce": "跨境电商", "scraper": "数据采集",
+    "base": "基础环境", "social": "社媒运营", "ai_web": "AI 网页", "ecommerce": "跨境电商", "scraper": "数据采集", "sales": "销售与获客",
 }
 
 

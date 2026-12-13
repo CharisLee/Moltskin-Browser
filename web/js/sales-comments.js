@@ -21,6 +21,7 @@
   let job = null, history = [], modelReady = false, maxParallel = 8, editing = false, creating = false;
   let entryMode = "auto";
   let autoSelectionInit = false;
+  let showAllWindows = false;
   const selectedWindows = new Map();
   let tab = "accepted", page = 1, items = [], evidence = null;
   let session = 0, refreshId = 0, timer, searchTimer;
@@ -28,7 +29,12 @@
     const p = state.profiles?.find(item => item.id === id);
     return p ? `#${profileSeq(id)} ${p.name}` : id;
   };
+  const isSalesModuleProfile = p => typeof profileModulesOf === "function" && profileModulesOf(p).includes("sales");
   function inferPlatform(p) {
+    const plats = String(p.social_platform || "").toLowerCase();
+    for (const key of ["douyin", "linkedin", "instagram", "youtube", "tiktok"]) {
+      if (plats.split(",").map(s => s.trim()).includes(key)) return key;
+    }
     const hay = `${p.name || ""} ${p.group_name || ""} ${p.notes || ""} ${(p.tags || []).join(" ")}`.toLowerCase();
     if (/douyin|抖音/.test(hay)) return "douyin";
     if (/linkedin|领英/.test(hay)) return "linkedin";
@@ -65,7 +71,11 @@
   }
 
   function sortedDiscoveryProfiles() {
-    return eligibleProfiles().toSorted((a, b) => {
+    const all = eligibleProfiles();
+    const list = showAllWindows ? all : all.filter(isSalesModuleProfile);
+    return list.toSorted((a, b) => {
+      const sd = Number(isSalesModuleProfile(b)) - Number(isSalesModuleProfile(a));
+      if (sd !== 0) return sd;
       const td = discoveryTier(a) - discoveryTier(b);
       if (td !== 0) return td;
       const pd = Number(Boolean(b.proxy_id)) - Number(Boolean(a.proxy_id));
@@ -76,40 +86,61 @@
     });
   }
 
-  function updateSelectedWinSummary(profiles) {
+  function updateSelectedWinSummary(profiles, allCount) {
     const count = selectedWindows.size;
     const total = profiles.length;
     $("cmSelectedWinCount").textContent = !total
-      ? "暂无可用窗口"
+      ? (allCount ? "暂无「销售与获客」窗口" : "暂无可用窗口")
       : count ? `已选 ${count} 个窗口并行开发` : "请勾选 1 至 " + Math.min(maxParallel, total) + " 个窗口";
     $("cmSelectAllWin").hidden = !total;
     if (total) {
       $("cmSelectAllWin").textContent = count >= Math.min(maxParallel, total) ? "取消全选" : "全选";
+    }
+    const toggleBtn = $("cmToggleAllWin");
+    if (toggleBtn) {
+      const salesCount = eligibleProfiles().filter(isSalesModuleProfile).length;
+      toggleBtn.hidden = !allCount || (salesCount === allCount && !showAllWindows);
+      toggleBtn.textContent = showAllWindows ? "仅看销售与获客" : `显示全部窗口 (${allCount})`;
     }
   }
 
   function renderAutoWindows() {
     const box = $("cmAutoWindows");
     if (!box) return;
+    const allEligible = eligibleProfiles();
     const profiles = sortedDiscoveryProfiles();
     for (const id of [...selectedWindows.keys()]) {
       if (!profiles.some(p => p.id === id)) selectedWindows.delete(id);
     }
     if (!autoSelectionInit && !selectedWindows.size && profiles.length) {
+      const salesList = profiles.filter(isSalesModuleProfile);
       const tier0 = profiles.filter(p => discoveryTier(p) === 0);
       const tier1 = profiles.filter(p => discoveryTier(p) === 1);
-      const pool = tier0.length ? tier0 : tier1;
+      const pool = salesList.length ? salesList : (tier0.length ? tier0 : tier1);
       for (const p of pool.slice(0, Math.min(3, maxParallel))) {
         selectedWindows.set(p.id, inferPlatform(p));
       }
       autoSelectionInit = true;
     }
     if (!profiles.length) {
-      box.innerHTML = `<div class="cm-win-empty">
-        <span>还没有可用于社媒开发浏览的指纹窗口，请先创建窗口或改用导入模式。</span>
-        <button type="button" class="btn small" data-cm-goto-manual="1">去指定链接 / 导入</button>
-      </div>`;
-      updateSelectedWinSummary(profiles);
+      if (!showAllWindows && allEligible.length) {
+        box.innerHTML = `<div class="cm-win-empty">
+          <span>还没有勾选「销售与获客」模块的窗口。在基础环境新建或编辑窗口时勾选「销售与获客」，即可显示在这里。</span>
+          <div class="cm-line">
+            <button type="button" class="btn small primary" data-cm-create-sales-win="1">创建获客窗口</button>
+            <button type="button" class="btn small" data-cm-show-all-win="1">临时显示全部窗口</button>
+          </div>
+        </div>`;
+      } else {
+        box.innerHTML = `<div class="cm-win-empty">
+          <span>还没有可用于社媒开发浏览的指纹窗口，请先创建窗口或改用导入模式。</span>
+          <div class="cm-line">
+            <button type="button" class="btn small primary" data-cm-create-sales-win="1">创建获客窗口</button>
+            <button type="button" class="btn small" data-cm-goto-manual="1">去指定链接 / 导入</button>
+          </div>
+        </div>`;
+      }
+      updateSelectedWinSummary(profiles, allEligible.length);
       return;
     }
     box.innerHTML = profiles.map(p => {
@@ -132,7 +163,7 @@
       const sel = card.querySelector(".cm-win-platform");
       sel.value = selectedWindows.get(pid) || (p ? inferPlatform(p) : "tiktok");
     }
-    updateSelectedWinSummary(profiles);
+    updateSelectedWinSummary(profiles, allEligible.length);
   }
 
   function syncProfiles() {
@@ -309,7 +340,24 @@
     error();
     syncEntryMode();
   };
+  async function openSalesWindowModal() {
+    await openProfileModal();
+    if (typeof renderModuleCheckboxes === "function") {
+      renderModuleCheckboxes("fModule", ["sales"]);
+    }
+  }
+
   $("cmAutoWindows").onclick = e => {
+    if (e.target.closest("[data-cm-create-sales-win]")) {
+      openSalesWindowModal();
+      return;
+    }
+    if (e.target.closest("[data-cm-show-all-win]")) {
+      showAllWindows = true;
+      autoSelectionInit = false;
+      renderAutoWindows();
+      return;
+    }
     if (e.target.closest("[data-cm-goto-manual]")) {
       entryMode = "manual";
       syncEntryMode();
@@ -333,7 +381,12 @@
     }
     cb.checked = want;
     card.dataset.selected = String(want);
-    updateSelectedWinSummary(eligibleProfiles());
+    updateSelectedWinSummary(sortedDiscoveryProfiles(), eligibleProfiles().length);
+  };
+  $("cmToggleAllWin").onclick = () => {
+    showAllWindows = !showAllWindows;
+    autoSelectionInit = false;
+    renderAutoWindows();
   };
   $("cmAutoWindows").onchange = e => {
     const sel = e.target.closest(".cm-win-platform");
@@ -349,7 +402,7 @@
       selectedWindows.clear();
     } else {
       selectedWindows.clear();
-      const nonOther = profiles.filter(p => discoveryTier(p) < 2);
+      const nonOther = profiles.filter(p => isSalesModuleProfile(p) || discoveryTier(p) < 2);
       const pool = nonOther.length ? nonOther : profiles;
       for (const p of pool.slice(0, limit)) {
         const card = $("cmAutoWindows").querySelector(`[data-win-id="${CSS.escape(p.id)}"]`);
@@ -359,7 +412,7 @@
     }
     renderAutoWindows();
   };
-  $("cmWindow").onclick = $("cmWindowManual").onclick = () => openProfileModal();
+  $("cmWindow").onclick = $("cmWindowManual").onclick = () => openSalesWindowModal();
   $("cmMode").onchange = modeHelp;
   $("cmAdd").onclick = () => addSource()?.querySelector("select")?.focus();
   $("cmNew").onclick = compose;

@@ -42,6 +42,7 @@ const MODULES = [
   { key: "ai_web", label: "AI 网页", hint: "Claude / ChatGPT / Gemini 稳定窗口" },
   { key: "ecommerce", label: "跨境电商", hint: "店铺窗口、固定代理 IP" },
   { key: "scraper", label: "数据采集", hint: "采集接口与网页数据采集" },
+  { key: "sales", label: "销售与获客", hint: "客户开发、多窗找客与线索跟进" },
 ];
 function profileModulesOf(p) {
   if (!p) return [];

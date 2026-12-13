@@ -5129,7 +5129,16 @@
     "打开窗口登录": "Fenster zum Anmelden öffnen",
     "运行中 · 已绑代理": "Aktiv · Proxy gebunden",
     "未启动 · 已绑代理": "Gestoppt · Proxy gebunden",
-    "已唤起窗口，登录或完成验证后点「重试失败来源」即可继续": "Fenster geöffnet. Anmelden oder Prüfung abschließen und erneut versuchen."
+    "已唤起窗口，登录或完成验证后点「重试失败来源」即可继续": "Fenster geöffnet. Anmelden oder Prüfung abschließen und erneut versuchen.",
+    "销售与获客": "Vertrieb & Akquise",
+    "客户开发、多窗找客与线索跟进": "Kundenakquise über mehrere Fenster & Lead-Nachverfolgung",
+    "显示全部窗口": "Alle Fenster anzeigen",
+    "仅看销售与获客": "Nur Vertrieb & Akquise",
+    "创建获客窗口": "Akquise-Fenster erstellen",
+    "临时显示全部窗口": "Alle Fenster vorübergehend zeigen",
+    "暂无「销售与获客」窗口": "Keine Vertriebs-Fenster vorhanden",
+    "默认仅显示在基础环境中勾选了「销售与获客」模块的窗口；勾选几个窗口就同时派几个窗口搜索刷帖。": "Standardmäßig werden nur Fenster mit dem Modul „Vertrieb & Akquise“ gezeigt; gewählte Fenster laufen parallel.",
+    "还没有勾选「销售与获客」模块的窗口。在基础环境新建或编辑窗口时勾选「销售与获客」，即可显示在这里。": "Noch kein Fenster hat das Modul „Vertrieb & Akquise“. Erstellen Sie hier ein Fenster oder bearbeiten Sie ein bestehendes."
   },
   "tpl": [
     [
@@ -6883,6 +6892,10 @@
     [
       "单个任务最多 ${X} 个来源",
       "Bis zu ${1} Quellen pro Aufgabe"
+    ],
+    [
+      "显示全部窗口 (${X})",
+      "Alle zeigen (${1})"
     ]
   ]
 }

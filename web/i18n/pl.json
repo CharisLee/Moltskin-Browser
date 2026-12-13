@@ -5129,7 +5129,16 @@
     "打开窗口登录": "Otwórz okno, aby się zalogować",
     "运行中 · 已绑代理": "Działa · Proxy przypisane",
     "未启动 · 已绑代理": "Zatrzymane · Proxy przypisane",
-    "已唤起窗口，登录或完成验证后点「重试失败来源」即可继续": "Otwarto okno. Zaloguj się lub przejdź weryfikację, a potem ponów próbę."
+    "已唤起窗口，登录或完成验证后点「重试失败来源」即可继续": "Otwarto okno. Zaloguj się lub przejdź weryfikację, a potem ponów próbę.",
+    "销售与获客": "Sprzedaż i leady",
+    "客户开发、多窗找客与线索跟进": "Pozyskiwanie w wielu oknach i obsługa leadów",
+    "显示全部窗口": "Pokaż wszystkie okna",
+    "仅看销售与获客": "Tylko Sprzedaż i leady",
+    "创建获客窗口": "Utwórz okno sprzedażowe",
+    "临时显示全部窗口": "Pokaż tymczasowo wszystkie",
+    "暂无「销售与获客」窗口": "Brak okien modułu Sprzedaż",
+    "默认仅显示在基础环境中勾选了「销售与获客」模块的窗口；勾选几个窗口就同时派几个窗口搜索刷帖。": "Domyślnie widoczne są tylko okna z modułem Sprzedaż i leady; zaznaczone okna pracują równolegle.",
+    "还没有勾选「销售与获客」模块的窗口。在基础环境新建或编辑窗口时勾选「销售与获客」，即可显示在这里。": "Żadne okno nie ma jeszcze modułu Sprzedaż i leady. Utwórz okno tutaj lub edytuj istniejące w Środowisku bazowym."
   },
   "tpl": [
     [
@@ -6883,6 +6892,10 @@
     [
       "单个任务最多 ${X} 个来源",
       "Do ${1} źródeł na zadanie"
+    ],
+    [
+      "显示全部窗口 (${X})",
+      "Pokaż wszystkie (${1})"
     ]
   ]
 }
