@@ -626,6 +626,43 @@ def test_live_feed_plan_funnel_and_frame_access(client, monkeypatch):
     assert client.post(f"{path}/frames/{profile(client, '无关窗口')}").status_code == 404
 
 
+def test_live_frame_never_falls_back_to_user_tab_or_late_screenshot(client, monkeypatch):
+    pid = profile(client, "预览")
+    spec = {"kind": "post", "profile_id": pid, "url": URL, "title": "采集中", "channel": "douyin"}
+    with db.session() as conn:
+        conn.execute("UPDATE profiles SET status='running' WHERE id=?", (pid,))
+        jid = store.new_job(conn, name="local", brief="", mode="local", parallel=2, per_post=1,
+                            post_limit=2, sources=[], profile_ids=[pid])
+        reader = store.add_source(conn, jid, spec)
+        model = store.add_source(conn, jid, {**spec, "title": "判定中"})
+        conn.execute("UPDATE sales_comment_sources SET status='running', stage='reading', target_id='T' WHERE id=?", (reader,))
+        conn.execute("UPDATE sales_comment_sources SET status='running', stage='judging', fetched=1 WHERE id=?", (model,))
+
+    path = JOBS + "/" + jid
+    current = client.get(path + "/live").json()["data"]["windows"][0]["current"]
+    assert (current["id"], current["target_id"]) == (reader, "T")
+    calls = []
+
+    def capture(path, *, target_id, **options):
+        calls.append(target_id)
+        if len(calls) == 2:
+            raise RuntimeError("tab closed")
+        if len(calls) == 3:
+            return {"target_id": "USER", "data_base64": "ignored"}
+        if len(calls) == 4:
+            store.set_live(reader, target_id="")
+        return {"target_id": "T", "data_base64": "abc"}
+
+    monkeypatch.setattr(sources.cdp, "screenshot", capture)
+    url = f"{path}/frames/{pid}"
+    assert client.post(url).json()["data"] == {
+        "live": True, "running": True, "source_id": reader, "target_id": "T", "image": "data:image/jpeg;base64,abc",
+    }
+    for _ in range(4):
+        assert client.post(url).json()["data"] == {"running": True, "live": False, "image": None}
+    assert calls == ["T"] * 4
+
+
 def test_memory_governor_atomic_lease_never_drops_other_owner():
     from moltskin.services.core import memory_governor
 

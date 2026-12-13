@@ -311,6 +311,7 @@ def _macos_appkit_fns():
         sel_pid = objc.sel_registerName(b"runningApplicationWithProcessIdentifier:")
         sel_act = objc.sel_registerName(b"activateWithOptions:")
         sel_hide = objc.sel_registerName(b"hide")
+        sel_unhide = objc.sel_registerName(b"unhide")
         sel_is_hidden = objc.sel_registerName(b"isHidden")
         msg_pid = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int)(("objc_msgSend", objc))
         msg_act = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong)(("objc_msgSend", objc))
@@ -320,7 +321,10 @@ def _macos_appkit_fns():
             if pid <= 0:
                 return False
             app = msg_pid(cls, sel_pid, int(pid))
-            return bool(msg_act(app, sel_act, 3)) if app else False
+            if not app:
+                return False
+            msg_bool(app, sel_unhide)
+            return bool(msg_act(app, sel_act, 3))
 
         def _do_hide(pid: int) -> bool:
             if pid <= 0:

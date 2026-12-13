@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse
 
 
 from ..core import (
+    cdp,
     config,
     db,
     launcher,
@@ -20,6 +21,7 @@ from ..core import (
     recycle,
     security,
     selftest,
+    window_manager,
 )
 from ..core.profile_helpers import (
     _SAFE_CACHE_RELPATHS,
@@ -41,6 +43,74 @@ def launch_profile(profile_id: str, payload: dict[str, Any] | None = Body(defaul
     except launcher.LaunchError as exc:
         raise_launch_error(exc)
     return {"data": result}
+
+
+@router.post("/api/v1/profiles/{profile_id}/focus")
+def focus_profile(profile_id: str, payload: dict[str, Any] | None = Body(default=None)):
+    """Bring a running browser window to the foreground, or launch it first if stopped."""
+    row = get_profile_row(profile_id)
+    body = payload or {}
+    url = str(body.get("url") or "").strip()
+    target_id = str(body.get("target_id") or "").strip()
+    launch_if_stopped = bool(body.get("launch_if_stopped", True))
+
+    launched_now = False
+    if launch_if_stopped:
+        try:
+            launcher.launch(profile_id, background=False)
+            launched_now = True
+        except launcher.LaunchError as exc:
+            if exc.code != "PROFILE_LOCKED":
+                raise_launch_error(exc)
+    else:
+        st = launcher.status(profile_id)
+        if not st.get("running"):
+            raise HTTPException(409, detail={"code": "NOT_RUNNING", "message": "该环境未在运行"})
+
+    profile_dir = Path(config.stored_profile_directory(str(row["id"]), str(row["user_data_dir"])))
+    nav_target_id = target_id
+    try:
+        if target_id:
+            cdp.activate_page(profile_dir, target_id)
+        elif url.lower().startswith(("http://", "https://")):
+            pages = cdp.list_pages(profile_dir)
+            want = url.rstrip("/")
+            existing = next((p for p in pages if str(p.get("url") or "").rstrip("/") == want), None)
+            existing_tid = str(existing.get("target_id") or existing.get("id") or "") if existing else ""
+            if existing_tid:
+                cdp.activate_page(profile_dir, existing_tid)
+                nav_target_id = existing_tid
+            else:
+                created = cdp.new_page(profile_dir, url, background=False)
+                nav_target_id = str(created.get("target_id") or "")
+                if nav_target_id:
+                    cdp.activate_page(profile_dir, nav_target_id)
+        with cdp.CDPBrowserSession(profile_dir, timeout=3.0) as sess:
+            page = sess.resolve_page_target(nav_target_id, create_if_empty=False)
+            win = sess.call("Browser.getWindowForTarget", {"targetId": page["target_id"]})
+            if win.get("bounds", {}).get("windowState") == "minimized":
+                sess.call(
+                    "Browser.setWindowBounds",
+                    {"windowId": win["windowId"], "bounds": {"windowState": "normal"}},
+                )
+    except Exception:  # noqa: BLE001
+        pass
+
+    focused = False
+    try:
+        focused = bool(window_manager.bring_profile_to_front(profile_dir))
+    except Exception:  # noqa: BLE001
+        focused = False
+
+    return {
+        "data": {
+            "profile_id": profile_id,
+            "launched_now": launched_now,
+            "focused": focused,
+            "url": url,
+            "target_id": nav_target_id,
+        }
+    }
 
 
 @router.post("/api/v1/profiles/{profile_id}/stop")

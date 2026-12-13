@@ -93,6 +93,13 @@ def read_comments_job(request: Request, jid: str):
         return {"data": comment_store.describe(jid)}
 
 
+@router.delete("/jobs/{jid}")
+def delete_comments_job(request: Request, jid: str):
+    with _checked(request, jid):
+        request.app.state.comment_runner.delete(jid)
+        return {"data": {"id": jid, "deleted": True}}
+
+
 @router.get("/jobs/{jid}/live")
 def live_comments_job(request: Request, jid: str, after: int = Query(0, ge=0)):
     with _checked(request, jid):

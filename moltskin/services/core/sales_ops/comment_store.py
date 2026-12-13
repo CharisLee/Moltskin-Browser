@@ -66,6 +66,7 @@ def ensure_tables(conn):
         ("target_id", "TEXT NOT NULL DEFAULT ''"),
         ("found", "INTEGER NOT NULL DEFAULT 0"),
         ("parent_id", "INTEGER"),
+        ("error_image", "TEXT NOT NULL DEFAULT ''"),
     ):
         if col not in src_cols:
             conn.execute(f"ALTER TABLE sales_comment_sources ADD COLUMN {col} {ddl}")
@@ -153,8 +154,8 @@ def log_event(jid, kind, message, *, source_id=None, profile_id="", meta=None, c
 
 
 def set_live(source_id, **fields):
-    """Record what a running source is doing right now (stage, page target, items found)."""
-    allowed = {k: v for k, v in fields.items() if k in ("stage", "target_id", "found")}
+    """Record what a running source is doing right now (stage, page target, items found, failure frame)."""
+    allowed = {k: v for k, v in fields.items() if k in ("stage", "target_id", "found", "error_image")}
     if not allowed:
         return
     assignments = ",".join(f"{k}=?" for k in allowed)
@@ -183,7 +184,7 @@ def live(jid, after=0, limit=80):
                 ev["meta"] = {}
             events.append(ev)
         sources = [dict(r) for r in conn.execute("""
-            SELECT id,kind,title,profile_id,status,stage,target_id,found,seen,error,parent_id,spec
+            SELECT id,kind,title,profile_id,status,stage,target_id,found,seen,error,error_image,parent_id,spec,fetched
             FROM sales_comment_sources WHERE job_id=? ORDER BY id
         """, (jid,))]
         lead_by_source = {r[0]: r[1] for r in conn.execute("""
@@ -247,9 +248,19 @@ def live(jid, after=0, limit=80):
         w["items"] += s["items"]
         brief = {k: s[k] for k in ("id", "kind", "title", "status", "stage", "target_id", "found", "channel", "url", "error")}
         if s["status"] == "running":
-            w["current"] = brief
+            # A model can still be judging another post from this same window.
+            # Always give the active browser reader priority, regardless of source ID.
+            if s["fetched"]:
+                brief["target_id"] = ""
+            if not w["current"] or not s["fetched"]:
+                w["current"] = brief
         elif s["status"] == "failed":
-            w["last_error"] = brief
+            prev_snap = (w["last_error"] or {}).get("snapshot") or ""
+            err_brief = dict(brief)
+            snap = s.get("error_image") or prev_snap
+            if snap:
+                err_brief["snapshot"] = snap
+            w["last_error"] = err_brief
     posts = [s for s in sources if s["kind"] in ("post", "tab")]
     funnel = {
         "queries": len(plan), "posts": len(posts), "posts_done": sum(1 for s in posts if s["status"] == "completed"),
@@ -446,6 +457,17 @@ def get_job(conn, jid):
     if not job:
         raise KeyError("未找到找客任务")
     return dict(job)
+
+
+def delete_job(conn, jid):
+    """Remove a discovery job while preserving accepted leads and their evidence rows."""
+    get_job(conn, jid)
+    conn.execute("""
+        UPDATE sales_comment_items
+        SET job_id=NULL, source_id=NULL
+        WHERE job_id=? AND state='accepted' AND lead_id IS NOT NULL
+    """, (jid,))
+    conn.execute("DELETE FROM sales_comment_jobs WHERE id=?", (jid,))
 
 
 def visible(conn, job, allowed):

@@ -236,12 +236,14 @@ def test_sales_comments_war_room_feed_flow_and_first_contact_handoff(panel):
     expect(panel.locator("#cmLiveWindows")).to_contain_text("导入数据")
     expect(panel.locator("#cmStats .cm-fstep-leads strong")).to_have_text("1")
     expect(panel.locator("#cmOutreachCount")).to_have_text("1")
-    # Persistent multi-task bar allows switching freely between New Task and running/completed tasks.
+    # Persistent multi-task bar: no trailing '+' button, no historical status pill, hover '×' deletes job while keeping leads.
     expect(panel.locator("#cmTaskBar")).to_be_visible()
-    panel.click('#cmTaskBar [data-cm-task="__new__"]')
+    expect(panel.locator('#cmTaskBar [data-cm-task="__new__"]')).to_have_count(0)
+    expect(panel.locator("#cmTaskBar .cm-task-meta")).to_have_count(0)
+    panel.click("#cmNew")
     expect(panel.locator("#cmStart")).to_be_visible()
     expect(panel.locator("#cmTaskBar")).to_be_visible()
-    panel.locator('#cmTaskBar [data-cm-task]:not([data-cm-task="__new__"])').first.click()
+    panel.locator("#cmTaskBar [data-cm-task]").first.click()
     expect(panel.locator("#cmWorkspace")).to_be_visible()
     panel.click("#cmGoOutreach")
     expect(panel.locator("#salesJobBanner")).to_be_visible()
@@ -249,6 +251,16 @@ def test_sales_comments_war_room_feed_flow_and_first_contact_handoff(panel):
     expect(panel.locator("#salesTableBody")).to_contain_text("@alex")
     panel.click("#salesJobBannerOpen")
     expect(panel.locator("#cmWorkspace")).to_be_visible()
+    # Hover task tab and delete via '×' -> confirms, removes task, keeps lead in customer table.
+    panel.locator("#cmTaskBar .cm-task-item").first.hover()
+    panel.locator("#cmTaskBar .cm-task-del").first.click()
+    expect(panel.locator("#confirmMask")).to_be_visible()
+    panel.click("#confirmOk")
+    expect(panel.locator("#cmTaskBar")).to_be_hidden()
+    expect(panel.locator("#cmStart")).to_be_visible()
+    panel.evaluate("go('sales-hub')")
+    expect(panel.locator("#salesTableBody tr")).to_have_count(1)
+    expect(panel.locator("#salesTableBody")).to_contain_text("@alex")
 
 
 def test_sales_comments_ai_auto_multi_window_and_post_author_filter(panel):

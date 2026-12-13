@@ -343,6 +343,7 @@ def _call_active_llm(
     base_url = target.get("base_url", "")
     protocol = target.get("protocol", "openai")
     provider_label = target.get("provider_name", "")
+    stop_reason = None
     if not (api_key and base_url and model):
         if required:
             raise ValueError("请先在 AI 中控配置可用的模型和 API Key")
@@ -366,7 +367,9 @@ def _call_active_llm(
                     },
                 )
                 if resp.status_code == 200:
-                    blocks = resp.json().get("content") or []
+                    completion = resp.json()
+                    stop_reason = completion.get("stop_reason")
+                    blocks = completion.get("content") or []
                     out = "".join(b.get("text", "") for b in blocks if isinstance(b, dict)).strip()
                     if out:
                         return out, provider_label
@@ -390,6 +393,7 @@ def _call_active_llm(
                 if resp.status_code == 200:
                     choices = resp.json().get("choices") or []
                     if choices:
+                        stop_reason = choices[0].get("finish_reason")
                         out = str((choices[0].get("message") or {}).get("content") or "").strip()
                         if out:
                             return out, provider_label
@@ -398,7 +402,15 @@ def _call_active_llm(
             raise ValueError("模型请求失败，请检查网络和模型配置后重试") from exc
     else:
         if required:
-            raise ValueError(f"模型未返回有效内容（HTTP {resp.status_code}），请检查模型、密钥与可用额度")
+            if resp.status_code == 200:
+                if stop_reason in ("length", "max_tokens"):
+                    raise ValueError("模型达到输出长度上限，未返回正文（HTTP 200），请检查模型的推理设置")
+                raise ValueError("模型服务已响应，但未返回可用正文（HTTP 200），请检查模型和接口格式")
+            error = ValueError(f"模型未返回有效内容（HTTP {resp.status_code}），请检查模型、密钥与可用额度")
+            if resp.is_error:
+                # Keep status and headers available to the caller without logging a URL or response body.
+                raise error from httpx.HTTPStatusError(f"HTTP {resp.status_code}", request=resp.request, response=resp)
+            raise error
     return "", ""
 
 

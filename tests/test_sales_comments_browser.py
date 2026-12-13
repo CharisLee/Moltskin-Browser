@@ -169,6 +169,53 @@ def test_search_to_dynamic_comment_list(data_dir):
         assert page.evaluate("[window.opens,window.replies]") == [1, 0]
 
 
+def test_late_tiktok_drawer_does_not_scroll_the_video_feed(data_dir):
+    """The author is visible before the button, then the comments arrive separately."""
+    directory = config.profile_directory("pf_disposable_delayed_comments")
+    url = "https://www.tiktok.com/@demo/video/12345678"
+    body = """
+        <style>body{height:4000px} main{height:200px;overflow:auto} section{height:90px;overflow:auto}</style>
+        <main><div data-e2e="browse-video-desc">Test post</div><div id="mount"></div>
+        <div style="height:1200px"></div></main>
+        <script>
+        window.opens=0;
+        const mount = document.querySelector('#mount');
+        setTimeout(() => {
+          const button = document.createElement('button');
+          button.dataset.e2e='comment-icon';
+          button.textContent='Comments';
+          mount.append(button);
+          button.onclick = () => {
+            window.opens++;
+            const list = document.createElement('section');
+            list.dataset.e2e='comment-list';
+            list.setAttribute('aria-busy', 'true');
+            mount.append(list);
+            setTimeout(() => {
+              list.setAttribute('aria-busy', 'false');
+              list.innerHTML='<div style="height:400px"></div>';
+              list.onscroll=() => {
+                list.innerHTML += '<div data-e2e="comment-item"><a href="/@buyer">Buyer</a>' +
+                  '<span data-e2e="comment-level-1">Samples?</span></div>';
+              };
+            }, 800);
+          };
+        }, 800);
+        </script>
+    """
+    with sync_playwright() as driver, isolated_window(driver, directory) as context:
+        context.route("**/*", lambda route: route.fulfill(content_type="text/html", body=body)
+                      if route.request.url == url else route.abort())
+        page = context.pages[0]
+        page.goto(url)
+        tid = next(t["target_id"] for t in cdp.list_pages(directory) if t["url"] == url)
+        spec = dict(kind="post", profile_id=directory.name, url=url, channel="tiktok", scope="both", pace="fast")
+        rows, _ = comment_sources._snapshot(directory, tid, spec, 1, True, lambda: False)
+        assert [r["item_type"] for r in rows] == ["post_author", "comment"]
+        assert page.evaluate("[window.opens, window.scrollY, document.querySelector('main').scrollTop]") == [1, 0, 0]
+        assert page.evaluate("document.querySelector('section').scrollTop") > 0
+
+
 def test_two_live_windows_classify_and_save_separate_people(data_dir, monkeypatch):
     """Two separate CDP endpoints and parallel model requests, without live network."""
     from fastapi.testclient import TestClient

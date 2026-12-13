@@ -18,8 +18,14 @@ _READ = r"""
   // Before any scroll or expansion, ensure the tab is still showing this work.
   if (advance && expected) {
     const wanted = new URL(expected);
-    if (wanted.pathname.replace(/\/+$/, '') !== location.pathname.replace(/\/+$/, '') ||
-        ['v', 'modal_id'].some(key => wanted.searchParams.get(key) !== new URL(url).searchParams.get(key))) {
+    const path = u => {
+      const p = u.pathname.replace(/\/+$/, '');
+      return platform === 'tiktok' && p === '/search/video' ? '/search' : p;
+    };
+    const here = new URL(url);
+    const changed = key => wanted.searchParams.getAll(key).join('\0') !== here.searchParams.getAll(key).join('\0');
+    if (path(wanted) !== path(here) || ['v', 'modal_id'].some(changed) ||
+        ['q', 'keywords', 'search_query'].some(key => wanted.searchParams.has(key) && changed(key))) {
       advance = false;
     }
   }
@@ -36,20 +42,47 @@ _READ = r"""
     out.login_required = true;
     return out;
   }
+  // Never advance a partially parsed document. An explicitly selected tab
+  // remains a single read of what is already visible.
+  if (advance && !out.ready) return out;
   const txt = e => (e?.innerText || e?.textContent || '').trim();
   const href = e => e?.href || '';
   const pick = (root, selector) => [...root.querySelectorAll(selector)].find(visible);
+  const loginWall = () => out.ready &&
+    pick(document, '#login-modal,[data-e2e="login-modal"],.authwall-join-form,form.login__form,form#loginForm,#login-pannel');
+  const commentList = ':is([data-e2e="comment-list"],[class*="DivCommentListContainer"],.comments-comments-list,ytd-comments)';
+  // Scope loading indicators to the list we are reading. Video buffering
+  // and unrelated background requests must not hold a completed list open.
+  if (discover || include_comments) {
+    const list = discover
+      ? ':is([data-e2e="search-results"],[data-e2e="search-video-list"],.search-results-container,ytd-search,[data-e2e="user-post-item-list"])'
+      : commentList;
+    const spinner = discover
+      ? '[data-e2e="search-loading"],[data-e2e="search-results-loading"]'
+      : '[data-e2e="comment-loading"],[data-e2e="comment-list-loading"]';
+    out.busy = !!pick(document, spinner + ',' + list + '[aria-busy="true"],' +
+      list + ' :is([role="progressbar"],[aria-busy="true"],[data-e2e="loading"])');
+    out.empty = !out.busy && !!pick(document, discover
+      ? '[data-e2e="search-empty"],[data-e2e="search-no-result"],.search-reusables__no-results-container'
+      : '[data-e2e="comment-empty"],[data-e2e="comment-list-empty"],[data-e2e="comments-disabled"]');
+  }
   const scroll = el => {
     if (!advance) return;
-    let area = el?.parentElement;
+    // On short-video posts the outer scroller navigates to another video.
+    // Never bubble a comment scroll into that scroller, even on an empty list.
+    const restricted = !discover && ['tiktok', 'douyin'].includes(platform);
+    const boundary = restricted && el?.closest(commentList);
+    if (restricted && !boundary) return;
+    let area = el;
     while (area && area !== document.body) {
       if (area.scrollHeight > area.clientHeight + 8 && /auto|scroll/.test(getComputedStyle(area).overflowY)) {
         area.scrollBy(0, Math.max(300, area.clientHeight * 0.85));
         return;
       }
+      if (area === boundary) return;
       area = area.parentElement;
     }
-    window.scrollBy(0, Math.max(400, innerHeight * 0.85));
+    if (!restricted) window.scrollBy(0, Math.max(400, innerHeight * 0.85));
   };
   out.title = (document.querySelector('meta[property="og:title"]')?.content || document.title).slice(0, 320);
   const summary = pick(document, {
@@ -83,13 +116,12 @@ _READ = r"""
         if (urn && visible(block)) add('https://www.linkedin.com/feed/update/' + urn[0] + '/', txt(block));
       }
     }
-    if (!out.links.length && out.ready &&
-        [...document.querySelectorAll('#login-modal,[data-e2e="login-modal"],.authwall-join-form,form.login__form,form#loginForm,#login-pannel')].some(visible)) {
+    if (!out.links.length && loginWall()) {
       out.blocked = true;
       out.login_required = true;
       return out;
     }
-    if (out.links.length < limit) scroll(document.querySelector(selectors[platform]));
+    if (!out.busy && !out.empty && out.links.length < limit) scroll(document.querySelector(selectors[platform]));
     return out;
   }
   if (include_author) {
@@ -155,7 +187,10 @@ _READ = r"""
       };
     }
   }
-  if (!include_comments) return out;
+  if (!include_comments) {
+    if (!out.post_author && loginWall()) out.login_required = true;
+    return out;
+  }
   const definitions = {
     linkedin: [
       '.comments-comment-entity,.comments-comment-item,[data-urn^="urn:li:comment:"]',
@@ -231,8 +266,13 @@ _READ = r"""
     });
     anchor = block;
   }
-  if (advance && out.ready && out.items.length < limit) {
-    const toggle = first && !anchor && pick(document, {
+  if (!anchor && loginWall()) {
+    out.comments_login_required = true;
+    return out;
+  }
+  if (advance && out.ready && !out.busy && !out.empty && out.items.length < limit) {
+    const drawer = pick(document, commentList);
+    const toggle = first && !anchor && !drawer && pick(document, {
       linkedin:'button.comment-button,button[data-control-name="comment"]',
       douyin:'[data-e2e="feed-comment-icon"],[data-e2e="comment-icon"]',
       tiktok:'[data-e2e="comment-icon"]',
@@ -240,11 +280,11 @@ _READ = r"""
       instagram:'button[aria-label="View comments"]'
     }[platform]);
     const more = pick(document, '.comments-comments-list__load-more-comments-button,.comments-comments-list__load-more-comments-button--cr,[data-e2e="view-more-1"]');
-    if (toggle && !toggle.closest('form,a')) {
+    if (toggle && !toggle.closest('form,a') && !toggle.matches(':disabled,[aria-disabled="true"],[aria-expanded="true"]')) {
       toggle.click();
       out.opened = true;
     } else if (more && !more.closest('form,a')) more.click();
-    else scroll(anchor || document.querySelector('ytd-comments,[data-e2e="comment-list"]'));
+    else scroll(anchor || drawer);
   }
   return out;
 }

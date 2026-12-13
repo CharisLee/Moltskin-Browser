@@ -23,6 +23,9 @@ PACE_CONFIG = {
 
 _progress = threading.local()
 _COUNT_TITLE = re.compile(r"^[\d.,\s]+[KkMmWw万千]?$")
+_LOAD_TIMEOUT = 25.0
+_LIST_QUIET = 6.0
+_LOGIN_REQUIRED = "该窗口尚未登录目标平台，请打开窗口登录后重试"
 
 
 def _report(**fields):
@@ -36,29 +39,39 @@ def _report(**fields):
 
 
 def frame(jid, pid):
-    """Capture the tab a job is currently driving in this window, falling back to its front page."""
+    """Only show the current reading tab. The user's front page may be unrelated."""
     with db.session() as conn:
         if not conn.execute(
             "SELECT 1 FROM sales_comment_sources WHERE job_id=? AND profile_id=? LIMIT 1", (jid, pid)
         ).fetchone():
             raise KeyError("该窗口不属于此任务")
         src = conn.execute("""
-            SELECT target_id FROM sales_comment_sources
-            WHERE job_id=? AND profile_id=? AND status='running' AND target_id<>'' ORDER BY id DESC LIMIT 1
+            SELECT id,target_id FROM sales_comment_sources
+            WHERE job_id=? AND profile_id=? AND status='running' AND fetched=0 AND target_id<>''
+            ORDER BY id DESC LIMIT 1
         """, (jid, pid)).fetchone()
         row = conn.execute("SELECT status, user_data_dir FROM profiles WHERE id=?", (pid,)).fetchone()
     if not row or row["status"] != "running":
         return {"image": None, "running": False, "live": False}
+    unavailable = {"image": None, "running": True, "live": False}
+    if not src:
+        return unavailable
     path = config.stored_profile_directory(pid, row["user_data_dir"])
-    for tid in ([src["target_id"]] if src else []) + [""]:
-        try:
-            shot = cdp.screenshot(path, target_id=tid, image_format="jpeg", timeout=2.0)
-        except Exception:  # noqa: BLE001 - tab may have just closed
-            continue
-        b64 = shot.get("data_base64")
-        if b64:
-            return {"image": "data:image/jpeg;base64," + b64, "running": True, "live": bool(tid)}
-    return {"image": None, "running": True, "live": False}
+    tid = src["target_id"]
+    try:
+        shot = cdp.screenshot(path, target_id=tid, image_format="jpeg", timeout=2.0)
+    except Exception:  # noqa: BLE001 - tab may have just closed
+        return unavailable
+    if shot.get("target_id") != tid or not shot.get("data_base64"):
+        return unavailable
+    # A slow screenshot may finish after this window has moved on to the next post.
+    with db.session() as conn:
+        if not conn.execute("""
+            SELECT 1 FROM sales_comment_sources WHERE id=? AND status='running' AND fetched=0 AND target_id=?
+        """, (src["id"], tid)).fetchone():
+            return unavailable
+    return {"image": "data:image/jpeg;base64," + shot["data_base64"], "running": True, "live": True,
+            "source_id": src["id"], "target_id": tid}
 
 
 def _keyword_url(channel: str, query: str) -> str:
@@ -327,22 +340,33 @@ def _snapshot(path, tid, spec, limit, owned, stopped):
     include_comments = scope != "authors"
     found = {}
     author_captured = False
-    title, first, idle, blank_rounds = "", True, 0, 0
-    rounds = (3 if (owned and not discover and not include_comments) else pace["rounds"]) if owned else 1
-    for _ in range(rounds):
+    title, can_expand = "", True
+    idle = rounds = empty_polls = failures = 0
+    stage = "loading" if owned else "reading"
+    # Initial navigation and asynchronous lists have separate budgets. A
+    # permanently busy list must never hold the window lease indefinitely.
+    ready = False
+    last_change = time.monotonic()
+    deadline = last_change + _LOAD_TIMEOUT
+    while True:
         if stopped():
             return [], ""
         script = comment_dom.expression(
-            channel=spec["channel"], discover=discover, advance=owned, first=first, limit=limit,
+            channel=spec["channel"], discover=discover, advance=owned, first=can_expand, limit=limit,
             expected=spec["url"], include_author=include_author, include_comments=include_comments,
         )
         try:
             result = cdp.evaluate(path, script, target_id=tid, isolated=True)
-        except cdp.CDPError:
-            if not owned or not first:
+        except cdp.CDPError as exc:
+            # The isolated world can disappear while Chromium commits a navigation.
+            failures += 1
+            missing = exc.code in ("TARGET_NOT_FOUND", "NO_PAGE_TARGET")
+            exhausted = (ready or missing) and failures >= 3
+            if not owned or time.monotonic() >= deadline or (ready and missing) or exhausted:
                 raise ValueError("标签页已关闭或无法读取，请重新选择来源") from None
             time.sleep(0.4)
             continue
+        failures = 0
         if result.get("target_id") != tid:
             raise ValueError("所选标签页已变更，请重新选择")
         snap = result.get("result") or {}
@@ -351,23 +375,33 @@ def _snapshot(path, tid, spec, limit, owned, stopped):
         if snap.get("captcha_required"):
             raise ValueError("平台触发人机验证，请打开该窗口完成验证后重试")
         if snap.get("login_required"):
-            raise ValueError("该窗口尚未登录目标平台，请打开窗口登录后重试")
+            raise ValueError(_LOGIN_REQUIRED)
         if snap.get("blocked"):
             raise ValueError("平台要求登录或验证，请在所选窗口手动完成后重试")
         current = data.post_url(snap.get("url"))
-        if not current and owned and first:
-            blank_rounds += 1
-            if blank_rounds >= 16:
+        blank = owned and not ready and snap.get("url", "") in ("", "about:blank")
+        if not blank and not _matches(spec, current):
+            raise ValueError("页面已跳转，请检查原帖链接、登录状态或重新选择标签页")
+        if current and spec["kind"] == "post":
+            # Pin an expanded share link even if the document is still loading.
+            spec["url"] = current
+        now = time.monotonic()
+        if owned and (blank or not snap.get("ready", True)):
+            if now >= deadline or now - last_change >= _LOAD_TIMEOUT:
+                if found:
+                    _report(partial_reason="目标页面加载超时")
+                    break
                 raise ValueError("目标页面加载超时，请检查该窗口代理网络是否通畅")
             time.sleep(0.35)
             continue
-        if not _matches(spec, current):
-            raise ValueError("页面已跳转，请检查原帖链接、登录状态或重新选择标签页")
-        if spec["kind"] == "post":
-            # Once a short share URL expands, pin both reading and cleanup
-            # to that exact post, even if the user starts navigating the tab.
-            spec["url"] = current
-        first = first and not (snap.get("opened") or snap.get("items") or snap.get("post_author"))
+        if not ready:
+            ready = True
+            last_change = now
+            deadline = now + _LOAD_TIMEOUT + pace["rounds"] * pace["scroll_max"]
+        # Finding the publisher says nothing about whether the comment drawer
+        # exists yet. Keep looking for its button, but expand it at most once.
+        if snap.get("opened") or snap.get("items"):
+            can_expand = False
         title = str(snap.get("title") or "")[:320]
         before = len(found)
         if discover:
@@ -410,11 +444,42 @@ def _snapshot(path, tid, spec, limit, owned, stopped):
                     found.setdefault(record["key"], record)
                     if len(found) >= comment_cap:
                         break
-        idle = idle+1 if len(found) == before else 0
-        if len(found) != before:
-            _report(found=len(found))
-        target_cap = limit + (1 if (not discover and author_captured and include_comments) else 0)
-        if not owned or (not discover and not include_comments and author_captured) or len(found) >= target_cap or (found and idle >= 4):
+        # A publisher never counts toward the comment quota or starts the
+        # "no more comments" clock. Discovery counts unique post links only.
+        count = len(found) - int(author_captured)
+        next_stage = "scroll" if discover else "reading"
+        if owned and not discover and include_comments and not count:
+            next_stage = "waiting_comments"
+        if next_stage != stage or len(found) != before:
+            stage = next_stage
+            _report(stage=stage, found=len(found))
+        if snap.get("comments_login_required"):
+            if not found:
+                raise ValueError(_LOGIN_REQUIRED)
+            _report(partial_reason="查看评论需要登录")
+            break
+        if not owned or (not discover and not include_comments and author_captured) or count >= limit:
+            break
+        busy = snap.get("busy")
+        empty_polls = empty_polls + 1 if snap.get("empty") and not busy and not count else 0
+        # An empty comment list does not rule out a still-loading author.
+        if empty_polls >= 2 and (discover or not include_author or author_captured):
+            if found:
+                break
+            raise ValueError("页面显示没有搜索结果" if discover else "页面显示暂无评论或评论已关闭")
+        changed = len(found) > before or snap.get("opened")
+        if changed:
+            last_change = now
+        idle = 0 if changed or busy else idle + 1
+        if count and not busy:
+            rounds += 1
+            if rounds >= pace["rounds"] or (idle >= 4 and now - last_change >= _LIST_QUIET):
+                break
+        if now >= deadline or now - last_change >= _LOAD_TIMEOUT:
+            if not found and busy:
+                raise ValueError("搜索结果加载超时，请稍后重试" if discover else "评论区加载超时，请稍后重试")
+            if found and (busy or not count):
+                _report(partial_reason="搜索结果加载超时" if discover else "评论区等待超时")
             break
         time.sleep(random.uniform(pace["scroll_min"], pace["scroll_max"]))
     if not found:
@@ -447,9 +512,17 @@ def collect(spec, limit, stopped):
             tid = cdp.new_page(path, spec["url"], background=True)["target_id"]
         else:
             tid = spec["target_id"]
-        _report(stage="scroll" if spec["kind"] in ("keyword", "profile") else "reading", target_id=tid)
+        _report(stage="loading" if owned else "reading", target_id=tid)
         return _snapshot(path, tid, spec, limit, owned, stopped)
     except ValueError:
+        if tid:
+            try:
+                shot = cdp.screenshot(path, target_id=tid, image_format="jpeg", timeout=2.0)
+                b64 = shot.get("data_base64") or ""
+                if shot.get("target_id") == tid and b64 and len(b64) <= 900_000:
+                    _report(error_image="data:image/jpeg;base64," + b64)
+            except Exception:  # noqa: BLE001 - best-effort diagnostic frame
+                pass
         raise
     except Exception as exc:
         raise ValueError("无法连接浏览器，请确认窗口可用、已登录并且能打开原帖") from exc

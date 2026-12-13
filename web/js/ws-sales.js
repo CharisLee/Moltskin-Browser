@@ -74,11 +74,6 @@
     return String(text || "").replace(/\s+/g, " ").trim().slice(0, limit);
   }
 
-  function initials(name) {
-    const clean = String(name || "?").replace(/^@+/, "").trim();
-    return (clean.slice(0, 2) || "?").toUpperCase();
-  }
-
   function fmtShortTime(iso) {
     if (!iso) return "—";
     const d = new Date(iso);
@@ -157,12 +152,8 @@
     sel.innerHTML = opts.join("");
     if (cur && [...sel.options].some((o) => o.value === cur)) sel.value = cur;
     else if (cur && cur !== "__manual__") {
-      // Keep active filter option even if job has 0 remaining leads after deletion.
-      const extra = document.createElement("option");
-      extra.value = cur;
-      extra.textContent = cur;
-      sel.appendChild(extra);
-      sel.value = cur;
+      salesState.jobFilter = "";
+      sel.value = "";
     }
   }
 
@@ -222,7 +213,6 @@
     const { excerpt, reason } = leadExcerptAndReason(it);
     const checked = salesState.selectedIds.has(it.id);
     const active = salesState.activeLeadId === it.id && !$("salesDetailDrawer").hidden;
-    const subParts = [it.social_handle, it.company, it.role_title, it.email, it.whatsapp, fmtFollowers(it.followers_count)].filter(Boolean);
     const prof = findProfile(it.profile_id);
     const winLabel = it.profile_id ? `#${profileSeq(it.profile_id)} ${it.profile_name || prof?.name || ""}` : "";
     const running = (prof?.status || it.profile_status) === "running";
@@ -235,19 +225,33 @@
       (t) => `<option value="${t}"${it.intent_tier === t ? " selected" : ""}>${t} 级</option>`
     ).join("");
     const rowCls = [active ? "is-active" : "", checked ? "is-selected" : ""].filter(Boolean).join(" ");
+    const meta = (typeof SOCIAL_META !== "undefined" && Object.hasOwn(SOCIAL_META, it.channel)) ? SOCIAL_META[it.channel] : null;
+    const chanLabel = CHANNEL_LABELS[it.channel] || it.channel || "";
+    const platBadge = meta && typeof brandIcon === "function"
+      ? `<span class="sales-plat-badge" style="background:${meta.color}" title="${esc(chanLabel)}" aria-label="${esc(chanLabel)}">${brandIcon(meta.icon)}</span>`
+      : `<span class="sales-plat-badge is-generic" title="${esc(chanLabel)}" aria-label="${esc(chanLabel)}">${esc((chanLabel || "?").slice(0, 1))}</span>`;
+    const handle = String(it.social_handle || "").trim();
+    const extraSub = [it.company, it.role_title, it.email, it.whatsapp, fmtFollowers(it.followers_count)].filter(Boolean).join(" · ");
+    const copyVal = handle || String(it.name || "").trim();
+    const tierKey = ["S", "A", "B", "C"].includes(it.intent_tier) ? it.intent_tier : "B";
 
     return `<tr data-lead-row="${esc(it.id)}"${rowCls ? ` class="${rowCls}"` : ""}>
       <td class="col-check"><input type="checkbox" data-lead-check="${esc(it.id)}"${checked ? " checked" : ""} aria-label="勾选 ${esc(it.name)}"></td>
       <td class="col-lead">
         <div class="sales-lead-cell">
+          ${platBadge}
           <div class="sales-lead-info">
             <div class="sales-lead-name">
-              <strong translate="no" title="${esc(it.name)}">${esc(it.name)}</strong>
+              <strong translate="no" dir="auto" title="${esc(it.name)}">${esc(it.name)}</strong>
+              ${!handle && copyVal ? `<button type="button" class="sales-copy-btn sales-copy-ico" data-copy-text="${esc(copyVal)}" title="复制用户名 ${esc(copyVal)}" aria-label="复制用户名 ${esc(copyVal)}"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg></button>` : ""}
             </div>
-            <div class="sales-lead-sub">
-              <span class="sales-chan-pill">${esc(CHANNEL_LABELS[it.channel] || it.channel)}</span>
-              ${subParts.length ? `<span class="ellipsis" translate="no" title="${esc(subParts.join(" · "))}">${esc(subParts.join(" · "))}</span>` : ""}
-            </div>
+            ${handle ? `<div class="sales-lead-sub">
+              <button type="button" class="sales-copy-btn" data-copy-text="${esc(handle)}" title="点击复制 ${esc(handle)}" aria-label="复制用户名 ${esc(handle)}">
+                <span class="ellipsis" translate="no">${esc(handle)}</span>
+                <svg class="i" aria-hidden="true"><use href="#i-copy"/></svg>
+              </button>
+              ${extraSub ? `<span class="sales-sub-extra ellipsis" translate="no" title="${esc(extraSub)}">· ${esc(extraSub)}</span>` : ""}
+            </div>` : (extraSub || chanLabel ? `<div class="sales-lead-sub"><span class="ellipsis" translate="no" title="${esc(extraSub || chanLabel)}">${esc(extraSub || chanLabel)}</span></div>` : "")}
           </div>
         </div>
       </td>
@@ -258,8 +262,8 @@
             ${it.discovery_intent ? `<span class="sales-intent-tag">${esc(it.discovery_intent)}</span>` : ""}
           </div>
           ${it.discovery_job_id
-            ? `<button type="button" class="sales-job-chip" data-filter-job="${esc(it.discovery_job_id)}" title="筛选该任务全部客户" translate="no">${esc(it.discovery_job_name || it.discovery_job_id)}</button>`
-            : `<span class="muted" style="font-size:11px">—</span>`}
+            ? `<button type="button" class="sales-job-chip" data-filter-job="${esc(it.discovery_job_id)}" title="筛选该任务全部客户" translate="no"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><span>${esc(it.discovery_job_name || it.discovery_job_id)}</span></button>`
+            : `<span class="sales-job-none">手动来源</span>`}
         </div>
       </td>
       <td class="col-evidence">
@@ -270,24 +274,29 @@
       </td>
       <td class="col-stage">
         <div class="sales-inline-controls">
-          <select class="select sales-inline-stage" data-inline-stage="${esc(it.id)}" aria-label="修改跟进状态">${stageOpts}</select>
-          <select class="select sales-inline-tier" data-inline-tier="${esc(it.id)}" aria-label="修改客户评级">${tierOpts}</select>
+          <label class="sales-pill-select" data-stage="${esc(stageVal)}">
+            <select data-inline-stage="${esc(it.id)}" aria-label="修改跟进状态">${stageOpts}</select>
+            <svg class="i" aria-hidden="true"><use href="#i-chev"/></svg>
+          </label>
+          <label class="sales-tier-select" data-tier="${esc(tierKey)}" title="客户评级">
+            <select data-inline-tier="${esc(it.id)}" aria-label="修改客户评级">${tierOpts}</select>
+          </label>
         </div>
       </td>
       <td class="col-window">
         <div class="sales-win-cell">
           ${winLabel
-            ? `<span class="sales-win-badge" title="${esc(winLabel)}"><span class="sales-win-dot" data-running="${running}"></span><span class="sales-win-name" translate="no">${esc(winLabel)}</span></span>`
-            : `<span class="muted" style="font-size:11.5px">未绑定</span>`}
+            ? `<span class="sales-win-badge" data-running="${running}" title="${esc(winLabel)}${running ? " · 运行中" : ""}"><svg class="i" aria-hidden="true"><use href="#i-window"/></svg><span class="sales-win-name" translate="no">${esc(winLabel)}</span>${running ? `<span class="sales-win-live">运行中</span>` : ""}</span>`
+            : `<span class="sales-win-none">未绑定窗口</span>`}
           ${it.conflict_count > 0 ? `<span class="sales-conflict-tag" title="跨窗口重复记录">撞号 (${it.conflict_count})</span>` : ""}
         </div>
       </td>
       <td class="col-time sales-time-cell">${esc(fmtShortTime(it.updated_at || it.created_at))}</td>
       <td class="col-actions">
         <div class="sales-row-actions">
-          ${postUrl ? `<button type="button" class="btn small ghost" data-open-target="post" data-open-lead="${esc(it.id)}" title="在关联指纹窗口中打开原帖/视频">看原帖</button>` : ""}
-          <button type="button" class="btn small" data-open-target="profile" data-open-lead="${esc(it.id)}" title="在关联指纹窗口中打开客户主页或会话">去联系</button>
-          <button type="button" class="btn small ghost" data-open-detail="${esc(it.id)}">详情</button>
+          <button type="button" class="sales-act-contact" data-open-target="profile" data-open-lead="${esc(it.id)}" title="在关联指纹窗口中打开客户主页或会话"><span>去联系</span><svg class="i" aria-hidden="true"><use href="#i-arrow-up-right"/></svg></button>
+          ${postUrl ? `<button type="button" class="sales-act-icon" data-open-target="post" data-open-lead="${esc(it.id)}" title="在关联指纹窗口中看原帖" aria-label="看原帖"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg></button>` : `<span class="sales-act-spacer" aria-hidden="true"></span>`}
+          <button type="button" class="sales-act-icon" data-open-detail="${esc(it.id)}" title="客户详情" aria-label="详情"><svg class="i" aria-hidden="true"><use href="#i-panel-open"/></svg></button>
         </div>
       </td>
     </tr>`;
@@ -528,6 +537,12 @@
   }
 
   window.loadSalesHub = loadSalesHub;
+  window.clearSalesJobFilterIf = (jobId) => {
+    if (!jobId || salesState.jobFilter !== jobId) return;
+    salesState.jobFilter = "";
+    if ($("salesJobFilter")) $("salesJobFilter").value = "";
+    syncJobBanner();
+  };
   window.openCommentCustomer = async (leadId) => {
     go("sales-hub");
     salesState.stageGroup = "";
@@ -614,6 +629,8 @@
     if (stageSel) {
       const id = stageSel.dataset.inlineStage;
       const stage = stageSel.value;
+      const stageWrap = stageSel.closest(".sales-pill-select");
+      if (stageWrap) stageWrap.dataset.stage = stage;
       try {
         const updated = await api(`/sales-ops/leads/${encodeURIComponent(id)}`, {
           method: "PATCH",
@@ -633,6 +650,8 @@
     if (tierSel) {
       const id = tierSel.dataset.inlineTier;
       const intent_tier = tierSel.value;
+      const tierWrap = tierSel.closest(".sales-tier-select");
+      if (tierWrap) tierWrap.dataset.tier = intent_tier;
       try {
         const updated = await api(`/sales-ops/leads/${encodeURIComponent(id)}`, {
           method: "PATCH",
@@ -648,8 +667,52 @@
     }
   });
 
+  async function copyLeadHandle(text, btn) {
+    if (!text) return;
+    let ok = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      }
+    } catch (_) {}
+    if (!ok) {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.cssText = "position:fixed;opacity:0;pointer-events:none";
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand("copy");
+        ta.remove();
+      } catch (_) {}
+    }
+    if (!ok) {
+      toast("复制失败，请手动复制", true);
+      return;
+    }
+    if (btn) {
+      const use = btn.querySelector("use");
+      btn.classList.add("is-copied");
+      if (use) use.setAttribute("href", "#i-check");
+      clearTimeout(btn._copyTimer);
+      btn._copyTimer = setTimeout(() => {
+        btn.classList.remove("is-copied");
+        if (use) use.setAttribute("href", "#i-copy");
+      }, 1300);
+    }
+    toast(`已复制 ${text}`);
+  }
+
   $("salesTableBody")?.addEventListener("click", (e) => {
-    if (e.target.closest("input, select, option")) return;
+    if (e.target.closest("input, select, option, .sales-pill-select, .sales-tier-select")) return;
+    const copyBtn = e.target.closest("[data-copy-text]");
+    if (copyBtn) {
+      e.stopPropagation();
+      copyLeadHandle(copyBtn.dataset.copyText || "", copyBtn);
+      return;
+    }
     const jobBtn = e.target.closest("[data-filter-job]");
     if (jobBtn) {
       salesState.jobFilter = jobBtn.dataset.filterJob || "";

@@ -592,7 +592,7 @@ Structured input supports `author`, `text`, `author_id`, `handle`, `profile_url`
 | `POST /jobs/{id}/items/{row_id}/review` | Submit `{"action":"accept","reason":"Confirmed a wholesale inquiry"}` or `{"action":"ignore"}`. Manual acceptance records the supplied reason. |
 | `GET /jobs/{id}/export.csv` | Same state, channel, intent and text filters. UTF-8 with BOM, one row per original comment. |
 | `GET /jobs/{id}/live?after={event_id}` | Live war-room snapshot: activity `events` newer than `after` (search, found, open, read, judge, lead, goal, done, error), per-window `windows` (current stage, tab, items found, failures), the keyword `plan` with posts read and leads per query, the conversion `funnel` and `outreach_lead_ids` still awaiting first contact. |
-| `POST /jobs/{id}/frames/{profile_id}` | JPEG data URL of the tab the job is driving in that window (falls back to the window's front page). Returns `image: null` when the window is not running. The window must belong to the job and the token must be allowed to access it. |
+| `POST /jobs/{id}/frames/{profile_id}` | JPEG data URL of the active reading tab only. Display a frame only when `live` and `running` are true and `source_id` and `target_id` match the window's current source and tab in `/live`. Returns `image: null` if no matching frame is available. The window must belong to the job and the token must be allowed to access it. |
 
 Collection depends on rendered pages. Login prompts and missing or changed comment markup can require manual action. A completed job reports the visible records it processed. There is no guarantee of exhaustive platform coverage. See the [Chinese usage guide and test procedure](SALES_COMMENTS.md).
 

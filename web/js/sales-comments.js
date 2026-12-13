@@ -316,6 +316,7 @@
     if (!editing) scroll.scrollTop = 0;
     editing = true;
     stopRefresh();
+    frames.clear();
     error();
     $("cmWorkspace").hidden = $("cmNew").hidden = true;
     $("cmStart").hidden = false;
@@ -470,13 +471,14 @@
   };
 
   const controls = { running: ["pause", "暂停"], paused: ["resume", "继续"], failed: ["retry", "重试失败来源"] };
+  const deletingTasks = new Set();
 
   function renderTaskBar() {
     const bar = $("cmTaskBar");
     if (!bar) return;
     if (!history.length) {
       bar.hidden = true;
-      bar.replaceChildren();
+      if (bar._rendered !== "") bar.innerHTML = bar._rendered = "";
       return;
     }
     bar.hidden = false;
@@ -485,40 +487,94 @@
     const others = history.filter(h => h.status !== "running");
     const visible = [...running, ...others].slice(0, 7);
     if (!editing && job && !visible.some(h => h.id === job.id)) visible[visible.length - 1] = job;
-    const tabs = visible.map(item => {
+    const markup = visible.map(item => {
       const active = !editing && job?.id === item.id;
-      const accepted = item.summary?.accepted ?? item.accepted ?? 0;
-      const meta = item.status === "running" ? "进行中"
-        : item.status === "failed" ? "需重试"
-        : item.status === "paused" ? "已暂停"
-        : accepted ? `${accepted} 位` : "已完成";
-      return `<button type="button" class="cm-task-tab" data-cm-task="${esc(item.id)}" aria-pressed="${active}" title="${esc(item.name)}">
-        <span class="cm-task-dot" data-status="${esc(item.status)}"></span>
-        <span class="cm-task-name-txt" translate="no">${esc(item.name)}</span>
-        <span class="cm-task-meta">${esc(meta)}</span>
-      </button>`;
+      const metaHtml = item.status === "running"
+        ? `<span class="cm-task-meta" data-status="running">进行中</span>`
+        : "";
+      const tip = `${item.name} · ${status[item.status] || item.status}`;
+      const busy = deletingTasks.has(item.id);
+      return `<div class="cm-task-item" data-active="${active}" data-status="${esc(item.status)}">
+        <button type="button" class="cm-task-tab" data-cm-task="${esc(item.id)}" data-status="${esc(item.status)}" aria-pressed="${active}" title="${esc(tip)}">
+          <span class="cm-task-name-txt" translate="no">${esc(item.name)}</span>${metaHtml}
+        </button>
+        <button type="button" class="cm-task-del" data-cm-delete="${esc(item.id)}" aria-label="删除任务 ${esc(item.name)}" title="删除任务"${busy ? " disabled" : ""}>
+          <svg class="i" aria-hidden="true"><use href="#i-x"/></svg>
+        </button>
+      </div>`;
     }).join("");
-    bar.innerHTML = `<button type="button" class="cm-task-tab cm-task-tab-new" data-cm-task="__new__" aria-pressed="${editing}">
-      <svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><span>新建任务</span>
-    </button><span class="cm-task-tab-sep" aria-hidden="true"></span>${tabs}`;
+    if (bar._rendered !== markup) bar.innerHTML = bar._rendered = markup;
   }
 
   function renderHistory() {
-    $("cmHistory").hidden = history.length <= 1;
+    $("cmHistory").hidden = history.length <= 7;
     $("cmHistory").innerHTML = '<option disabled value="">历史任务</option>' + history.map(item =>
       `<option translate="no" value="${esc(item.id)}">${esc(fmtTime(item.created_at))} · ${esc(item.name)}</option>`).join("");
     $("cmHistory").value = editing ? "" : job?.id || "";
     renderTaskBar();
   }
 
+  async function deleteTask(id) {
+    if (!id || deletingTasks.has(id)) return;
+    const item = history.find(h => h.id === id);
+    if (!item) return;
+    const runningItem = item.status === "running";
+    const ok = typeof askConfirm === "function"
+      ? await askConfirm({
+          title: runningItem ? "停止并删除开发任务？" : "删除开发任务？",
+          text: `${runningItem ? "将先停止当前运行中的任务" : "将移除任务"}「<b>${esc(item.name)}</b>」的运行记录。<br>已录入「客户表」的客户及原帖证据会完整保留，不会被删除。`,
+          okText: "删除任务",
+          danger: true,
+        })
+      : window.confirm(`确定删除任务「${item.name}」吗？（已录入客户表的客户会保留）`);
+    if (!ok) return;
+    deletingTasks.add(id);
+    renderTaskBar();
+    try {
+      await api(`${base}/jobs/${encodeURIComponent(id)}`, { method: "DELETE" });
+      window.clearSalesJobFilterIf?.(id);
+      history = history.filter(h => h.id !== id);
+      const removedCurrent = job?.id === id;
+      const viewingDeleted = !editing && removedCurrent;
+      if (removedCurrent) {
+        stopRefresh();
+        disconnectLive();
+        if ($("cmEvidence")?.open) closeModal("cmEvidence");
+        job = null;
+      }
+      if (!history.length) {
+        compose();
+      } else if (viewingDeleted) {
+        selectJob(history[0].id);
+      } else {
+        if (editing) $("cmCancel").hidden = !job;
+        renderHistory();
+      }
+      toast("已删除任务，客户表数据已保留");
+    } catch (err) {
+      toast(err.message, true);
+      try {
+        const data = await api(base + "/jobs");
+        if (Array.isArray(data?.jobs)) history = data.jobs;
+      } catch (_) {}
+      renderHistory();
+      if (job?.id === id && !editing) refresh();
+    } finally {
+      deletingTasks.delete(id);
+      renderTaskBar();
+    }
+  }
+
   $("cmTaskBar")?.addEventListener("click", (e) => {
+    const delBtn = e.target.closest("[data-cm-delete]");
+    if (delBtn) {
+      e.stopPropagation();
+      deleteTask(delBtn.dataset.cmDelete);
+      return;
+    }
     const btn = e.target.closest("[data-cm-task]");
     if (!btn) return;
     const id = btn.dataset.cmTask;
-    if (id === "__new__") {
-      if (!editing) compose();
-      return;
-    }
     if (editing || job?.id !== id) selectJob(id);
   });
 
@@ -562,6 +618,26 @@
     return `<span class="cm-badge" data-tone="${esc(tone)}">${esc(r.intent)}</span>`;
   }
 
+  const loginUrls = {
+    linkedin: "https://www.linkedin.com/login",
+    tiktok: "https://www.tiktok.com/login",
+    douyin: "https://www.douyin.com/",
+    instagram: "https://www.instagram.com/accounts/login/",
+    youtube: "https://accounts.google.com/ServiceLogin?service=youtube",
+  };
+
+  function loginTargetUrl(source) {
+    if (!source) return "";
+    if (/^https?:\/\//i.test(source.url || "")) return source.url;
+    return loginUrls[source.channel] || "";
+  }
+
+  function loginAction(pid, source) {
+    if (!pid || !/尚未登录|人机验证|要求登录或验证/.test(source?.error || "")) return "";
+    const targetUrl = loginTargetUrl(source);
+    return `<button type="button" class="cm-link-btn cm-open-win" data-cm-open-win="${esc(pid)}" data-cm-open-url="${esc(targetUrl)}">${icon("window")}<span>打开窗口登录</span></button>`;
+  }
+
   function renderSources() {
     const rows = job.sources;
     const expanded = sourceChoice ?? false;
@@ -585,7 +661,7 @@
         ${s.profile_id ? line(profileName(s.profile_id)) : `<span>${s.kind === "scraper" ? "已有记录" : "本地导入"}</span>`}
         <progress max="100" value="${progress}" aria-label="${esc(title)}"></progress>
         <span class="cm-count">${count}</span><span class="cm-status">${desc}</span>
-        ${s.error ? `<span class="cm-why"><span>${esc(s.error)}</span>${s.profile_id ? `<button type="button" class="cm-link-btn cm-open-win" data-cm-open-win="${esc(s.profile_id)}" data-cm-open-url="${esc(s.url || "")}">${icon("window")}<span>打开窗口登录</span></button>` : ""}${link(s.url, "查看来源")}</span>` : ""}
+        ${s.error ? `<span class="cm-why"><span>${esc(s.error)}</span>${loginAction(s.profile_id, s)}${link(s.url, "查看来源")}</span>` : ""}
       </div>`;
     }).join(""));
   }
@@ -595,12 +671,10 @@
     const url = btn.dataset.cmOpenUrl || "";
     btn.disabled = true;
     try {
-      await api(`/profiles/${encodeURIComponent(pid)}/launch`, { method: "POST", body: JSON.stringify({ background: false }) });
-      if (/^https:\/\//i.test(url)) {
-        try {
-          await api(`/profiles/${encodeURIComponent(pid)}/pages`, { method: "POST", body: JSON.stringify({ url }) });
-        } catch (_) {}
-      }
+      await api(`/profiles/${encodeURIComponent(pid)}/focus`, {
+        method: "POST",
+        body: JSON.stringify({ url, launch_if_stopped: true }),
+      });
       toast("已唤起窗口，登录或完成验证后点「重试失败来源」即可继续");
     } catch (err) {
       toast(err.message, true);
@@ -615,14 +689,16 @@
   };
 
   /* ---------- AI 找客现场：窗口实况 · 搜索计划 · AI 动态 · 转化漏斗 ---------- */
-  const stageText = { searching: "搜索中", scroll: "浏览中", opening: "打开帖子", reading: "读取中", judging: "AI 判定", cooldown: "拟人停顿" };
+  const stageText = {
+    searching: "搜索中", scroll: "浏览中", opening: "打开帖子", loading: "加载中…",
+    waiting_comments: "加载中…", reading: "读取中", judging: "AI 判定", cooldown: "拟人停顿",
+  };
   const feedIcons = {
     plan: "brain", search: "search", found: "list", open: "window", read: "eye", judge: "brain",
     lead: "check", goal: "bolt", done: "check", error: "x", control: "clock",
   };
-  let live = null, lastEventId = 0, frameTimer = 0;
-  const frames = new Map();
-  const framesInflight = new Set();
+  let live = null, lastEventId = 0;
+  let frames = new Map();
   const isRunning = () => Boolean(job) && (job.status === "running" || (job.sources || []).some(s => s.status === "running"));
   const clock = iso => {
     const d = new Date(iso);
@@ -640,7 +716,8 @@
       }
       if (cur.stage === "judging") return "AI 正在判定读到的发帖人和评论";
       if (cur.stage === "cooldown") return "拟人停顿中，准备打开下一帖";
-      if (cur.stage === "opening") return `正在打开 ${where} 帖子`;
+      if (cur.stage === "opening" || cur.stage === "loading") return `正在打开 ${where} 帖子`;
+      if (cur.stage === "waiting_comments") return "评论区 · 正在加载…";
       return "正在读取发帖人与评论区" + (cur.found ? ` · 已读到 ${cur.found} 条` : "");
     }
     if (w.last_error && job.status !== "completed") return w.last_error.error || "此窗口需要处理";
@@ -654,11 +731,13 @@
     const wins = live?.windows || [];
     if (!wins.length) {
       box.dataset.key = "";
-      paint("cmLiveWindows", `<div class="cm-live-empty">${icon("window")}<span>${
-        job.status === "running" && live === null ? "正在连接任务现场…" : "本任务使用导入数据，没有派出浏览器窗口，直接查看下方线索即可"
-      }</span></div>`);
+      box.dataset.count = "0";
+      const message = live ? "本任务使用导入数据，没有派出浏览器窗口，直接查看下方线索即可" :
+        live === null ? "正在连接任务现场…" : isRunning() ? "正在自动重连…" : "连接失败";
+      paint("cmLiveWindows", `<div class="cm-live-empty">${icon("window")}<span>${message}</span></div>`);
       return;
     }
+    box.dataset.count = String(wins.length);
     const key = wins.map(w => w.profile_id).join("|");
     if (box.dataset.key !== key) {
       box.dataset.key = key;
@@ -667,8 +746,8 @@
         <header><span class="cm-tile-brand"></span><span class="cm-tile-name cm-clip" translate="no"></span><span class="cm-stage"></span></header>
         <button type="button" class="cm-screen" data-cm-focus="${esc(w.profile_id)}" title="在前台打开这个窗口">
           <img alt="" hidden><span class="cm-screen-empty"></span><span class="cm-rec" hidden>LIVE</span>
-          <span class="cm-caption"></span>
         </button>
+        <div class="cm-tile-caption cm-caption"></div>
         <footer><span class="cm-tile-stats cm-clip"></span><span class="cm-tile-act"></span></footer>
       </article>`).join("");
     }
@@ -678,7 +757,9 @@
       const cur = w.current;
       const err = !cur && w.last_error && job.status !== "completed" ? w.last_error : null;
       const prof = state.profiles?.find(p => p.id === w.profile_id);
+      const isActing = Boolean(cur && job.status === "running");
       tile.dataset.state = cur ? (cur.stage || "busy") : err ? "error" : "idle";
+      tile.dataset.acting = isActing ? "true" : "false";
       tile.querySelector(".cm-tile-brand").innerHTML = platform(cur?.channel || err?.channel || "");
       tile.querySelector(".cm-tile-name").textContent = profileName(w.profile_id);
       tile.querySelector(".cm-stage").textContent = cur ? (stageText[cur.stage] || "运行中") :
@@ -692,21 +773,31 @@
         statsEl.dataset.html = statsHtml;
         statsEl.innerHTML = statsHtml;
       }
-      tile.querySelector(".cm-tile-act").innerHTML = err
-        ? `<button type="button" class="cm-link-btn cm-open-win" data-cm-open-win="${esc(w.profile_id)}" data-cm-open-url="${esc(err.url || "")}">${icon("window")}<span>打开窗口登录</span></button>`
-        : "";
+      tile.querySelector(".cm-tile-act").innerHTML = loginAction(w.profile_id, err);
       const shot = frames.get(w.profile_id);
+      const previewImg = shot?.image || err?.snapshot || "";
       const img = tile.querySelector("img");
       const empty = tile.querySelector(".cm-screen-empty");
-      if (shot?.image) {
-        if (img.getAttribute("src") !== shot.image) img.src = shot.image;
+      if (previewImg) {
+        if (img.getAttribute("src") !== previewImg) img.src = previewImg;
         img.hidden = false;
         empty.textContent = "";
       } else {
         img.hidden = true;
-        empty.textContent = prof?.status === "running" ? "正在连接窗口画面…" : "窗口未启动，轮到它时会自动在后台打开";
+        img.removeAttribute("src");
+        if (shot) empty.textContent = shot.image === null ? "正在自动重连…" : "正在连接窗口画面…";
+        else if (err) empty.textContent = /尚未登录|人机验证|要求登录或验证/.test(err.error || "")
+          ? "点击画面或下方按钮，前往窗口登录 / 验证"
+          : "点击画面前往该窗口查看状态";
+        else if (!cur && !err && job.status === "running" && prof?.status !== "running") {
+          empty.textContent = "窗口未启动，轮到它时会自动在后台打开";
+        } else empty.textContent = tile.querySelector(".cm-stage").textContent;
       }
-      tile.querySelector(".cm-rec").hidden = !(cur && shot?.live && isRunning());
+      tile.querySelector(".cm-rec").hidden = !shot?.image;
+      const screenEl = tile.querySelector(".cm-screen");
+      if (screenEl && typeof window.syncAiFluidAura === "function") {
+        window.syncAiFluidAura(screenEl, isActing);
+      }
     }
   }
 
@@ -726,7 +817,7 @@
       ].filter(Boolean);
       const detail = parts.join(" · ");
       return `<div class="cm-plan-row" data-status="${esc(r.status)}">
-        <span class="cm-plan-idx">${i + 1}</span>${platform(r.channel)}
+        <span class="cm-plan-idx">${String(i + 1).padStart(2, "0")}</span>${platform(r.channel)}
         <span class="cm-plan-q cm-clip" translate="no" title="${esc(r.query)}">${esc(r.query)}</span>
         <span class="cm-plan-win cm-clip" translate="no">${r.profile_id ? esc(profileName(r.profile_id)) : ""}</span>
         <span class="cm-plan-detail cm-clip" title="${esc(detail)}">${parts.map(t => `<span>${esc(t)}</span>`).join("<i> · </i>")}</span>
@@ -768,7 +859,8 @@
     const queries = f ? f.queries : (job.planned_queries || []).length;
     const steps = [
       queries ? funnelStep("queries", "搜索词", queries, "AI 拆词", stages.has("search")) : "",
-      f?.posts ? funnelStep("posts", "浏览帖子", `${f.posts_done}/${f.posts}`, "窗口逐帖阅读", stages.has("reading") || stages.has("opening")) : "",
+      f?.posts ? funnelStep("posts", "浏览帖子", `${f.posts_done}/${f.posts}`, "窗口逐帖阅读",
+        ["opening", "loading", "waiting_comments", "reading"].some(stage => stages.has(stage))) : "",
       funnelStep("items", "读到线索", f ? f.items : s.total, f?.authors ? `发帖人 ${f.authors}` : "发帖人 + 评论", false),
       funnelStep("analyzed", "AI 判定", s.analyzed, `待核实 ${s.review}`, stages.has("judging")),
       funnelStep("leads", "入客户表", s.accepted, `新录入 ${s.created} 位`, false),
@@ -781,36 +873,44 @@
 
   function renderLive() {
     if (!job) return;
+    const running = isRunning();
+    if (!running) frames.clear();
     renderFunnel();
     renderPlan();
     renderLiveWindows();
     const pill = $("cmLiveState");
-    const running = isRunning();
-    pill.dataset.live = String(running);
+    pill.hidden = !live;
+    pill.dataset.live = String(running && !pill.hidden);
     pill.textContent = running ? "实时" : job.status === "paused" ? "已暂停" : job.status === "failed" ? "需处理" : "已结束";
     const count = live?.funnel?.leads ?? ((job.summary?.created || 0) + (job.summary?.appended || 0));
     $("cmOutreachCount").textContent = count;
     $("cmGoOutreach").disabled = !count;
   }
 
+  function disconnectLive() {
+    live = false;
+    frames.clear();
+    $("cmLiveState").hidden = true;
+    $("cmLiveState").dataset.live = "false";
+    renderLiveWindows();
+  }
+
   async function refreshLive(id) {
     const jid = job.id;
     try {
-      const data = await api(`${base}/jobs/${jid}/live?after=${lastEventId}`);
+      const data = await api(`${base}/jobs/${jid}/live?after=${lastEventId}`, { signal: AbortSignal.timeout(8000) });
       if (id !== refreshId || job?.id !== jid) return;
-      const reset = live === null;
+      const reset = !lastEventId;
       live = data;
       if (data.events.length) lastEventId = data.events[data.events.length - 1].id;
       renderFeed(data.events, reset);
     } catch (_) {
       if (id !== refreshId || job?.id !== jid) return;
-      if (live === null) {
-        live = false;
-        renderFeed([], true);
-      }
+      disconnectLive();
+      return;
     }
-    renderLive();
     scheduleFrames();
+    renderLive();
   }
 
   function liveInView() {
@@ -820,44 +920,50 @@
   }
 
   function scheduleFrames() {
-    clearTimeout(frameTimer);
-    if (!job || editing || state.page !== "sales-comments" || document.hidden || !live) return;
-    const running = isRunning();
-    if (liveInView()) {
-      for (const w of live.windows || []) {
-        if (!running && frames.has(w.profile_id)) continue;
-        const prof = state.profiles?.find(p => p.id === w.profile_id);
-        if (!w.current && prof && prof.status !== "running") continue;
-        captureFrame(w.profile_id);
-      }
+    // Only request frames after a fresh /live response. A profile can move to
+    // another post (or reuse a tab) while the previous screenshot is in flight.
+    const previous = frames;
+    frames = new Map();
+    if (!isRunning() || editing || state.page !== "sales-comments" || document.hidden || !liveInView()) return;
+    for (const { profile_id: pid, current } of live.windows || []) {
+      if (!current?.target_id || current.id == null) continue;
+      const old = previous.get(pid);
+      const frame = old?.jid === job.id && old.source === current.id && old.target === current.target_id
+        ? old : { jid: job.id, source: current.id, target: current.target_id };
+      frames.set(pid, frame);
+      if (!frame.pending) captureFrame(pid, frame);
     }
-    if (running) frameTimer = setTimeout(scheduleFrames, 2400);
   }
 
-  async function captureFrame(pid) {
-    if (framesInflight.has(pid) || !job) return;
-    framesInflight.add(pid);
-    const jid = job.id;
+  async function captureFrame(pid, frame) {
+    frame.pending = true;
+    let res;
     try {
-      const res = await post(`${base}/jobs/${jid}/frames/${encodeURIComponent(pid)}`);
-      if (job?.id !== jid) return;
-      if (res.image) frames.set(pid, { image: res.image, live: res.live });
-      else if (!res.running) frames.delete(pid);
-      renderLiveWindows();
+      res = await api(`${base}/jobs/${frame.jid}/frames/${encodeURIComponent(pid)}`, {
+        method: "POST", body: "{}", signal: AbortSignal.timeout(5000),
+      });
     } catch (_) {
-      /* The window may be busy or closing; try again on the next tick. */
-    } finally {
-      framesInflight.delete(pid);
+      // A failed or timed-out capture invalidates the previous image too.
     }
+    frame.pending = false;
+    if (frames.get(pid) !== frame) return;
+    const matches = res?.running === true && res.live === true &&
+      res.source_id === frame.source && res.target_id === frame.target;
+    frame.image = matches && res.image ? res.image : null;
+    renderLiveWindows();
   }
 
   async function focusWindow(pid) {
-    const tid = live?.windows?.find(w => w.profile_id === pid)?.current?.target_id;
+    const win = live?.windows?.find(w => w.profile_id === pid);
+    const tid = win?.current?.target_id || "";
+    const err = !win?.current && win?.last_error && job?.status !== "completed" ? win.last_error : null;
+    const url = !tid && err ? loginTargetUrl(err) : "";
     try {
-      await api(`/profiles/${encodeURIComponent(pid)}/launch`, { method: "POST", body: JSON.stringify({ background: false }) });
-      if (tid) {
-        await api(`/profiles/${encodeURIComponent(pid)}/pages/activate`, { method: "POST", body: JSON.stringify({ target_id: tid }) }).catch(() => {});
-      }
+      await api(`/profiles/${encodeURIComponent(pid)}/focus`, {
+        method: "POST",
+        body: JSON.stringify({ target_id: tid, url, launch_if_stopped: true }),
+      });
+      if (url) toast("已唤起窗口，登录或完成验证后点「重试失败来源」即可继续");
     } catch (err) { toast(err.message, true); }
   }
 
@@ -878,10 +984,12 @@
       window.openOutreachForLeads?.(live?.outreach_lead_ids || []);
     }
   };
-  scroll.addEventListener("scroll", () => {
-    if (live && !frameTimer && liveInView()) scheduleFrames();
-  }, { passive: true });
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) scheduleFrames(); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && frames.size) {
+      frames.clear();
+      renderLiveWindows();
+    }
+  });
 
   function renderJob() {
     const s = job.summary;
@@ -978,8 +1086,6 @@
     refreshId++;
     clearTimeout(timer);
     clearTimeout(searchTimer);
-    clearTimeout(frameTimer);
-    frameTimer = 0;
   }
 
   function pendingResults() {
@@ -992,14 +1098,15 @@
     if (!job || editing || state.page !== "sales-comments") return;
     const id = refreshId;
     const path = base + "/jobs/" + job.id;
+    let latest = initial;
     try {
-      const latest = initial || await api(path);
+      latest = initial || await api(path, { signal: AbortSignal.timeout(8000) });
       if (id !== refreshId) return;
       if (job.status !== "failed" && latest.status === "failed") sourceChoice = null;
       job = latest;
       renderJob();
       const [result] = await Promise.all([
-        api(`${path}/items?${filters()}&page=${page}&limit=${pageSize}`),
+        api(`${path}/items?${filters()}&page=${page}&limit=${pageSize}`, { signal: AbortSignal.timeout(8000) }),
         refreshLive(id),
       ]);
       if (id !== refreshId) return;
@@ -1009,17 +1116,19 @@
       }
       error();
       renderItems(result);
-      if (job.status === "running" || job.sources.some(s => s.status === "running")) {
-        timer = setTimeout(() => refresh(), 1500);
-      }
     } catch (err) {
       if (id !== refreshId) return;
+      if (!latest) disconnectLive();
       if ($("cmTable").getAttribute("aria-busy") === "true") {
         paint("cmTable", "");
         $("cmTable").setAttribute("aria-busy", "false");
         $("cmFiltered").hidden = $("cmPager").hidden = true;
       }
-      error(err.message);
+      if ($("cmError").textContent !== err.message) error(err.message);
+    } finally {
+      if (id === refreshId && isRunning() && !editing && state.page === "sales-comments") {
+        timer = setTimeout(() => refresh(), 1500);
+      }
     }
   }
 
@@ -1047,6 +1156,7 @@
     live = null;
     lastEventId = 0;
     frames.clear();
+    $("cmLiveState").hidden = true;
     $("cmLiveWindows").dataset.key = "";
     $("cmFeed").innerHTML = "";
     $("cmPlan").hidden = true;
@@ -1287,6 +1397,7 @@
     leave() {
       session++;
       stopRefresh();
+      if (job) disconnectLive();
       if ($("cmEvidence").open) closeModal("cmEvidence");
     },
   };
