@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..core import team_sync
 
@@ -62,6 +62,16 @@ class BundleExportRequest(BaseModel):
 class SyncActionOptions(BaseModel):
     force: bool = False
     allow_cross_os: bool = False
+
+
+class PushOptions(BaseModel):
+    force: bool = False
+    expected_revision: int | None = Field(default=None, ge=0)
+
+
+class UnlockOptions(BaseModel):
+    force: bool = False
+    expected_token: str | None = None
 
 
 @router.get("/api/v1/sync/config")
@@ -127,11 +137,20 @@ def run_team_sync_now(payload: SyncActionOptions = Body(default_factory=SyncActi
         _raise_sync(exc)
 
 
+@router.get("/api/v1/sync/profiles/{profile_id}/revision")
+def team_profile_revision(profile_id: str):
+    """确认覆盖前读取远端版本号与提交人，不下载浏览器状态。"""
+    try:
+        return {"data": team_sync.remote_revision(profile_id)}
+    except team_sync.TeamSyncError as exc:
+        _raise_sync(exc)
+
+
 @router.post("/api/v1/sync/profiles/{profile_id}/push")
-def push_single_profile(profile_id: str, payload: SyncActionOptions = Body(default_factory=SyncActionOptions)):
+def push_single_profile(profile_id: str, payload: PushOptions = Body(default_factory=PushOptions)):
     """将单个窗口（指纹 + 代理 + 凭证 + 便携 Cookie）加密推送到团队存储。"""
     try:
-        return {"data": team_sync.push_profile(profile_id, force=payload.force)}
+        return {"data": team_sync.push_profile(profile_id, force=payload.force, expected_revision=payload.expected_revision)}
     except team_sync.TeamSyncError as exc:
         _raise_sync(exc)
 
@@ -146,10 +165,13 @@ def pull_single_profile(profile_id: str, payload: SyncActionOptions = Body(defau
 
 
 @router.post("/api/v1/sync/profiles/{profile_id}/unlock")
-def unlock_single_profile(profile_id: str, payload: SyncActionOptions = Body(default_factory=SyncActionOptions)):
+def unlock_single_profile(profile_id: str, payload: UnlockOptions = Body(default_factory=UnlockOptions)):
     """释放（或强制接管）指定窗口的团队占用锁。"""
     try:
-        return {"data": team_sync.release_lock(profile_id, force=payload.force)}
+        result = team_sync.release_lock(profile_id, force=payload.force, expected_token=payload.expected_token)
+        if not result["released"] and payload.expected_token:
+            raise team_sync.TeamSyncError("TEAM_LOCK_CHANGED", "此窗口的占用者已变更，请刷新后重新确认", 409)
+        return {"data": result}
     except team_sync.TeamSyncError as exc:
         _raise_sync(exc)
 

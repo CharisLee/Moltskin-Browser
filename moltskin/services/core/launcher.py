@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -145,13 +146,17 @@ def _finish_session(
         if not changed.rowcount:
             return
         profile_status = "ready" if state in ("stopped", "killed") else "crashed"
-        conn.execute(
+        latest = conn.execute(
             "UPDATE profiles SET status=?, updated_at=? WHERE id=? AND last_session_id=?",
             (profile_status, db.now(), profile_id, session_id),
         )
+    # A failed startup has no browser state to publish. The pending launch
+    # releases its own lease only after it has reaped the child.
+    if not latest.rowcount or state == "failed":
+        return
     try:
         from . import team_sync
-        team_sync.on_after_close(profile_id)
+        team_sync.on_after_close(profile_id, session_id)
     except Exception:  # noqa: BLE001
         pass
 
@@ -527,27 +532,51 @@ def _auto_autofill_watcher(profile_id: str, profile_dir: Path, proc: subprocess.
                 pass
 
 
-def launch(profile_id: str, actor: str = "local", *, background: bool = False) -> dict:
-    sync_lock_holder: list[str | None] = [None]
-    try:
-        return _launch_impl(profile_id, actor=actor, background=background, sync_lock_holder=sync_lock_holder)
-    except BaseException:
-        if sync_lock_holder[0]:
+@dataclass
+class _PendingLaunch:
+    """Own the lease until a running monitor can observe the child's exit."""
+
+    token: str | None = None
+    child: tuple[str, subprocess.Popen] | None = None
+
+    def abort(self, profile_id: str) -> None:
+        from . import team_sync
+
+        if not self.token:
+            return
+        if self.child is not None:
+            sid, proc = self.child
+            if proc.poll() is None:
+                # An exception between Popen and monitor.start() must not
+                # leave an unmonitored browser using a released profile.
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=5)
+                except (OSError, subprocess.TimeoutExpired):
+                    if proc.poll() is None:
+                        Thread(target=_monitor, args=(sid, profile_id, proc), daemon=True).start()
+                        return
             try:
-                from . import team_sync
-                team_sync.on_launch_aborted(profile_id, sync_lock_holder[0])
-            except Exception:  # noqa: BLE001
-                pass
+                _finish_session(sid, profile_id, "failed", "LAUNCH_FAILED", "浏览器启动未完成")
+            finally:
+                team_sync.on_launch_aborted(profile_id, self.token)
+            return
+        team_sync.on_launch_aborted(profile_id, self.token)
+
+
+def launch(profile_id: str, actor: str = "local", *, background: bool = False) -> dict:
+    pending = _PendingLaunch()
+    try:
+        return _launch_impl(profile_id, actor=actor, background=background, pending=pending)
+    except BaseException:
+        try:
+            pending.abort(profile_id)
+        except Exception:  # noqa: BLE001 - preserve the original launch error
+            pass
         raise
 
 
-def _launch_impl(
-    profile_id: str,
-    actor: str = "local",
-    *,
-    background: bool = False,
-    sync_lock_holder: list[str | None] | None = None,
-) -> dict:
+def _launch_inputs(profile_id: str):
     with db.session() as conn:
         profile = conn.execute("SELECT * FROM profiles WHERE id=?", (profile_id,)).fetchone()
         if profile is None:
@@ -585,14 +614,29 @@ def _launch_impl(
             except ValueError as exc:
                 raise LaunchError("PROXY_CREDENTIAL", str(exc), 422) from exc
 
-        from . import ai_web_ops, ecommerce_ops, team_sync
+        from . import ai_web_ops, ecommerce_ops
         ecommerce_ops.check_pre_launch_store_guard(conn, profile, proxy)
         ai_web_ops.check_pre_launch_ai_guard(conn, profile, proxy)
+        return profile, profile_dir, planned_ext_ids, window_seq, proxy
 
+
+def _launch_impl(
+    profile_id: str,
+    actor: str = "local",
+    *,
+    background: bool = False,
+    pending: _PendingLaunch,
+) -> dict:
+    from . import ai_web_ops, ecommerce_ops, team_sync
+
+    profile, profile_dir, planned_ext_ids, window_seq, proxy = _launch_inputs(profile_id)
     try:
         tok = team_sync.on_before_launch(profile_id)
-        if sync_lock_holder is not None:
-            sync_lock_holder[0] = tok
+        pending.token = tok
+        if tok:
+            # Pull may have changed the profile and its proxy. Revalidate and
+            # build arguments from that revision on this very first launch.
+            profile, profile_dir, planned_ext_ids, window_seq, proxy = _launch_inputs(profile_id)
     except team_sync.TeamSyncError as exc:
         raise LaunchError(exc.code, exc.message, exc.status) from exc
 
@@ -757,6 +801,13 @@ def _launch_impl(
         _close_bridge(session_id)
         raise LaunchError("CHROMIUM_UNAVAILABLE", f"无法启动 Moltskin Chromium：{exc}", 503) from exc
 
+    if tok:
+        try:
+            team_sync.validate_launch_lease(profile_id, tok)
+        except team_sync.TeamSyncError as exc:
+            _close_bridge(session_id)
+            raise LaunchError(exc.code, exc.message, exc.status) from exc
+
     # Serialize reservation and PID publication across API, batch, and scheduled launches.
     with db.session() as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -872,6 +923,7 @@ def _launch_impl(
                     env=process_env,
                     **host_platform.process_start_kwargs(),
                 )
+                pending.child = (session_id, proc)
         except OSError as exc:
             _close_bridge(session_id)
             raise LaunchError("LAUNCH_FAILED", f"无法启动浏览器进程：{exc}", 500) from exc
@@ -888,6 +940,7 @@ def _launch_impl(
         time.sleep(0.1)
 
     if proc.poll() is not None:
+        pending.child = None
         message = f"浏览器在启动完成前退出（{proc.returncode}）"
         with db.session() as conn:
             row = conn.execute("SELECT state FROM sessions WHERE id=?", (session_id,)).fetchone()
@@ -904,6 +957,7 @@ def _launch_impl(
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
+        pending.child = None
         _finish_session(session_id, profile_id, "failed", "LAUNCH_TIMEOUT", "启动超时")
         raise LaunchError("LAUNCH_TIMEOUT", f"启动超时（{timeout} 秒）", 504)
 
@@ -928,6 +982,10 @@ def _launch_impl(
         with _window_watch_lock:
             _headless_sessions.add(session_id)
     Thread(target=_monitor, args=(session_id, profile_id, proc, None), daemon=True).start()
+    # The monitor now owns final sync and lease release, even if a concurrent
+    # stop() won the transition out of "starting" or subsequent UI work fails.
+    pending.token = None
+    pending.child = None
 
     if not started:
         raise LaunchError("LAUNCH_CANCELLED", "启动已取消")

@@ -297,6 +297,56 @@ curl -X POST .../profiles/pf_b/sync-from/pf_a?parts=cookies,storage \
 # -> {"data": {"parts": ["cookies", "storage"], "cookies": 12, "storage": true, "bytes": 39090710}}
 ```
 
+## Team synchronization and window leases
+
+Use the same storage namespace, passphrase and upgraded client version on every
+device. Enable automatic locking before launch on every participating client.
+Older clients can still read the compatibility copy, but their unconditional
+writes can override a lease. An offline browser can stay open after its lease
+expires. Its next automatic upload is blocked when ownership has changed.
+
+| Method | Path | Behavior |
+|---|---|---|
+| POST | `/sync/test` | Test connectivity, read/write access and the storage locking protocol using temporary objects. |
+| GET | `/sync/status` | Read active locks, local revision history, conflicts and any storage error. |
+| POST | `/sync/now` | Reconcile independent windows, skipping busy ones and retaining both sides of a conflict. |
+| GET | `/sync/profiles/{id}/revision` | Read the current remote revision and author. Revision 0 means no remote manifest exists. |
+| POST | `/sync/profiles/{id}/push` | Publish a stopped window under a temporary lease. A running window returns HTTP 409 `PROFILE_RUNNING`, even with `force`. For a confirmed overwrite, send `{"force":true,"expected_revision":4}` with the revision shown to the operator. |
+| POST | `/sync/profiles/{id}/pull` | Explicitly restore the remote version to a stopped window. Changes during download cancel the local update. |
+| POST | `/sync/profiles/{id}/unlock` | To release a stale lease, send `{"force":true,"expected_token":"…"}` with the `lock_token` shown by `/sync/status`. First verify the other browser has stopped. |
+
+Handle HTTP 409 by refreshing status and asking the operator to review the
+current version or owner. A forced push still respects a live lease. The
+optional confirmation fields preserve compatibility with earlier API clients.
+The default lease lasts 120 seconds, adjustable from 30 to 600 seconds.
+Heartbeats run every third of the lease duration or every 45 seconds, whichever
+is shorter. HTTP storage uses its response date when available. Keep device
+clocks synchronized for shared folders and servers that omit the date.
+
+- Shared folders require a single filesystem that coordinates file locks and
+  atomic replacements across all clients. The connection test checks locking
+  on one device. Asynchronous replicas such as iCloud and OneDrive cannot
+  coordinate simultaneous launches. Leave the hidden `.guard` files in place.
+- S3 requires strong ETags, conditional creation (`If-None-Match: *`) and
+  conditional replacement (`If-Match`). If the service cannot enforce
+  conditional deletes, clients release a lease by conditionally replacing
+  it with a small release marker. The next owner must match that marker's
+  ETag. A remaining `.lock` object alone does not indicate a live session.
+  Use `/sync/status` to check ownership.
+- WebDAV tries the same protocol first. If conditional writes are unsupported,
+  it tests exclusive `LOCK` and token-bound writes and deletes on a temporary
+  resource. A locked path that still returns 404 must expose the same unique
+  token in `DAV:lockdiscovery` before creation. Authentication and connection
+  failures stop the probe.
+- Provider presets fill in connection fields only. Run `/sync/test` before
+  rollout and after a gateway change. Clients block automatic launches and
+  uploads when the storage cannot enforce either protocol.
+- The encrypted `manifest.enc` points to a hashed, encrypted state file for
+  that revision. Clients check the digest before restoring. Legacy manifests
+  use `state.enc`. A changed browser state also updates this compatibility
+  copy after publication, which can require a second transfer. Settings-only
+  changes reuse the existing state except on an explicit forced republish.
+
 ## Backup / restore
 
 | Method | Path | Description |

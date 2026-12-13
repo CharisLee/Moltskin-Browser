@@ -9,13 +9,13 @@
       endpointHint: "https://<account_id>.r2.cloudflarestorage.com",
       region: "auto",
       pathStyle: true,
-      label: "Cloudflare R2（推荐：个人免费额度充裕）",
+      label: "Cloudflare R2",
     },
     aliyun: {
       endpointHint: "https://oss-cn-hangzhou.aliyuncs.com",
       region: "oss-cn-hangzhou",
       pathStyle: false,
-      label: "阿里云 OSS（使用虚拟主机风格）",
+      label: "阿里云 OSS",
     },
     tencent: {
       endpointHint: "https://cos.ap-guangzhou.myqcloud.com",
@@ -27,7 +27,7 @@
       endpointHint: "http://192.168.1.10:9000",
       region: "us-east-1",
       pathStyle: true,
-      label: "自建 MinIO（内网高速）",
+      label: "自建 MinIO",
     },
   };
 
@@ -175,7 +175,7 @@
             <strong>${esc(pname)}</strong>
             <span class="muted" style="margin-left:8px">占用人：${esc(who)} · ${esc(lk.host_os || "")} · ${lk.age_sec || 0} 秒前活跃</span>
           </div>
-          <button class="btn small danger" type="button" data-ts-unlock="${esc(lk.profile_id)}">强制释放锁</button>
+          <button class="btn small danger" type="button" data-ts-unlock="${esc(lk.profile_id)}" data-lock-token="${esc(lk.lock_token || "")}">强制释放锁</button>
         </div>`;
       }).join("");
     }
@@ -267,23 +267,29 @@
 
   window.teamSyncPushProfile = async function teamSyncPushProfile(profileId, force = false) {
     try {
-      const res = await api(`/sync/profiles/${encodeURIComponent(profileId)}/push`, {
+      const path = `/sync/profiles/${encodeURIComponent(profileId)}`;
+      let expectedRevision;
+      if (force) {
+        const remote = await api(`${path}/revision`);
+        expectedRevision = remote.revision;
+        const version = expectedRevision ? `v${expectedRevision}（${esc(remote.updated_by || "成员")}）` : "暂无版本";
+        const ok = await askConfirm({
+          title: "确认以本机覆盖云端",
+          text: `当前云端为 ${version}，确定用本机配置和 Cookie 覆盖吗？`,
+          okText: "覆盖云端",
+          danger: true,
+        });
+        if (!ok) return;
+      }
+      const res = await api(`${path}/push`, {
         method: "POST",
-        body: JSON.stringify({ force: Boolean(force) }),
+        body: JSON.stringify({ force: Boolean(force), expected_revision: expectedRevision }),
       });
       toast(`已加密推送「${res.name}」（v${res.revision}）`);
       await refreshTeamSyncStatus(true);
     } catch (err) {
-      if (err.code === "SYNC_CONFLICT" && !force) {
-        const ok = await askConfirm({
-          title: "云端版本较新",
-          text: `${esc(err.message)}<br>是否强制用本机状态覆盖云端？`,
-          okText: "强制覆盖推送",
-          danger: true,
-        });
-        if (!ok) return;
-        return window.teamSyncPushProfile(profileId, true);
-      }
+      if (err.code === "SYNC_CONFLICT" && !force) return window.teamSyncPushProfile(profileId, true);
+      if (err.code === "SYNC_CONFLICT") await refreshTeamSyncStatus(true);
       toast(err.message, true);
     }
   };
@@ -361,13 +367,13 @@
     $("tsTestBtn").onclick = async () => {
       const btn = $("tsTestBtn");
       btn.disabled = true;
-      if ($("tsActionMsg")) $("tsActionMsg").textContent = "正在测试存储读写连通性…";
+      if ($("tsActionMsg")) $("tsActionMsg").textContent = "正在测试存储读写和占用锁…";
       try {
         const res = await api("/sync/test", {
           method: "POST",
           body: JSON.stringify(_collectFormPayload()),
         });
-        const msg = `存储连接与读写测试通过（${res.latency_ms} ms）`;
+        const msg = `存储读写与${res.provider === "local" ? "本机文件锁" : "条件写入"}测试通过（${res.latency_ms} ms）`;
         if ($("tsActionMsg")) $("tsActionMsg").textContent = msg;
         toast(msg);
       } catch (err) {
@@ -388,15 +394,7 @@
       const pullBtn = e.target.closest("[data-ts-resolve-pull]");
       if (pullBtn) return window.teamSyncPullProfile(pullBtn.dataset.tsResolvePull, false);
       const pushBtn = e.target.closest("[data-ts-resolve-push]");
-      if (pushBtn) {
-        const ok = await askConfirm({
-          title: "确认以本机覆盖云端",
-          text: "将使用当前设备的本地指纹与 Cookie 覆盖云端最新版本，确定继续吗？",
-          okText: "覆盖云端",
-          danger: true,
-        });
-        if (ok) return window.teamSyncPushProfile(pushBtn.dataset.tsResolvePush, true);
-      }
+      if (pushBtn) return window.teamSyncPushProfile(pushBtn.dataset.tsResolvePush, true);
     });
   }
 
@@ -405,6 +403,7 @@
       const btn = e.target.closest("[data-ts-unlock]");
       if (!btn) return;
       const pid = btn.dataset.tsUnlock;
+      const expectedToken = btn.dataset.lockToken;
       const ok = await askConfirm({
         title: "强制释放占用锁",
         text: "请确认对方已关闭该窗口或设备已离线；强制释放后本机将可打开此窗口。",
@@ -413,13 +412,16 @@
       });
       if (!ok) return;
       try {
-        await api(`/sync/profiles/${encodeURIComponent(pid)}/unlock`, {
+        const result = await api(`/sync/profiles/${encodeURIComponent(pid)}/unlock`, {
           method: "POST",
-          body: JSON.stringify({ force: true }),
+          body: JSON.stringify({ force: true, expected_token: expectedToken || undefined }),
         });
-        toast("已强制释放占用锁");
+        toast(result.released ? "已强制释放占用锁" : "窗口占用已变更，请重新确认", !result.released);
+      } catch (err) {
+        toast(err.message, true);
+      } finally {
         await refreshTeamSyncStatus(true);
-      } catch (err) { toast(err.message, true); }
+      }
     });
   }
 

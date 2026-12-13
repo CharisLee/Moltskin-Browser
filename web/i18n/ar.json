@@ -4327,12 +4327,20 @@
     "不配云盘也能协作：将单个窗口的指纹、代理、账密、2FA 与便携 Cookie 用口令加密打包发给同事": "Collaborate without cloud storage: encrypt a window's fingerprint, proxy, credentials, 2FA, and portable cookies into a passphrase-protected bundle",
     "作为新窗口导入（不覆盖已有窗口）": "Import as new window (keep existing windows)",
     "使用 Path-Style 路径风格（R2 / MinIO 推荐开启，阿里云 OSS 可关闭）": "Use Path-Style URLs (recommended for R2 / MinIO; disable for Aliyun OSS if needed)",
-    "例如：/Volumes/TeamNAS/moltskin 或 /Users/name/Library/Mobile Documents/com~apple~CloudDocs/moltskin": "e.g. /Volumes/TeamNAS/moltskin or synced iCloud/OneDrive folder path",
     "例如：company-moltskin-sync": "e.g. company-moltskin-sync",
     "例如：张三-Mac / 运营A-Win": "e.g. Alice-Mac / Ops-Win",
     "例如：运营小李-Win": "e.g. Bob-Win",
     "保存协作配置": "حفظ الإعدادات",
-    "共享文件夹（SMB / iCloud / OneDrive）": "Shared Folder (SMB / iCloud / OneDrive)",
+    "共享文件夹（SMB / NAS）": "مجلد مشترك (SMB / NAS)",
+    "多人同时使用时，所有设备必须访问同一个支持文件锁的共享目录。iCloud、OneDrive 等异步同步的本地副本无法保证窗口独占，请错峰使用。": "للعمل في الوقت نفسه، يجب أن تستخدم جميع الأجهزة المجلد المشترك نفسه مع دعم قفل الملفات. لا تضمن النسخ المحلية المتزامنة عبر iCloud أو OneDrive أو خدمات مشابهة أن ينفرد شخص واحد باستخدام النافذة. استخدموها بالتناوب.",
+    "正在测试存储读写和占用锁…": "جارٍ اختبار القراءة والكتابة والقفل…",
+    "窗口占用已变更，请重新确认": "تغيّر مستخدم النافذة. يرجى التأكيد مجددًا.",
+    "确认以本机覆盖云端": "هل تريد الكتابة فوق نسخة السحابة باستخدام النسخة المحلية؟",
+    "暂无版本": "لا يوجد إصدار بعد",
+    "覆盖云端": "استبدال نسخة السحابة",
+    "已强制释放占用锁": "أُزيل القفل إجباريًا",
+    "占用记录异常，请核实后释放": "سجل القفل غير صالح. تحقق ممن يستخدم النافذة قبل إزالة القفل.",
+    "此窗口的占用者已变更，请刷新后重新确认": "يستخدم شخص آخر هذه النافذة الآن. حدّث البيانات وأكّد مجددًا.",
     "共享目录绝对路径": "Shared Folder Absolute Path",
     "关闭窗口后自动加密推送最新登录态并释放占用锁": "Auto-push encrypted session state and release lock when window closes",
     "刷新锁态": "Refresh Locks",
@@ -4352,7 +4360,7 @@
     "导入迁移包 (.mskin)": "Import Bundle (.mskin)",
     "导出单窗口加密迁移包 (.mskin)": "Export Encrypted Window Bundle (.mskin)",
     "导出迁移包 (.mskin)": "Export Bundle (.mskin)",
-    "开启后支持多人共用公司自己的 S3 / R2 / 阿里云 OSS / WebDAV / 共享盘同步指纹与便携 Cookie，开窗自动加锁防撞号；个人单机可保持关闭": "Share profiles & portable cookies across teammates via your own S3 / R2 / OSS / WebDAV / Shared Folder with automatic open locks. Leave off for solo local mode.",
+    "用团队存储同步指纹和便携 Cookie。预设只填写参数，请先测试连通。S3 需支持强 ETag 和条件写入，WebDAV 也可使用独占锁。": "زامن الملفات الشخصية وملفات تعريف الارتباط المحمولة عبر تخزين الفريق. تملأ القوالب الإعدادات فقط. اختبر الاتصال أولًا. يتطلب S3 علامات ETag قوية وكتابة مشروطة. يمكن لـ WebDAV أيضًا استخدام أقفال حصرية.",
     "当前活跃占用锁": "Active Window Locks",
     "所有指纹、代理密码、账密与 Cookie 均在本机加密后上传，云端仅存密文": "All fingerprints, proxy passwords, credentials, and cookies are encrypted locally before upload",
     "打开窗口前自动加占用锁并拉取云端最新 Cookie 与指纹": "Auto-acquire lock and pull latest cookies & fingerprint before launch",
@@ -4886,6 +4894,22 @@
     "覆盖 WebGL 厂商/型号并同步对应硬件家族的参数、扩展与 WebGPU 档位。": "يتجاوز مصنّع/طراز WebGL ويزامن المعاملات والإضافات ومستويات WebGPU لعائلة العتاد."
   },
   "tpl": [
+    [
+      "当前云端为 ${X}，确定用本机配置和 Cookie 覆盖吗？",
+      "الإصدار الحالي في السحابة هو ${1}. هل تريد الكتابة فوقه باستخدام إعدادات هذا الجهاز وملفات تعريف الارتباط الخاصة به؟"
+    ],
+    [
+      "存储读写与本机文件锁测试通过（${X} ms）",
+      "نجح اختبار القراءة والكتابة وقفل الملفات محليًا (${1} مللي ثانية)"
+    ],
+    [
+      "存储读写与条件写入测试通过（${X} ms）",
+      "نجح اختبار القراءة والكتابة والكتابة المشروطة (${1} مللي ثانية)"
+    ],
+    [
+      "确认期间云端版本已变为 v${X}，请重新核对后再覆盖",
+      "تغيّر إصدار السحابة إلى v${1} أثناء التأكيد. راجعه قبل الكتابة فوقه."
+    ],
     [
       "新号冷启动防呆锁拦截：窗口「${X}」当前处于阶梯养号 Day ${X}/${X} 冷启动期，前 3~4 天盲目发帖极易触发 0 播限流或封号。请先推进养号，或在阶梯养号页手动解除防呆锁。",
       "تم تفعيل قفل حماية البداية الباردة: النافذة «${1}» في اليوم ${2}/${3} من مرحلة التهيئة المتدرجة. النشر خلال أول 3–4 أيام يعرّض الحساب بشدة لتقييد الوصول الصفري أو الحظر. أكمل التهيئة أولاً، أو ألغِ القفل يدوياً من صفحة التهيئة المتدرجة."

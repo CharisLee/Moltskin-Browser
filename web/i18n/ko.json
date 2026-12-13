@@ -4327,12 +4327,20 @@
     "不配云盘也能协作：将单个窗口的指纹、代理、账密、2FA 与便携 Cookie 用口令加密打包发给同事": "Collaborate without cloud storage: encrypt a window's fingerprint, proxy, credentials, 2FA, and portable cookies into a passphrase-protected bundle",
     "作为新窗口导入（不覆盖已有窗口）": "Import as new window (keep existing windows)",
     "使用 Path-Style 路径风格（R2 / MinIO 推荐开启，阿里云 OSS 可关闭）": "Use Path-Style URLs (recommended for R2 / MinIO; disable for Aliyun OSS if needed)",
-    "例如：/Volumes/TeamNAS/moltskin 或 /Users/name/Library/Mobile Documents/com~apple~CloudDocs/moltskin": "e.g. /Volumes/TeamNAS/moltskin or synced iCloud/OneDrive folder path",
     "例如：company-moltskin-sync": "e.g. company-moltskin-sync",
     "例如：张三-Mac / 运营A-Win": "e.g. Alice-Mac / Ops-Win",
     "例如：运营小李-Win": "e.g. Bob-Win",
     "保存协作配置": "협업 설정 저장",
-    "共享文件夹（SMB / iCloud / OneDrive）": "Shared Folder (SMB / iCloud / OneDrive)",
+    "共享文件夹（SMB / NAS）": "공유 폴더(SMB / NAS)",
+    "多人同时使用时，所有设备必须访问同一个支持文件锁的共享目录。iCloud、OneDrive 等异步同步的本地副本无法保证窗口独占，请错峰使用。": "여러 기기에서 동시에 사용하려면 모든 기기가 파일 잠금을 지원하는 동일한 공유 폴더에 연결되어야 합니다. iCloud, OneDrive 등으로 동기화한 로컬 사본은 창의 단독 사용을 보장할 수 없으므로 한 번에 한 명씩 사용하세요.",
+    "正在测试存储读写和占用锁…": "저장소 읽기, 쓰기 및 잠금 테스트 중…",
+    "窗口占用已变更，请重新确认": "창 사용자가 변경되었습니다. 다시 확인하세요.",
+    "确认以本机覆盖云端": "이 기기의 데이터로 클라우드 버전을 덮어쓸까요?",
+    "暂无版本": "아직 버전 없음",
+    "覆盖云端": "클라우드 덮어쓰기",
+    "已强制释放占用锁": "잠금을 강제로 해제했습니다.",
+    "占用记录异常，请核实后释放": "잠금 기록에 문제가 있습니다. 사용 현황을 확인한 후 해제하세요.",
+    "此窗口的占用者已变更，请刷新后重新确认": "창 사용자가 변경되었습니다. 새로 고친 후 다시 확인하세요.",
     "共享目录绝对路径": "Shared Folder Absolute Path",
     "关闭窗口后自动加密推送最新登录态并释放占用锁": "Auto-push encrypted session state and release lock when window closes",
     "刷新锁态": "잠금 새로고침",
@@ -4352,7 +4360,7 @@
     "导入迁移包 (.mskin)": "번들 가져오기 (.mskin)",
     "导出单窗口加密迁移包 (.mskin)": "Export Encrypted Window Bundle (.mskin)",
     "导出迁移包 (.mskin)": "번들 내보내기 (.mskin)",
-    "开启后支持多人共用公司自己的 S3 / R2 / 阿里云 OSS / WebDAV / 共享盘同步指纹与便携 Cookie，开窗自动加锁防撞号；个人单机可保持关闭": "Share profiles & portable cookies across teammates via your own S3 / R2 / OSS / WebDAV / Shared Folder with automatic open locks. Leave off for solo local mode.",
+    "用团队存储同步指纹和便携 Cookie。预设只填写参数，请先测试连通。S3 需支持强 ETag 和条件写入，WebDAV 也可使用独占锁。": "팀 저장소로 프로필과 이동식 쿠키를 동기화합니다. 프리셋은 연결 정보만 입력하므로 먼저 연결을 테스트하세요. S3는 강한 ETag와 조건부 쓰기를 지원해야 합니다. WebDAV는 배타적 잠금도 사용할 수 있습니다.",
     "当前活跃占用锁": "활성 창 잠금",
     "所有指纹、代理密码、账密与 Cookie 均在本机加密后上传，云端仅存密文": "All fingerprints, proxy passwords, credentials, and cookies are encrypted locally before upload",
     "打开窗口前自动加占用锁并拉取云端最新 Cookie 与指纹": "Auto-acquire lock and pull latest cookies & fingerprint before launch",
@@ -4886,6 +4894,22 @@
     "覆盖 WebGL 厂商/型号并同步对应硬件家族的参数、扩展与 WebGPU 档位。": "WebGL 제조사/모델을 재정의하고 해당 하드웨어 계열의 매개변수, 확장 및 WebGPU 등급을 동기화합니다."
   },
   "tpl": [
+    [
+      "当前云端为 ${X}，确定用本机配置和 Cookie 覆盖吗？",
+      "현재 클라우드 버전은 ${1}입니다. 이 기기의 설정과 쿠키로 덮어쓸까요?"
+    ],
+    [
+      "存储读写与本机文件锁测试通过（${X} ms）",
+      "저장소 읽기, 쓰기 및 로컬 파일 잠금 테스트 통과(${1} ms)"
+    ],
+    [
+      "存储读写与条件写入测试通过（${X} ms）",
+      "저장소 읽기, 쓰기 및 조건부 쓰기 테스트 통과(${1} ms)"
+    ],
+    [
+      "确认期间云端版本已变为 v${X}，请重新核对后再覆盖",
+      "확인하는 동안 클라우드 버전이 v${1}으로 변경되었습니다. 덮어쓰기 전에 다시 확인하세요."
+    ],
     [
       "新号冷启动防呆锁拦截：窗口「${X}」当前处于阶梯养号 Day ${X}/${X} 冷启动期，前 3~4 天盲目发帖极易触发 0 播限流或封号。请先推进养号，或在阶梯养号页手动解除防呆锁。",
       "신규 계정 초기 안전 잠금 차단: '${1}' 창은 현재 단계별 예열 ${2}/${3}일차 초기 구간입니다. 처음 3~4일 동안 성급하게 게시하면 조회수 0 제한이나 계정 정지가 발생할 위험이 높습니다. 먼저 예열을 진행하거나 단계별 예열 페이지에서 안전 잠금을 수동으로 해제해 주세요."

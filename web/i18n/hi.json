@@ -4327,12 +4327,20 @@
     "不配云盘也能协作：将单个窗口的指纹、代理、账密、2FA 与便携 Cookie 用口令加密打包发给同事": "Collaborate without cloud storage: encrypt a window's fingerprint, proxy, credentials, 2FA, and portable cookies into a passphrase-protected bundle",
     "作为新窗口导入（不覆盖已有窗口）": "Import as new window (keep existing windows)",
     "使用 Path-Style 路径风格（R2 / MinIO 推荐开启，阿里云 OSS 可关闭）": "Use Path-Style URLs (recommended for R2 / MinIO; disable for Aliyun OSS if needed)",
-    "例如：/Volumes/TeamNAS/moltskin 或 /Users/name/Library/Mobile Documents/com~apple~CloudDocs/moltskin": "e.g. /Volumes/TeamNAS/moltskin or synced iCloud/OneDrive folder path",
     "例如：company-moltskin-sync": "e.g. company-moltskin-sync",
     "例如：张三-Mac / 运营A-Win": "e.g. Alice-Mac / Ops-Win",
     "例如：运营小李-Win": "e.g. Bob-Win",
     "保存协作配置": "कॉन्फ़िगरेशन सहेजें",
-    "共享文件夹（SMB / iCloud / OneDrive）": "Shared Folder (SMB / iCloud / OneDrive)",
+    "共享文件夹（SMB / NAS）": "साझा फ़ोल्डर (SMB / NAS)",
+    "多人同时使用时，所有设备必须访问同一个支持文件锁的共享目录。iCloud、OneDrive 等异步同步的本地副本无法保证窗口独占，请错峰使用。": "एक साथ काम करने के लिए सभी डिवाइस को उसी साझा फ़ोल्डर का उपयोग करना होगा जिसमें फ़ाइल लॉक की सुविधा है। iCloud, OneDrive जैसी सेवाओं से सिंक की गई स्थानीय प्रतियों में एक समय पर सिर्फ़ एक व्यक्ति के पास विंडो का नियंत्रण होने की गारंटी नहीं है। इनका उपयोग बारी-बारी से करें।",
+    "正在测试存储读写和占用锁…": "पढ़ने, लिखने और लॉक करने की जाँच हो रही है…",
+    "窗口占用已变更，请重新确认": "विंडो का उपयोगकर्ता बदल गया है। फिर से पुष्टि करें।",
+    "确认以本机覆盖云端": "क्लाउड संस्करण को स्थानीय प्रति से बदलें?",
+    "暂无版本": "अभी कोई संस्करण नहीं है",
+    "覆盖云端": "क्लाउड संस्करण बदलें",
+    "已强制释放占用锁": "लॉक ज़बरदस्ती हटाया गया",
+    "占用记录异常，请核实后释放": "लॉक रिकॉर्ड अमान्य है। लॉक हटाने से पहले जाँचें कि विंडो कौन इस्तेमाल कर रहा है।",
+    "此窗口的占用者已变更，请刷新后重新确认": "अब कोई और इस विंडो का उपयोग कर रहा है। रीफ़्रेश करके फिर से पुष्टि करें।",
     "共享目录绝对路径": "Shared Folder Absolute Path",
     "关闭窗口后自动加密推送最新登录态并释放占用锁": "Auto-push encrypted session state and release lock when window closes",
     "刷新锁态": "Refresh Locks",
@@ -4352,7 +4360,7 @@
     "导入迁移包 (.mskin)": "Import Bundle (.mskin)",
     "导出单窗口加密迁移包 (.mskin)": "Export Encrypted Window Bundle (.mskin)",
     "导出迁移包 (.mskin)": "Export Bundle (.mskin)",
-    "开启后支持多人共用公司自己的 S3 / R2 / 阿里云 OSS / WebDAV / 共享盘同步指纹与便携 Cookie，开窗自动加锁防撞号；个人单机可保持关闭": "Share profiles & portable cookies across teammates via your own S3 / R2 / OSS / WebDAV / Shared Folder with automatic open locks. Leave off for solo local mode.",
+    "用团队存储同步指纹和便携 Cookie。预设只填写参数，请先测试连通。S3 需支持强 ETag 和条件写入，WebDAV 也可使用独占锁。": "टीम के स्टोरेज से प्रोफ़ाइल और पोर्टेबल कुकी सिंक करें। प्रीसेट केवल सेटिंग भरते हैं। पहले कनेक्शन जाँचें। S3 के लिए मज़बूत ETag और सशर्त लेखन ज़रूरी हैं। WebDAV में एक्सक्लूसिव लॉक भी इस्तेमाल हो सकता है।",
     "当前活跃占用锁": "Active Window Locks",
     "所有指纹、代理密码、账密与 Cookie 均在本机加密后上传，云端仅存密文": "All fingerprints, proxy passwords, credentials, and cookies are encrypted locally before upload",
     "打开窗口前自动加占用锁并拉取云端最新 Cookie 与指纹": "Auto-acquire lock and pull latest cookies & fingerprint before launch",
@@ -4886,6 +4894,22 @@
     "覆盖 WebGL 厂商/型号并同步对应硬件家族的参数、扩展与 WebGPU 档位。": "WebGL वेंडर/मॉडल को ओवरराइड करता है और हार्डवेयर परिवार के पैरामीटर, एक्सटेंशन व WebGPU स्तर सिंक करता है।"
   },
   "tpl": [
+    [
+      "当前云端为 ${X}，确定用本机配置和 Cookie 覆盖吗？",
+      "क्लाउड पर मौजूदा संस्करण ${1} है। इसे इस डिवाइस की सेटिंग और कुकी से बदलें?"
+    ],
+    [
+      "存储读写与本机文件锁测试通过（${X} ms）",
+      "पढ़ने, लिखने और स्थानीय फ़ाइल लॉक की जाँच सफल रही (${1} मि॰से॰)"
+    ],
+    [
+      "存储读写与条件写入测试通过（${X} ms）",
+      "पढ़ने, लिखने और सशर्त लेखन की जाँच सफल रही (${1} मि॰से॰)"
+    ],
+    [
+      "确认期间云端版本已变为 v${X}，请重新核对后再覆盖",
+      "पुष्टि के दौरान क्लाउड संस्करण बदलकर v${1} हो गया। बदलने से पहले फिर से जाँचें।"
+    ],
     [
       "新号冷启动防呆锁拦截：窗口「${X}」当前处于阶梯养号 Day ${X}/${X} 冷启动期，前 3~4 天盲目发帖极易触发 0 播限流或封号。请先推进养号，或在阶梯养号页手动解除防呆锁。",
       "कोल्ड-स्टार्ट सुरक्षा लॉक सक्रिय: विंडो \"${1}\" अपने चरणबद्ध वॉर्म-अप के दिन ${2}/${3} में है। पहले 3–4 दिनों में पोस्ट करने से 0-व्यू थ्रॉटलिंग या अकाउंट बैन का गंभीर जोखिम रहता है। पहले वॉर्म-अप पूरा करें, या चरणबद्ध वॉर्म-अप पेज पर इस सुरक्षा लॉक को मैन्युअल रूप से हटाएं।"

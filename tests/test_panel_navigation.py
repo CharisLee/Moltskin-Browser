@@ -37,6 +37,46 @@ def panel(data_dir):
         browser.close()
 
 
+def test_team_sync_confirmations_target_the_displayed_owner_and_version(panel):
+    recorded = {}
+    lock = {"profile_id": "test", "holder": "Alice", "lock_token": "first", "active": True}
+    remote = {"revision": 4, "updated_by": "Bob"}
+
+    def sync_endpoint(route):
+        endpoint = urlsplit(route.request.url).path.rsplit("/", 1)[-1]
+        if endpoint == "config":
+            return route.fulfill(json={"data": {"enabled": True, "provider": "local"}})
+        if endpoint == "status":
+            return route.fulfill(json={"data": {
+                "enabled": True, "locks": {"test": lock},
+                "conflicts": [{"profile_id": "test", "message": "conflict"}],
+            }})
+        if endpoint == "revision":
+            return route.fulfill(json={"data": remote})
+        recorded[endpoint] = route.request.post_data_json
+        code = "TEAM_LOCK_CHANGED" if endpoint == "unlock" else "SYNC_CONFLICT"
+        return route.fulfill(status=409, json={"error": {"code": code, "message": "changed"}})
+
+    panel.route("**/api/v1/sync/**", sync_endpoint)
+    panel.goto("http://panel.test/#/settings")
+    panel.locator("[data-ts-unlock='test']").click()
+    expect(panel.locator("#confirmMask")).to_be_visible()
+    lock.update(holder="Carol", lock_token="second")
+    panel.evaluate("window.loadTeamSync()")
+    panel.locator("#confirmOk").click()
+    expect(panel.locator("#tsLocksList")).to_contain_text("Carol")
+    panel.locator("[data-ts-resolve-push='test']").click()
+    expect(panel.locator("#confirmText")).to_contain_text("v4")
+    expect(panel.locator("#confirmText")).to_contain_text("Bob")
+    remote.update(revision=5)
+    with panel.expect_response("**/api/v1/sync/profiles/test/push"):
+        panel.locator("#confirmOk").click()
+    assert recorded == {
+        "unlock": {"force": True, "expected_token": "first"},
+        "push": {"force": True, "expected_revision": 4},
+    }
+
+
 @pytest.mark.parametrize("request_fields", [False, True], ids=["page-and-image", "text-labels"])
 def test_agent_snapshot_evidence_live_and_in_history(panel, request_fields):
     card = {

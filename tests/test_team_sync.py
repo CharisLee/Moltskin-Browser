@@ -304,6 +304,7 @@ def test_team_sync_security_scope_and_ui_rendered(api):
     ro = security.create_scoped_token(name="ro", scopes=["read-only", "browser-control"])
     ro_hdr = {"Authorization": f"Bearer {ro['token']}"}
     assert api.get("/api/v1/sync/config", headers=ro_hdr).status_code == 403
+    assert api.get("/api/v1/sync/profiles/test/revision", headers=ro_hdr).status_code == 403
     assert api.post("/api/v1/sync/now", headers=ro_hdr).status_code == 403
 
     # Settings panel + modals + team-sync.js served cleanly (200)
@@ -434,3 +435,440 @@ def test_lock_token_guard_launch_abort_and_storage_security(api, tmp_path):
     assert "AccessDenied" in msg and "权限" in msg
     with pytest.raises(sync_storage.SyncStorageError):
         sync_storage._safe_xml_parse(b'<!DOCTYPE foo [<!ENTITY xxe "boom">]><r/>', "test")
+
+
+@pytest.fixture
+def shared_window(api, tmp_path):
+    prof, _ = _seed_profile_with_proxy_and_cookie(api, "Lease verification")
+    team_sync.save_config({
+        "enabled": True, "provider": "local", "member_name": "Member A", "prefix": "workspace",
+        "local_dir": str(tmp_path / "share"), "passphrase": "local-tests", "lease_ttl_sec": 30,
+    })
+    cfg = team_sync.get_decrypted_config()
+    with sync_storage.build_storage(cfg) as storage:
+        try:
+            yield prof["id"], cfg, storage
+        finally:
+            team_sync.release_all_my_locks()
+
+
+def test_force_confirmation_only_overwrites_the_revision_displayed(shared_window, api):
+    pid, _, storage = shared_window
+    path = f"/api/v1/sync/profiles/{pid}"
+    assert api.get(path + "/revision").json()["data"]["revision"] == 0
+    team_sync.push_profile(pid)
+    shown = api.get(path + "/revision").json()["data"]
+    assert shown == {"revision": 1, "updated_by": "Member A"}
+    api.patch(f"/api/v1/profiles/{pid}", json={"remark": "during confirm"}).raise_for_status()
+    assert team_sync.push_profile(pid)["revision"] == 2
+    published = storage.get_bytes(team_sync._manifest_key(pid))
+    stale = api.post(path + "/push", json={"force": True, "expected_revision": shown["revision"]})
+    assert stale.status_code == 409 and stale.json()["error"]["remote_rev"] == 2
+    assert storage.get_bytes(team_sync._manifest_key(pid)) == published
+    fresh = api.post(path + "/push", json={"force": True, "expected_revision": 2})
+    assert fresh.json()["data"]["revision"] == 3
+    assert storage.get_bytes(team_sync._lock_key(pid)) is None
+
+
+def test_legacy_state_upgrades_once_and_config_edits_reuse_ciphertext(shared_window, api):
+    pid, cfg, storage = shared_window
+    team_sync.push_profile(pid)
+    legacy = team_sync._read_remote_manifest(storage, cfg["passphrase"], pid)
+    storage.delete(team_sync._snapshot_key(pid, legacy.pop("state_sha256")))
+    legacy.pop("state_hash")
+    storage.put_bytes(team_sync._manifest_key(pid), team_sync.encrypt_envelope(json.dumps(legacy).encode(), cfg["passphrase"]))
+    assert team_sync.pull_profile(pid)["cookies_applied"] == 1
+    assert team_sync.push_profile(pid)["state_bytes"] > 0
+    v2 = team_sync._read_remote_manifest(storage, cfg["passphrase"], pid)
+    api.patch(f"/api/v1/profiles/{pid}", json={"remark": "settings only"}).raise_for_status()
+    assert team_sync.push_profile(pid)["state_bytes"] == 0
+    v3 = team_sync._read_remote_manifest(storage, cfg["passphrase"], pid)
+    assert v3["state_sha256"] == v2["state_sha256"]
+    assert v3["profile"]["remark"] == "settings only"
+    assert team_sync.pull_profile(pid)["revision"] == 3
+
+
+def test_committed_write_with_lost_reply_is_not_published_twice(shared_window, monkeypatch):
+    pid, cfg, storage = shared_window
+    real_swap = sync_storage.LocalFolderStorage.compare_and_swap
+
+    def lose_reply(self, key, previous, data, **kwargs):
+        result = real_swap(self, key, previous, data, **kwargs)
+        if result and data is not None:
+            raise sync_storage.SyncStorageError("reply lost")
+        return result
+
+    monkeypatch.setattr(sync_storage.LocalFolderStorage, "compare_and_swap", lose_reply)
+    assert team_sync.push_profile(pid)["revision"] == 1
+    assert team_sync.sync_all()["unchanged"] == 1
+    assert storage.get_bytes(team_sync._lock_key(pid)) is None
+    assert team_sync._read_remote_manifest(storage, cfg["passphrase"], pid)["revision"] == 1
+
+
+def test_batch_rechecks_local_and_cloud_during_download(shared_window, monkeypatch, api):
+    pid, cfg, storage = shared_window
+    team_sync.push_profile(pid)
+    key = team_sync._manifest_key(pid)
+    doc = team_sync._read_remote_manifest(storage, cfg["passphrase"], pid)
+    doc["revision"] += 1
+    doc["profile"]["remark"] = "teammate"
+    storage.put_bytes(key, team_sync.encrypt_envelope(json.dumps(doc).encode(), cfg["passphrase"]))
+    read_state = team_sync._read_state
+
+    def edit_during_download(*args):
+        state = read_state(*args)
+        api.patch(f"/api/v1/profiles/{pid}", json={"remark": "local change"}).raise_for_status()
+        return state
+
+    monkeypatch.setattr(team_sync, "_read_state", edit_during_download)
+    result = team_sync.sync_all()
+    assert result["pushed"] == result["pulled"] == 0 and len(result["conflicts"]) == 1
+    with db.session() as conn:
+        assert conn.execute("SELECT remark FROM profiles WHERE id=?", (pid,)).fetchone()[0] == "local change"
+    assert team_sync.get_sync_status()["profiles"][pid]["remote_rev"] == 1
+
+
+def test_shutdown_does_not_release_slow_closing_session(shared_window, monkeypatch):
+    pid, _, storage = shared_window
+    entered, finish = threading.Event(), threading.Event()
+    original = team_sync._publish_profile
+
+    def pause(*args, **kwargs):
+        entered.set()
+        assert finish.wait(5)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(team_sync, "_publish_profile", pause)
+    monkeypatch.setattr(team_sync, "CLOSE_WAIT_SECONDS", 0.01)
+    token = team_sync.on_before_launch(pid)
+    team_sync.on_after_close(pid)
+    job = team_sync._pending_closes[pid]
+    try:
+        assert entered.wait(3)
+        assert team_sync.release_all_my_locks() == 0
+        assert json.loads(storage.get_bytes(team_sync._lock_key(pid)))["lock_token"] == token
+        with pytest.raises(team_sync.TeamSyncError) as busy:
+            team_sync.on_before_launch(pid)
+        assert busy.value.code == "TEAM_SYNC_BUSY"
+    finally:
+        finish.set()
+        job.join(5)
+    assert not job.is_alive()
+    assert storage.get_bytes(team_sync._lock_key(pid)) is None
+    assert team_sync.remote_revision(pid)["revision"] == 1
+
+
+def test_expired_owner_cannot_renew_delete_or_replace_live_session(shared_window, api):
+    pid, cfg, storage = shared_window
+    assert team_sync._heartbeat_interval(30) <= 10
+    key = team_sync._lock_key(pid)
+    first = team_sync.acquire_lock(pid)
+    with pytest.raises(team_sync.TeamSyncError, match="占用|使用中"):
+        team_sync.acquire_lock(pid)  # Same database identity is not a second licence.
+    team_sync._renew_lease(storage, cfg, pid, first["lock_token"])
+    assert json.loads(storage.get_bytes(key))["heartbeat_at"] > first["heartbeat_at"]
+    expired = dict(first, heartbeat_at="2000-01-01T00:00:00+00:00")
+    storage.put_bytes(key, json.dumps(expired).encode())
+    with pytest.raises(team_sync.TeamSyncError) as err:
+        team_sync._renew_lease(storage, cfg, pid, first["lock_token"])
+    assert err.value.code == "TEAM_LEASE_LOST"
+    second = team_sync.acquire_lock(pid)
+    assert second["lock_token"] != first["lock_token"]
+    snapshot = storage.get_bytes(key)
+    stale = api.post(f"/api/v1/sync/profiles/{pid}/unlock", json={"force": True, "expected_token": first["lock_token"]})
+    assert stale.status_code == 409
+    team_sync.on_launch_aborted(pid, first["lock_token"])
+    assert storage.get_bytes(key) == snapshot
+    assert team_sync._current_token(pid) == second["lock_token"]
+    assert api.post(
+        f"/api/v1/sync/profiles/{pid}/unlock", json={"force": True, "expected_token": second["lock_token"]}
+    ).json()["data"]["released"]
+    with pytest.raises(team_sync.TeamSyncError):
+        team_sync._renew_lease(storage, cfg, pid, second["lock_token"])
+    assert storage.get_bytes(key) is None
+
+
+def test_broken_and_tokenless_locks_can_only_be_cleared_as_displayed(shared_window, api):
+    pid, _, storage = shared_window
+    key = team_sync._lock_key(pid)
+    endpoint = f"/api/v1/sync/profiles/{pid}/unlock"
+    storage.put_bytes(key, b"broken")
+    broken = team_sync.list_locks()[pid]
+    with pytest.raises(team_sync.TeamSyncError) as blocked:
+        team_sync.acquire_lock(pid)
+    assert blocked.value.code == "INVALID_TEAM_LOCK"
+    legacy = {"profile_id": pid, "device_id": "other", "heartbeat_at": db.now(), "holder": "Old client"}
+    storage.put_bytes(key, json.dumps(legacy).encode())
+    assert api.post(endpoint, json={"force": True, "expected_token": broken["lock_token"]}).status_code == 409
+    shown = team_sync.list_locks()[pid]
+    assert shown["holder"] == "Old client" and shown["lock_token"]
+    assert api.post(endpoint, json={"force": True, "expected_token": shown["lock_token"]}).json()["data"]["released"]
+    assert storage.get_bytes(key) is None
+
+
+@pytest.mark.parametrize("action", ["heartbeat", "release"])
+def test_takeover_between_lease_read_and_write_never_mutates_successor(shared_window, monkeypatch, action):
+    pid, cfg, storage = shared_window
+    key = team_sync._lock_key(pid)
+    held = team_sync.acquire_lock(pid)
+    successor = dict(held, lock_token="successor", device_id="peer")
+    swap = storage.compare_and_swap
+
+    def takeover(*args, **kwargs):
+        storage.put_bytes(key, json.dumps(successor).encode())
+        return swap(*args, **kwargs)
+
+    monkeypatch.setattr(storage, "compare_and_swap", takeover)
+    if action == "heartbeat":
+        with pytest.raises(team_sync.TeamSyncError) as err:
+            team_sync._renew_lease(storage, cfg, pid, held["lock_token"])
+        assert err.value.code == "TEAM_LEASE_LOST"
+    else:
+        assert not team_sync._release_lease(storage, cfg, pid, held["lock_token"], force=True)["released"]
+    assert json.loads(storage.get_bytes(key)) == successor
+    team_sync.on_launch_aborted(pid, held["lock_token"])
+
+
+def test_force_upload_never_steals_an_active_lease(shared_window):
+    pid, cfg, storage = shared_window
+    first = team_sync.acquire_lock(pid)
+    other = dict(first, device_id="second", lock_token="later", holder="Member B")
+    key = team_sync._lock_key(pid)
+    storage.put_bytes(key, json.dumps(other).encode())
+    with pytest.raises(team_sync.TeamSyncError) as err:
+        team_sync.push_profile(pid, force=True)
+    assert err.value.code == "TEAM_PROFILE_LOCKED"
+    with pytest.raises(team_sync.TeamSyncError):
+        team_sync._renew_lease(storage, cfg, pid, first["lock_token"])
+    team_sync.on_after_close(pid)
+    team_sync.release_all_my_locks()
+    assert storage.get_bytes(team_sync._manifest_key(pid)) is None
+    assert json.loads(storage.get_bytes(key)) == other
+    assert team_sync._current_token(pid) is None
+
+
+def test_force_unlock_targets_confirmed_remote_owner_even_with_stale_local_heartbeat(shared_window, api):
+    pid, _, storage = shared_window
+    key = team_sync._lock_key(pid)
+    original = team_sync.acquire_lock(pid)
+    remote = dict(original, device_id="second", lock_token="new-owner", holder="Member B")
+    storage.put_bytes(key, json.dumps(remote).encode())
+    endpoint = f"/api/v1/sync/profiles/{pid}/unlock"
+    shown = api.get("/api/v1/sync/status").json()["data"]["locks"][pid]["lock_token"]
+    assert shown == "new-owner"
+    assert api.post(endpoint, json={"expected_token": shown}).status_code == 409
+    assert api.post(endpoint, json={"force": True, "expected_token": original["lock_token"]}).status_code == 409
+    assert team_sync._current_token(pid) == original["lock_token"]
+    assert json.loads(storage.get_bytes(key)) == remote
+    assert api.post(endpoint, json={"force": True, "expected_token": shown}).json()["data"]["released"]
+    assert team_sync._current_token(pid) is None
+    assert storage.get_bytes(key) is None
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_manual_push_rejects_running_profile_before_accessing_storage(shared_window, api, force, monkeypatch):
+    pid, _, storage = shared_window
+    with db.session() as conn:
+        conn.execute("UPDATE profiles SET status='running' WHERE id=?", (pid,))
+    monkeypatch.setattr(team_sync, "_open_storage", lambda *_: pytest.fail("running window touched storage"))
+    response = api.post(f"/api/v1/sync/profiles/{pid}/push", json={"force": force})
+    assert response.status_code == 409 and "PROFILE_RUNNING" in response.text
+    assert storage.list_keys() == []
+
+
+@pytest.fixture
+def pending_browser(shared_window, monkeypatch):
+    from unittest.mock import Mock
+    from moltskin.services.core import launcher
+
+    pid, _, storage = shared_window
+    with db.session() as conn:
+        conn.execute("UPDATE profiles SET proxy_id=NULL, headless=1, locale_auto=0 WHERE id=?", (pid,))
+    process = Mock(pid=123456, poll=Mock(return_value=None))
+    monkeypatch.setattr(launcher.chromium, "prepare_launch", lambda *a, **kw: (["fake"], "159.0.8154.59"))
+    monkeypatch.setattr(launcher.chromium, "check_profile_version", lambda *a: None)
+    monkeypatch.setattr(launcher.subprocess, "Popen", lambda *a, **kw: process)
+    return pid, storage, process
+
+
+def test_cancelled_launch_keeps_lease_until_browser_exits(pending_browser, monkeypatch):
+    from unittest.mock import Mock
+    from moltskin.services.core import launcher
+
+    pid, storage, process = pending_browser
+
+    def stopping(*_):
+        # stop() has committed its state change and is still exporting cookies.
+        with db.session() as conn:
+            conn.execute("UPDATE sessions SET state='stopping' WHERE profile_id=?", (pid,))
+        return True
+
+    monitors = []
+    monkeypatch.setattr(launcher.chromium, "owns_lock", stopping)
+    monkeypatch.setattr(launcher, "Thread", lambda target, args, **kw: Mock(start=lambda: monitors.append((target, args))))
+    with pytest.raises(launcher.LaunchError) as cancelled:
+        launcher.launch(pid)
+    assert cancelled.value.code == "LAUNCH_CANCELLED"
+    assert len(monitors) == 1
+    token = team_sync._current_token(pid)
+    assert token and json.loads(storage.get_bytes(team_sync._lock_key(pid)))["lock_token"] == token
+    with pytest.raises(team_sync.TeamSyncError) as busy:
+        team_sync.acquire_lock(pid)
+    assert busy.value.code == "TEAM_PROFILE_LOCKED"
+    process.wait.return_value = 0
+    target, args = monitors[0]
+    assert target is launcher._monitor
+    target(*args)
+    team_sync.release_all_my_locks()
+    assert storage.get_bytes(team_sync._lock_key(pid)) is None
+    assert team_sync._current_token(pid) is None
+
+
+def test_failure_between_spawn_and_monitor_waits_before_unlock(pending_browser, monkeypatch):
+    from unittest.mock import Mock
+    from moltskin.services.core import launcher
+
+    pid, storage, process = pending_browser
+    monkeypatch.setattr(launcher.chromium, "owns_lock", Mock(side_effect=RuntimeError("startup interrupted")))
+    held_at_wait = []
+
+    def exit_child(timeout):
+        held_at_wait.append(storage.get_bytes(team_sync._lock_key(pid)))
+        process.poll.return_value = 0
+        return 0
+
+    process.wait.side_effect = exit_child
+    with pytest.raises(RuntimeError, match="startup interrupted"):
+        launcher.launch(pid)
+    process.terminate.assert_called_once()
+    assert len(held_at_wait) == 1 and held_at_wait[0]
+    assert team_sync._current_token(pid) is None
+    assert storage.get_bytes(team_sync._lock_key(pid)) is None
+    assert storage.get_bytes(team_sync._manifest_key(pid)) is None
+    assert pid not in team_sync._pending_closes
+
+
+def test_quit_does_not_unlock_a_browser_that_failed_to_stop(shared_window):
+    pid, _, storage = shared_window
+    token = team_sync.on_before_launch(pid)
+    with db.session() as conn:
+        conn.execute("UPDATE profiles SET status='running' WHERE id=?", (pid,))
+    try:
+        assert team_sync.release_all_my_locks() == 0
+        assert json.loads(storage.get_bytes(team_sync._lock_key(pid)))["lock_token"] == token
+        team_sync.validate_launch_lease(pid, token)
+        storage.delete(team_sync._lock_key(pid))
+        with pytest.raises(team_sync.TeamSyncError) as revoked:
+            team_sync.validate_launch_lease(pid, token)
+        assert revoked.value.code == "TEAM_LEASE_LOST"
+    finally:
+        with db.session() as conn:
+            conn.execute("UPDATE profiles SET status='ready' WHERE id=?", (pid,))
+        team_sync.on_launch_aborted(pid, token)
+
+
+def test_revoked_during_state_upload_does_not_commit_or_leave_staging(shared_window, monkeypatch):
+    pid, _, storage = shared_window
+    write = sync_storage.LocalFolderStorage.put_bytes
+
+    def takeover(self, key, data, **kwargs):
+        write(self, key, data, **kwargs)
+        if "/state-" in key:
+            record = json.loads(self.get_bytes(team_sync._lock_key(pid)))
+            record.update(lock_token="new", device_id="other")
+            write(self, team_sync._lock_key(pid), json.dumps(record).encode())
+
+    monkeypatch.setattr(sync_storage.LocalFolderStorage, "put_bytes", takeover)
+    with pytest.raises(team_sync.TeamSyncError) as lost:
+        team_sync.push_profile(pid)
+    assert lost.value.code == "TEAM_LEASE_LOST"
+    assert storage.list_keys("profiles") == []
+    assert json.loads(storage.get_bytes(team_sync._lock_key(pid)))["lock_token"] == "new"
+
+
+def test_final_push_finishes_before_reopen_and_shutdown(shared_window, api):
+    pid, cfg, storage = shared_window
+    one = team_sync.on_before_launch(pid)
+    api.patch(f"/api/v1/profiles/{pid}", json={"remark": "first save"}).raise_for_status()
+    team_sync.on_after_close(pid)
+    two = team_sync.on_before_launch(pid)
+    assert two and two != one
+    assert team_sync._read_remote_manifest(storage, cfg["passphrase"], pid)["profile"]["remark"] == "first save"
+    api.patch(f"/api/v1/profiles/{pid}", json={"remark": "at shutdown"}).raise_for_status()
+    team_sync.on_after_close(pid)
+    team_sync.release_all_my_locks()
+    manifest = team_sync._read_remote_manifest(storage, cfg["passphrase"], pid)
+    assert manifest["revision"] == 2 and manifest["profile"]["remark"] == "at shutdown"
+    assert storage.get_bytes(team_sync._lock_key(pid)) is None
+
+
+def test_failed_upload_keeps_previously_published_state_readable(shared_window, monkeypatch):
+    pid, cfg, storage = shared_window
+    team_sync.push_profile(pid)
+    key = team_sync._manifest_key(pid)
+    original = team_sync._read_remote_manifest(storage, cfg["passphrase"], pid)
+    old_state = team_sync._read_state(storage, cfg, original)
+    with db.session() as conn:
+        root = Path(conn.execute("SELECT user_data_dir FROM profiles WHERE id=?", (pid,)).fetchone()[0])
+    (root / "Default").mkdir(parents=True, exist_ok=True)
+    (root / "Default/Preferences").write_text('{"second":true}')
+    real_swap = sync_storage.LocalFolderStorage.compare_and_swap
+
+    def disconnect(self, name, previous, data, **kwargs):
+        if name == key:
+            raise sync_storage.SyncStorageError("interrupted manifest update")
+        return real_swap(self, name, previous, data, **kwargs)
+
+    with monkeypatch.context() as failure:
+        failure.setattr(sync_storage.LocalFolderStorage, "compare_and_swap", disconnect)
+        with pytest.raises(team_sync.TeamSyncError, match="interrupted"):
+            team_sync.push_profile(pid)
+    current = team_sync._read_remote_manifest(storage, cfg["passphrase"], pid)
+    assert current == original and team_sync._read_state(storage, cfg, current) == old_state
+    assert storage.get_bytes(team_sync._lock_key(pid)) is None
+    assert team_sync.push_profile(pid)["revision"] == 2
+    new = team_sync._read_remote_manifest(storage, cfg["passphrase"], pid)
+    assert new["state_sha256"] != original["state_sha256"]
+    assert team_sync._read_state(storage, cfg, new) != old_state
+    # A stale reader can fail cleanly, but must never restore the newer cookies under v1.
+    with pytest.raises(team_sync.TeamSyncError) as stale:
+        team_sync._read_state(storage, cfg, original)
+    assert stale.value.code == "SYNC_STATE_CHANGED"
+
+
+def test_launch_rejects_divergent_edits_and_bad_remote_state(shared_window, api):
+    pid, cfg, storage = shared_window
+    team_sync.push_profile(pid)
+    key = team_sync._manifest_key(pid)
+    manifest = team_sync._read_remote_manifest(storage, cfg["passphrase"], pid)
+    manifest["revision"] += 1
+    manifest["profile"]["remark"] = "new in cloud"
+    storage.put_bytes(key, team_sync.encrypt_envelope(json.dumps(manifest).encode(), cfg["passphrase"]))
+    patch_url = f"/api/v1/profiles/{pid}"
+    api.patch(patch_url, json={"remark": "edited here too"}).raise_for_status()
+    with pytest.raises(team_sync.TeamSyncError) as diverged:
+        team_sync.on_before_launch(pid)
+    assert diverged.value.code == "SYNC_CONFLICT"
+    assert api.get(patch_url).json()["data"]["remark"] == "edited here too"
+    assert storage.get_bytes(team_sync._lock_key(pid)) is None
+    storage.put_bytes(team_sync._snapshot_key(pid, manifest["state_sha256"]), b"wrong state")
+    with pytest.raises(team_sync.TeamSyncError) as broken:
+        team_sync.pull_profile(pid)
+    assert broken.value.code == "SYNC_STATE_CHANGED"
+    assert api.get(patch_url).json()["data"]["remark"] == "edited here too"
+
+
+def test_launch_fails_closed_on_remote_read_failure(shared_window, monkeypatch):
+    pid, _, storage = shared_window
+    original = sync_storage.LocalFolderStorage.get_bytes
+
+    def offline(self, key):
+        if key == team_sync._manifest_key(pid):
+            raise sync_storage.SyncStorageError("temporary disconnect")
+        return original(self, key)
+
+    monkeypatch.setattr(sync_storage.LocalFolderStorage, "get_bytes", offline)
+    with pytest.raises(team_sync.TeamSyncError, match="temporary disconnect"):
+        team_sync.on_before_launch(pid)
+    assert storage.get_bytes(team_sync._lock_key(pid)) is None
+    assert team_sync._current_token(pid) is None

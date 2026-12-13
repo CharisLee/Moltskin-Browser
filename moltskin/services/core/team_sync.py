@@ -17,6 +17,7 @@ import time
 import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ KDF_ITERATIONS = 260_000
 INVITE_PREFIX = "mskin-team-v1:"
 DEFAULT_LEASE_TTL = 120  # seconds
 HEARTBEAT_INTERVAL = 45  # seconds
+CLOSE_WAIT_SECONDS = 5
 MAX_BUNDLE_BYTES = 100 * 1024 * 1024  # 100 MiB compressed
 MAX_STATE_UNCOMPRESSED_BYTES = 250 * 1024 * 1024  # 250 MiB zip-bomb guard
 
@@ -83,12 +85,14 @@ _PROFILE_SYNC_FIELDS = (
     "store_guard_enabled",
 )
 
-# Per-profile concurrency guards + monotonic lock tokens so stale close threads never delete a new lock
+# In-process guards serialize local profile edits. Cross-client exclusion is
+# provided by the storage CAS on the lease, never by these Python locks.
 _guard_meta_lock = threading.Lock()
 _profile_guards: dict[str, threading.RLock] = {}
 _heartbeat_lock = threading.Lock()
 _heartbeat_stops: dict[str, threading.Event] = {}
 _active_lock_tokens: dict[str, str] = {}
+_pending_closes: dict[str, threading.Thread] = {}
 
 
 def _profile_guard(profile_id: str) -> threading.RLock:
@@ -193,10 +197,16 @@ def _record_sync_error(profile_id: str, message: str) -> None:
 
 def get_device_id() -> str:
     val = str(db.get_setting(_DEVICE_ID_KEY, "") or "").strip()
-    if not val:
-        val = f"dev_{uuid.uuid4().hex[:12]}"
-        db.set_setting(_DEVICE_ID_KEY, val)
-    return val
+    if val:
+        return val
+    # Two first launches of different windows can race on a fresh database.
+    with db.session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        val = db.get_settings({_DEVICE_ID_KEY: ""}, conn=conn)[_DEVICE_ID_KEY]
+        if not val:
+            val = f"dev_{uuid.uuid4().hex[:12]}"
+            conn.execute("INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)", (_DEVICE_ID_KEY, json.dumps(val)))
+        return val
 
 
 def default_member_name() -> str:
@@ -386,6 +396,7 @@ def test_storage_connection(overrides: dict[str, Any] | None = None) -> dict[str
         with sync_storage.build_storage(cfg) as storage:
             t0 = time.monotonic()
             storage.test_connection()
+            storage.check_conditions(refresh=True)
             latency_ms = int((time.monotonic() - t0) * 1000)
     except sync_storage.SyncStorageError as exc:
         raise TeamSyncError("STORAGE_CONNECT_FAILED", str(exc), 502) from exc
@@ -698,6 +709,7 @@ def _upsert_profile_from_manifest(
     *,
     mode: str = "auto",
     allow_cross_os: bool = False,
+    expected_updated_at: str | None = None,
 ) -> dict[str, Any]:
     if not isinstance(manifest, dict) or not isinstance(manifest.get("profile"), dict):
         raise TeamSyncError("INVALID_MANIFEST", "环境配置清单格式无效", 422)
@@ -725,8 +737,13 @@ def _upsert_profile_from_manifest(
     ts = db.now()
 
     with db.session() as conn:
+        if expected_updated_at is not None:
+            # Serialize the final local check and update, never the download.
+            conn.execute("BEGIN IMMEDIATE")
         _ensure_sync_table(conn)
         existing = conn.execute("SELECT * FROM profiles WHERE id=?", (orig_id,)).fetchone() if orig_id else None
+        if expected_updated_at is not None and (existing["updated_at"] if existing else "") != expected_updated_at:
+            raise TeamSyncError("SYNC_CONFLICT", "下载期间本地窗口发生变化，已保留本地内容，请重新同步", 409)
         if existing is not None and mode != "new":
             if existing["status"] == "running":
                 raise TeamSyncError("PROFILE_RUNNING", f"本地窗口「{existing['name']}」正在运行，请先关闭后再同步", 409)
@@ -1017,9 +1034,11 @@ def _require_enabled_config() -> dict[str, Any]:
     return cfg
 
 
-def _open_storage(cfg: dict[str, Any]) -> sync_storage.SyncStorageBackend:
+@contextmanager
+def _open_storage(cfg: dict[str, Any]):
     try:
-        return sync_storage.build_storage(cfg)
+        with sync_storage.build_storage(cfg) as storage:
+            yield storage
     except sync_storage.SyncStorageError as exc:
         raise TeamSyncError("STORAGE_ERROR", str(exc), 502) from exc
 
@@ -1048,7 +1067,18 @@ def _state_key(profile_id: str) -> str:
     return f"profiles/{profile_id}/state.enc"
 
 
-def _inspect_lock_blob(raw: bytes | None, my_device: str, default_ttl: int) -> dict[str, Any] | None:
+def _lease_timestamp(snapshot: sync_storage.Snapshot) -> str:
+    return snapshot.server_date.isoformat() if snapshot.server_date else db.now()
+
+
+def _lock_identity(snapshot: sync_storage.Snapshot, info: dict[str, Any] | None) -> str:
+    # Legacy clients had no token. Bind an explicit force-unlock to the
+    # exact bytes the operator saw, even when a broken lock cannot be parsed.
+    return (info or {}).get("lock_token") or "sha256:" + hashlib.sha256(snapshot.data or b"").hexdigest()
+
+
+def _inspect_lock_blob(snapshot: sync_storage.Snapshot, my_device: str, default_ttl: int) -> dict[str, Any] | None:
+    raw = snapshot.data
     if not raw:
         return None
     try:
@@ -1058,8 +1088,14 @@ def _inspect_lock_blob(raw: bytes | None, my_device: str, default_ttl: int) -> d
     if not isinstance(obj, dict):
         return None
     hb_ts = _parse_iso_ts(obj.get("heartbeat_at") or obj.get("acquired_at"))
-    ttl = max(30, int(obj.get("lease_ttl") or default_ttl))
-    age_sec = max(0, int(time.time() - hb_ts)) if hb_ts > 0 else ttl + 1
+    try:
+        ttl = max(30, min(600, int(obj.get("lease_ttl") or default_ttl)))
+    except (ValueError, TypeError, OverflowError):
+        return None
+    if hb_ts <= 0:
+        return None
+    now = snapshot.server_date.timestamp() if snapshot.server_date else time.time()
+    age_sec = max(0, int(now - hb_ts))
     active = age_sec < ttl
     held_by_me = str(obj.get("device_id") or "") == my_device
     return {
@@ -1078,45 +1114,77 @@ def _inspect_lock_blob(raw: bytes | None, my_device: str, default_ttl: int) -> d
 
 
 def list_locks(storage: sync_storage.SyncStorageBackend | None = None, cfg: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
-    own_storage = False
     if cfg is None:
         cfg = _require_enabled_config()
     if storage is None:
-        storage = _open_storage(cfg)
-        own_storage = True
+        with _open_storage(cfg) as owned:
+            return list_locks(owned, cfg)
     my_device = get_device_id()
+    keys = [k for k in storage.list_keys("locks") if k.endswith(".lock")]
+
+    def fetch(key: str) -> dict[str, Any] | None:
+        snapshot = storage.read_versioned(key)
+        if snapshot.lease_is_absent_or_released():
+            return None
+        pid = key.removeprefix("locks/").removesuffix(".lock")
+        info = _inspect_lock_blob(snapshot, my_device, cfg["lease_ttl_sec"])
+        if not info or info["profile_id"] != pid:
+            info = {"active": True, "profile_id": pid, "holder": "占用记录异常，请核实后释放", "held_by_me": False}
+        info["lock_token"] = _lock_identity(snapshot, info)
+        return info
+
+    if len(keys) <= 1:
+        infos = [fetch(k) for k in keys]
+    else:
+        with ThreadPoolExecutor(max_workers=min(4, len(keys))) as pool:
+            infos = list(pool.map(fetch, keys))
+    return {info["profile_id"]: info for info in infos if info and info["profile_id"] and info["active"]}
+
+
+def _current_token(profile_id: str) -> str | None:
+    with _heartbeat_lock:
+        return _active_lock_tokens.get(profile_id)
+
+
+def _lease_lost() -> TeamSyncError:
+    return TeamSyncError("TEAM_LEASE_LOST", "窗口占用锁已失效或已被接管，已暂停自动推送。请核对团队同步状态。", 409)
+
+
+def _owned_lease(storage, cfg, profile_id: str, token: str) -> sync_storage.Snapshot:
+    current = storage.read_versioned(_lock_key(profile_id))
+    info = _inspect_lock_blob(current, get_device_id(), cfg["lease_ttl_sec"])
+    if not (info and info["profile_id"] == profile_id and info["active"]
+            and info["held_by_me"] and token and info["lock_token"] == token):
+        raise _lease_lost()
+    return current
+
+
+def _commit_unique(storage, key: str, previous: sync_storage.Snapshot, data: bytes, **kwargs) -> bool:
+    """Resolve an ambiguous retry with the exact new token or encrypted manifest."""
     try:
-        try:
-            keys = [k for k in storage.list_keys("locks") if k.endswith(".lock")]
-        except sync_storage.SyncStorageError as exc:
-            raise TeamSyncError("STORAGE_ERROR", str(exc), 502) from exc
-
-        if not keys:
-            return {}
-
-        def _fetch(k: str) -> dict[str, Any] | None:
-            try:
-                return _inspect_lock_blob(storage.get_bytes(k), my_device, cfg["lease_ttl_sec"])
-            except sync_storage.SyncStorageError:
-                return None
-
-        out: dict[str, dict[str, Any]] = {}
-        workers = min(4, len(keys))
-        if workers <= 1:
-            infos = [_fetch(k) for k in keys]
-        else:
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                infos = list(pool.map(_fetch, keys))
-        for info in infos:
-            if info and info["profile_id"] and info["active"]:
-                out[info["profile_id"]] = info
-        return out
-    finally:
-        if own_storage:
-            storage.close()
+        if storage.compare_and_swap(key, previous, data, **kwargs):
+            return True
+    except sync_storage.SyncStorageError:
+        if storage.get_bytes(key) == data:
+            return True
+        raise
+    return storage.get_bytes(key) == data
 
 
-def _start_heartbeat(profile_id: str, lock_token: str, acquired_at: str) -> None:
+def _renew_lease(storage, cfg, profile_id: str, token: str) -> None:
+    previous = _owned_lease(storage, cfg, profile_id, token)
+    doc = json.loads(previous.data)
+    doc.update(heartbeat_at=_lease_timestamp(previous), lease_ttl=cfg["lease_ttl_sec"])
+    payload = json.dumps(doc, ensure_ascii=False).encode()
+    if not _commit_unique(storage, _lock_key(profile_id), previous, payload, content_type="application/json"):
+        raise _lease_lost()
+
+
+def _heartbeat_interval(ttl: int) -> float:
+    return min(HEARTBEAT_INTERVAL, ttl / 3)
+
+
+def _start_heartbeat(profile_id: str, lock_token: str, ttl: int) -> None:
     stop_ev = threading.Event()
     with _heartbeat_lock:
         old = _heartbeat_stops.pop(profile_id, None)
@@ -1126,32 +1194,27 @@ def _start_heartbeat(profile_id: str, lock_token: str, acquired_at: str) -> None
         _active_lock_tokens[profile_id] = lock_token
 
     def _loop() -> None:
-        while not stop_ev.wait(HEARTBEAT_INTERVAL):
-            with _heartbeat_lock:
-                if _active_lock_tokens.get(profile_id) != lock_token:
-                    break
+        interval = _heartbeat_interval(ttl)
+        deadline = time.monotonic() + ttl
+        while not stop_ev.wait(interval):
             try:
                 cfg = get_decrypted_config()
-                if not cfg["enabled"]:
-                    break
-                with sync_storage.build_storage(cfg) as storage:
-                    payload = {
-                        "profile_id": profile_id,
-                        "holder": cfg["member_name"],
-                        "device_id": get_device_id(),
-                        "lock_token": lock_token,
-                        "host_os": host_platform.family,
-                        "acquired_at": acquired_at,
-                        "heartbeat_at": db.now(),
-                        "lease_ttl": cfg["lease_ttl_sec"],
-                    }
-                    storage.put_bytes(
-                        _lock_key(profile_id),
-                        json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                        content_type="application/json",
-                    )
-            except Exception:  # noqa: BLE001
-                continue
+                if not cfg["enabled"] or not cfg["passphrase"]:
+                    _stop_heartbeat(profile_id, lock_token)
+                    return
+                with _open_storage(cfg) as storage:
+                    _renew_lease(storage, cfg, profile_id, lock_token)
+                interval = _heartbeat_interval(cfg["lease_ttl_sec"])
+                deadline = time.monotonic() + cfg["lease_ttl_sec"]
+            except Exception as exc:  # Storage and local database outages may be transient.
+                if stop_ev.is_set():
+                    return
+                lost = isinstance(exc, TeamSyncError) and exc.code == "TEAM_LEASE_LOST"
+                if lost or time.monotonic() >= deadline:
+                    if _stop_heartbeat(profile_id, lock_token) == lock_token:
+                        _record_sync_error(profile_id, _lease_lost().message)
+                    return
+                interval = min(5, interval)
 
     threading.Thread(target=_loop, name=f"moltskin-sync-hb-{profile_id[:8]}", daemon=True).start()
 
@@ -1159,97 +1222,130 @@ def _start_heartbeat(profile_id: str, lock_token: str, acquired_at: str) -> None
 def _stop_heartbeat(profile_id: str, expected_token: str | None = None) -> str | None:
     with _heartbeat_lock:
         cur_tok = _active_lock_tokens.get(profile_id)
-        if expected_token and cur_tok and cur_tok != expected_token:
-            return cur_tok
+        if expected_token and cur_tok != expected_token:
+            return None
         ev = _heartbeat_stops.pop(profile_id, None)
         if ev:
             ev.set()
         return _active_lock_tokens.pop(profile_id, None)
 
 
+def _claim_lease(storage, cfg, profile_id: str, *, force: bool = False) -> dict[str, Any]:
+    my_device = get_device_id()
+    key = _lock_key(profile_id)
+    # Probe outside the read -> CAS interval. The server may need several
+    # round trips to demonstrate that it enforces both preconditions.
+    storage.check_conditions()
+    previous = storage.read_versioned(key)
+    info = _inspect_lock_blob(previous, my_device, cfg["lease_ttl_sec"])
+    if not previous.lease_is_absent_or_released() and (not info or info["profile_id"] != profile_id) and not force:
+        raise TeamSyncError("INVALID_TEAM_LOCK", "团队占用锁损坏，请确认无人使用后手动释放", 409)
+    if info and info["active"] and not force:
+        raise TeamSyncError(
+            "TEAM_PROFILE_LOCKED",
+            f"该窗口正由「{info['holder']}」使用中（{info['age_sec']} 秒前活跃），请等待对方关闭后再打开。",
+            409, {"lock": info},
+        )
+    now_iso = _lease_timestamp(previous)
+    doc = {
+        "profile_id": profile_id,
+        "holder": cfg["member_name"],
+        "device_id": my_device,
+        "lock_token": uuid.uuid4().hex,
+        "host_os": host_platform.family,
+        "acquired_at": now_iso,
+        "heartbeat_at": now_iso,
+        "lease_ttl": cfg["lease_ttl_sec"],
+    }
+    payload = json.dumps(doc, ensure_ascii=False).encode()
+    if not _commit_unique(storage, key, previous, payload, content_type="application/json"):
+        raise TeamSyncError("TEAM_PROFILE_LOCKED", "其他成员已抢先占用此窗口，请刷新团队同步状态", 409)
+    _start_heartbeat(profile_id, doc["lock_token"], cfg["lease_ttl_sec"])
+    return doc
+
+
 def acquire_lock(profile_id: str, *, force: bool = False) -> dict[str, Any]:
     with _profile_guard(profile_id):
         cfg = _require_enabled_config()
-        my_device = get_device_id()
         with _open_storage(cfg) as storage:
-            try:
-                existing_raw = storage.get_bytes(_lock_key(profile_id))
-            except sync_storage.SyncStorageError as exc:
-                raise TeamSyncError("STORAGE_ERROR", str(exc), 502) from exc
+            return _claim_lease(storage, cfg, profile_id, force=force)
 
-            info = _inspect_lock_blob(existing_raw, my_device, cfg["lease_ttl_sec"])
-            if info and info["active"] and not info["held_by_me"] and not force:
-                raise TeamSyncError(
-                    "TEAM_PROFILE_LOCKED",
-                    f"该窗口正由「{info['holder']}」使用中（{info['age_sec']} 秒前活跃），请等待对方关闭后再打开。",
-                    409,
-                    {"lock": info},
-                )
 
-            now_iso = db.now()
-            lock_token = uuid.uuid4().hex
-            lock_doc = {
-                "profile_id": profile_id,
-                "holder": cfg["member_name"],
-                "device_id": my_device,
-                "lock_token": lock_token,
-                "host_os": host_platform.family,
-                "acquired_at": now_iso,
-                "heartbeat_at": now_iso,
-                "lease_ttl": cfg["lease_ttl_sec"],
-            }
-            try:
-                storage.put_bytes(
-                    _lock_key(profile_id),
-                    json.dumps(lock_doc, ensure_ascii=False).encode("utf-8"),
-                    content_type="application/json",
-                )
-            except sync_storage.SyncStorageError as exc:
-                raise TeamSyncError("STORAGE_ERROR", str(exc), 502) from exc
-        _start_heartbeat(profile_id, lock_token, now_iso)
-        return lock_doc
+def _release_lease(storage, cfg, profile_id: str, expected_token: str | None, *, force: bool = False) -> dict[str, Any]:
+    key = _lock_key(profile_id)
+    my_device = get_device_id()
+    # A final in-flight heartbeat might win the first CAS. Re-read once, but
+    # never redirect a release (including a forced one) to a successor.
+    for attempt in range(2):
+        previous = storage.read_versioned(key)
+        if previous.lease_is_absent_or_released():
+            return {"released": True, "profile_id": profile_id}
+        info = _inspect_lock_blob(previous, my_device, cfg["lease_ttl_sec"])
+        if info and info["profile_id"] != profile_id:
+            info = None
+        if expected_token and _lock_identity(previous, info) != expected_token:
+            return {"released": False, "reason": "token_mismatch"}
+        if not force:
+            if not info or not info["held_by_me"]:
+                return {"released": False, "reason": "held_by_other", "holder": (info or {}).get("holder", "")}
+            if info["lock_token"] and not expected_token:
+                return {"released": False, "reason": "token_mismatch"}
+        if storage.compare_and_swap(key, previous, None):
+            return {"released": True, "profile_id": profile_id}
+        if attempt or not info or not info["lock_token"]:
+            break
+        expected_token = info["lock_token"]
+    return {"released": False, "reason": "lock_changed"}
 
 
 def release_lock(profile_id: str, *, force: bool = False, expected_token: str | None = None) -> dict[str, Any]:
     with _profile_guard(profile_id):
-        if expected_token:
-            with _heartbeat_lock:
-                cur_tok = _active_lock_tokens.get(profile_id)
-                if cur_tok and cur_tok != expected_token and not force:
-                    return {"released": False, "reason": "superseded_by_new_session"}
-        _stop_heartbeat(profile_id, expected_token=None if force else expected_token)
+        current = _current_token(profile_id)
+        # A confirmed force release targets the displayed remote token. The
+        # local heartbeat can still remember a lease that was already revoked.
+        if not force and expected_token and current and current != expected_token:
+            return {"released": False, "reason": "superseded_by_new_session"}
+        if not force and not expected_token:
+            expected_token = current
         cfg = _require_enabled_config()
-        my_device = get_device_id()
         with _open_storage(cfg) as storage:
-            try:
-                existing_raw = storage.get_bytes(_lock_key(profile_id))
-                info = _inspect_lock_blob(existing_raw, my_device, cfg["lease_ttl_sec"])
-                if info and info["active"] and not force:
-                    if not info["held_by_me"]:
-                        return {"released": False, "reason": "held_by_other", "holder": info["holder"]}
-                    if expected_token and info["lock_token"] and info["lock_token"] != expected_token:
-                        return {"released": False, "reason": "token_mismatch"}
-                storage.delete(_lock_key(profile_id))
-            except sync_storage.SyncStorageError as exc:
-                raise TeamSyncError("STORAGE_ERROR", str(exc), 502) from exc
-        db.log("sync.unlock", profile_id, {"force": force})
-        return {"released": True, "profile_id": profile_id}
+            result = _release_lease(storage, cfg, profile_id, expected_token, force=force)
+        if result["released"]:
+            _stop_heartbeat(profile_id, current)
+            db.log("sync.unlock", profile_id, {"force": force})
+        return result
 
 
 def release_all_my_locks() -> int:
-    """Release every active cloud lease lock held by this process (called on graceful app quit)."""
+    """Release idle leases on shutdown after the last close uploads finish."""
+    # A stop schedules its final upload after the browser's last SQLite flush.
+    # Releasing its lease in that delay would let the next device read stale data.
     with _heartbeat_lock:
-        held = list(_active_lock_tokens.items())
+        pending = list(_pending_closes.values())
+    deadline = time.monotonic() + CLOSE_WAIT_SECONDS
+    for job in pending:
+        job.join(timeout=max(0, deadline - time.monotonic()))
+    with _heartbeat_lock:
+        # A slow upload owns its lease until its own finally block or expiry.
+        # Do not wait indefinitely or unlock it while quitting.
+        held = [(pid, tok) for pid, tok in _active_lock_tokens.items() if pid not in _pending_closes]
     if not held:
         return 0
+    with db.session() as conn:
+        running = {row["id"] for row in conn.execute("SELECT id FROM profiles WHERE status='running'")}
     released = 0
     for pid, tok in held:
+        if pid in running:
+            # A failed browser stop must not grant the same window elsewhere.
+            continue
         try:
             res = release_lock(pid, force=False, expected_token=tok)
             if res.get("released"):
                 released += 1
-        except Exception:  # noqa: BLE001
-            _stop_heartbeat(pid)
+        except Exception:  # An unavailable storage backend will expire the lease.
+            pass
+        finally:
+            _stop_heartbeat(pid, tok)
     return released
 
 
@@ -1258,12 +1354,60 @@ def _read_remote_manifest(
     passphrase: str,
     profile_id: str,
 ) -> dict[str, Any] | None:
-    raw = storage.get_bytes(_manifest_key(profile_id))
+    return _decode_manifest(storage.get_bytes(_manifest_key(profile_id)), passphrase, profile_id)
+
+
+def _decode_manifest(raw: bytes | None, passphrase: str, profile_id: str) -> dict[str, Any] | None:
     if raw is None:
         return None
     plain = decrypt_envelope(raw, passphrase)
-    obj = json.loads(plain.decode("utf-8"))
-    return obj if isinstance(obj, dict) else None
+    try:
+        obj = json.loads(plain)
+        if (not isinstance(obj, dict) or not isinstance(obj.get("profile"), dict)
+                or obj.get("profile_id") != profile_id or int(obj.get("revision", 0)) < 1):
+            raise ValueError
+        if obj.get("state_sha256"):
+            _snapshot_key(profile_id, str(obj["state_sha256"]))
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise TeamSyncError("INVALID_MANIFEST", "同步清单的环境或版本与请求不符", 422) from exc
+    return obj
+
+
+def _snapshot_key(profile_id: str, digest: str) -> str:
+    if len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
+        raise TeamSyncError("INVALID_MANIFEST", "同步清单的状态摘要无效", 422)
+    return f"profiles/{profile_id}/state-{digest}.enc"
+
+
+def _read_state(storage, cfg, manifest: dict[str, Any]) -> bytes:
+    pid = manifest["profile_id"]
+    digest = str(manifest.get("state_sha256") or "")
+    # Old clients published only state.enc. New manifests bind an immutable
+    # encrypted object, so a reader can never mix two concurrent revisions.
+    key = _snapshot_key(pid, digest) if digest else _state_key(pid)
+    encrypted = storage.get_bytes(key)
+    if encrypted is None or (digest and hashlib.sha256(encrypted).hexdigest() != digest):
+        raise TeamSyncError("SYNC_STATE_CHANGED", "该版本的同步状态缺失或不匹配，请刷新后重新同步", 409)
+    return decrypt_envelope(encrypted, cfg["passphrase"])
+
+
+@contextmanager
+def _writer_lease(storage, cfg, pid: str, token: str | None):
+    # Manual and bulk uploads compete with launches for the same lease.
+    # A closing session is never allowed to reacquire a lost lease.
+    if token:
+        _owned_lease(storage, cfg, pid, token)
+        yield token
+        return
+    temporary = _claim_lease(storage, cfg, pid)["lock_token"]
+    try:
+        yield temporary
+    finally:
+        _stop_heartbeat(pid, temporary)
+        try:
+            _release_lease(storage, cfg, pid, temporary)
+        except sync_storage.SyncStorageError as exc:
+            _record_sync_error(pid, f"同步完成后释放临时锁失败：{exc}")
 
 
 def _push_profile_with_storage(
@@ -1272,19 +1416,28 @@ def _push_profile_with_storage(
     profile_id: str,
     *,
     force: bool = False,
+    expected_token: str | None = None,
+    expected_revision: int | None = None,
 ) -> dict[str, Any]:
-    my_device = get_device_id()
-    lock_info = _inspect_lock_blob(storage.get_bytes(_lock_key(profile_id)), my_device, cfg["lease_ttl_sec"])
-    if lock_info and lock_info["active"] and not lock_info["held_by_me"] and not force:
-        raise TeamSyncError("TEAM_PROFILE_LOCKED", f"「{lock_info['holder']}」正在使用此窗口，暂无法覆盖推送", 409)
+    with _writer_lease(storage, cfg, profile_id, expected_token) as token:
+        return _publish_profile(storage, cfg, profile_id, force, token, expected_revision)
 
+
+def _publish_profile(storage, cfg, profile_id: str, force: bool, token: str, expected_revision: int | None) -> dict[str, Any]:
     with db.session() as conn:
         _ensure_sync_table(conn)
         srow = conn.execute("SELECT remote_rev FROM profile_sync_state WHERE profile_id=?", (profile_id,)).fetchone()
         local_known_rev = int(srow["remote_rev"]) if srow else 0
 
-    remote_manifest = _read_remote_manifest(storage, cfg["passphrase"], profile_id)
+    key = _manifest_key(profile_id)
+    previous = storage.read_versioned(key)
+    remote_manifest = _decode_manifest(previous.data, cfg["passphrase"], profile_id)
     remote_rev = int(remote_manifest.get("revision") or 0) if remote_manifest else 0
+    if expected_revision is not None and expected_revision != remote_rev:
+        raise TeamSyncError("SYNC_CONFLICT", f"确认期间云端版本已变为 v{remote_rev}，请重新核对后再覆盖", 409,
+                            {"remote_rev": remote_rev, "local_rev": local_known_rev})
+    if remote_rev and remote_rev < local_known_rev and not force:
+        raise TeamSyncError("SYNC_CONFLICT", f"云端版本 v{remote_rev} 低于本地记录 v{local_known_rev}，请核对后再同步", 409)
     if remote_rev > local_known_rev and not force:
         msg = (
             f"云端版本（v{remote_rev}，由 {remote_manifest.get('updated_by', '成员')} 更新）"
@@ -1298,14 +1451,43 @@ def _push_profile_with_storage(
     state_zip, state_hash = _pack_profile_state_zip(user_data_dir)
     content_hash = _compute_content_hash(manifest, state_hash)
 
-    enc_manifest = encrypt_envelope(json.dumps(manifest, ensure_ascii=False).encode("utf-8"), cfg["passphrase"])
-    enc_state = encrypt_envelope(state_zip, cfg["passphrase"])
-
+    old_digest = str((remote_manifest or {}).get("state_sha256") or "")
+    if not force and old_digest and remote_manifest.get("state_hash") == state_hash:
+        # Config-only edits do not need another upload of the browser state.
+        digest = old_digest
+        enc_state = None
+    else:
+        enc_state = encrypt_envelope(state_zip, cfg["passphrase"])
+        digest = hashlib.sha256(enc_state).hexdigest()
+        storage.put_bytes(_snapshot_key(profile_id, digest), enc_state)
+    manifest.update(state_sha256=digest, state_hash=state_hash)
+    enc_manifest = encrypt_envelope(json.dumps(manifest, ensure_ascii=False).encode(), cfg["passphrase"])
     try:
-        storage.put_bytes(_state_key(profile_id), enc_state)
-        storage.put_bytes(_manifest_key(profile_id), enc_manifest)
-    except sync_storage.SyncStorageError as exc:
-        raise TeamSyncError("STORAGE_ERROR", str(exc), 502) from exc
+        _owned_lease(storage, cfg, profile_id, token)
+        if not _commit_unique(storage, key, previous, enc_manifest):
+            raise TeamSyncError("SYNC_CONFLICT", "同步期间云端版本发生变化，请先刷新后再处理", 409)
+    except TeamSyncError:
+        # A definite conflict may leave an unreferenced staged upload. Do
+        # not delete anything on an ambiguous transport failure.
+        if enc_state is not None:
+            try:
+                latest = _read_remote_manifest(storage, cfg["passphrase"], profile_id)
+                if not latest or latest.get("state_sha256") != digest:
+                    storage.delete(_snapshot_key(profile_id, digest))
+            except (TeamSyncError, sync_storage.SyncStorageError):
+                pass
+        raise
+
+    # The manifest swap is the only commit point. A failed compatibility copy
+    # or garbage collection must not roll back a successful publication.
+    if enc_state is not None:
+        try:
+            storage.put_bytes(_state_key(profile_id), enc_state)
+            if old_digest and old_digest != digest:
+                storage.delete(_snapshot_key(profile_id, old_digest))
+        except sync_storage.SyncStorageError as exc:
+            db.log("sync.snapshot_cleanup_error", profile_id, {"message": str(exc)[:250]})
+    uploaded = len(enc_state) if enc_state else 0
 
     with db.session() as conn:
         _ensure_sync_table(conn)
@@ -1324,37 +1506,63 @@ def _push_profile_with_storage(
             (profile_id, new_rev, manifest["origin_os"], manifest["updated_at"], cfg["member_name"], content_hash),
         )
 
-    db.log("sync.push", profile_id, {"revision": new_rev, "state_bytes": len(enc_state)})
+    db.log("sync.push", profile_id, {"revision": new_rev, "state_bytes": uploaded})
     return {
         "profile_id": profile_id,
         "name": manifest["profile"]["name"],
         "revision": new_rev,
-        "state_bytes": len(enc_state),
+        "state_bytes": uploaded,
         "updated_at": manifest["updated_at"],
     }
 
 
-def push_profile(profile_id: str, *, force: bool = False) -> dict[str, Any]:
+def remote_revision(profile_id: str) -> dict[str, Any]:
+    """Read only the metadata needed to confirm a destructive conflict resolution."""
+    cfg = _require_enabled_config()
+    with _open_storage(cfg) as storage:
+        manifest = _read_remote_manifest(storage, cfg["passphrase"], profile_id) or {}
+    return {"revision": int(manifest.get("revision", 0)), "updated_by": manifest.get("updated_by", "")}
+
+
+def push_profile(profile_id: str, *, force: bool = False, expected_revision: int | None = None) -> dict[str, Any]:
     with _profile_guard(profile_id):
         cfg = _require_enabled_config()
+        local = _local_sync_info(profile_id)
+        if local and local["status"] == "running":
+            raise TeamSyncError("PROFILE_RUNNING", "本机窗口正在运行，请关闭后再推送", 409)
         with _open_storage(cfg) as storage:
-            return _push_profile_with_storage(storage, cfg, profile_id, force=force)
+            return _push_profile_with_storage(storage, cfg, profile_id, force=force, expected_revision=expected_revision)
+
+
+def _local_sync_info(profile_id: str) -> dict[str, Any] | None:
+    with db.session() as conn:
+        _ensure_sync_table(conn)
+        row = conn.execute(
+            """SELECT p.name, p.status, p.updated_at, COALESCE(s.remote_rev, 0) AS remote_rev,
+                      COALESCE(s.synced_hash, '') AS synced_hash
+               FROM profiles p LEFT JOIN profile_sync_state s ON s.profile_id = p.id WHERE p.id=?""",
+            (profile_id,),
+        ).fetchone()
+        return dict(row) if row else None
 
 
 def pull_profile(profile_id: str, *, allow_cross_os: bool = False) -> dict[str, Any]:
     with _profile_guard(profile_id):
         cfg = _require_enabled_config()
+        local = _local_sync_info(profile_id)
+        if _current_token(profile_id) or (local and local["status"] == "running"):
+            raise TeamSyncError("PROFILE_RUNNING", "本机窗口正在运行或同步，请稍后再拉取", 409)
         with _open_storage(cfg) as storage:
             manifest = _read_remote_manifest(storage, cfg["passphrase"], profile_id)
             if manifest is None:
                 raise TeamSyncError("REMOTE_NOT_FOUND", "云端同步存储中未找到该窗口", 404)
-            enc_state = storage.get_bytes(_state_key(profile_id))
-            state_zip = decrypt_envelope(enc_state, cfg["passphrase"]) if enc_state else None
+            state_zip = _read_state(storage, cfg, manifest)
         result = _upsert_profile_from_manifest(
             manifest,
             state_zip,
             mode="auto",
             allow_cross_os=allow_cross_os or (not cfg["warn_cross_os"]),
+            expected_updated_at=local["updated_at"] if local else "",
         )
         db.log("sync.pull", profile_id, {"revision": result["revision"], "cookies_applied": result["cookies_applied"]})
         return result
@@ -1427,18 +1635,7 @@ def sync_all(*, allow_cross_os: bool = True) -> dict[str, Any]:
         )
 
         with db.session() as conn:
-            _ensure_sync_table(conn)
-            local_profiles = {
-                r["id"]: dict(r)
-                for r in conn.execute("SELECT id, name, status FROM profiles").fetchall()
-            }
-            local_sync = {
-                r["profile_id"]: {
-                    "remote_rev": int(r["remote_rev"] or 0),
-                    "synced_hash": str(r["synced_hash"] or ""),
-                }
-                for r in conn.execute("SELECT profile_id, remote_rev, synced_hash FROM profile_sync_state").fetchall()
-            }
+            local_ids = {row["id"] for row in conn.execute("SELECT id FROM profiles")}
 
         # Fetch remote manifests concurrently for fast sync on large workspaces
         remote_manifests: dict[str, dict[str, Any]] = {}
@@ -1473,67 +1670,68 @@ def sync_all(*, allow_cross_os: bool = True) -> dict[str, Any]:
             for pid, msg in manifest_errors.items()
         ]
 
-        # 1. Reconcile profiles present on remote
-        for pid in remote_ids:
-            if pid in manifest_errors or pid not in remote_manifests:
+        # The listing is only a work queue. Another local operation may have
+        # finished while we were fetching manifests. Recheck inside each guard.
+        for pid in remote_ids + sorted(local_ids.difference(remote_ids)):
+            if pid in manifest_errors:
                 continue
             lk = locks.get(pid)
-            if lk and lk["active"] and not lk["held_by_me"]:
+            if lk and lk["active"]:
                 skipped_locked.append({"profile_id": pid, "holder": lk["holder"]})
                 continue
-            if pid in local_profiles and local_profiles[pid]["status"] == "running":
-                skipped_locked.append({"profile_id": pid, "holder": "本机运行中"})
-                continue
-
-            manifest = remote_manifests[pid]
-            r_rev = int(manifest.get("revision") or 1)
-            l_info = local_sync.get(pid) or {"remote_rev": 0, "synced_hash": ""}
-            l_rev = l_info["remote_rev"]
-            saved_hash = l_info["synced_hash"]
-
             with _profile_guard(pid):
+                manifest = remote_manifests.get(pid)
+                local = _local_sync_info(pid)
+                if _current_token(pid) or (local and local["status"] == "running"):
+                    skipped_locked.append({"profile_id": pid, "holder": "本机运行中"})
+                    continue
+                if pid in local_ids and not local:
+                    # The user just deleted the profile during this sync.
+                    continue
+                l_rev = int(local["remote_rev"]) if local else 0
+                r_rev = int(manifest["revision"]) if manifest else 0
                 try:
-                    if pid not in local_profiles:
-                        # Brand new remote profile -> pull
-                        enc_state = storage.get_bytes(_state_key(pid))
-                        state_zip = decrypt_envelope(enc_state, cfg["passphrase"]) if enc_state else None
-                        pulled.append(_upsert_profile_from_manifest(manifest, state_zip, mode="auto", allow_cross_os=allow_cross_os))
+                    if l_rev > r_rev:
+                        # A concurrent pull or publish can make the prefetch stale.
+                        manifest = _read_remote_manifest(storage, cfg["passphrase"], pid)
+                        r_rev = int(manifest["revision"]) if manifest else 0
+                    if not manifest:
+                        if local:
+                            pushed.append(_push_profile_with_storage(storage, cfg, pid, expected_revision=0))
                         continue
-
-                    cur_hash = _current_local_hash(pid)
-                    local_dirty = bool(saved_hash and cur_hash != saved_hash)
-                    remote_newer = r_rev > l_rev
-
-                    if remote_newer and local_dirty:
-                        msg = f"同步冲突：本地已修改，且云端已更新至 v{r_rev}（由 {manifest.get('updated_by', '成员')} 提交）"
-                        _record_sync_error(pid, msg)
-                        conflicts.append({"profile_id": pid, "name": local_profiles[pid]["name"], "remote_rev": r_rev, "local_rev": l_rev, "message": msg})
-                    elif remote_newer:
-                        enc_state = storage.get_bytes(_state_key(pid))
-                        state_zip = decrypt_envelope(enc_state, cfg["passphrase"]) if enc_state else None
-                        pulled.append(_upsert_profile_from_manifest(manifest, state_zip, mode="auto", allow_cross_os=allow_cross_os))
-                    elif local_dirty:
-                        pushed.append(_push_profile_with_storage(storage, cfg, pid, force=False))
+                    if local and r_rev < l_rev:
+                        raise TeamSyncError("SYNC_CONFLICT", f"云端版本 v{r_rev} 低于本地记录 v{l_rev}，请核对后再同步", 409)
+                    if local:
+                        saved_hash = local["synced_hash"]
+                        local_dirty = bool(saved_hash and _current_local_hash(pid) != saved_hash)
+                        if r_rev == l_rev:
+                            if local_dirty:
+                                pushed.append(_push_profile_with_storage(storage, cfg, pid, expected_revision=r_rev))
+                            else:
+                                unchanged += 1
+                            continue
+                        if local_dirty or not l_rev:
+                            msg = f"同步冲突：本地有未同步的内容，云端为 v{r_rev}（由 {manifest.get('updated_by', '成员')} 提交）"
+                            raise TeamSyncError("SYNC_CONFLICT", msg, 409)
+                    state_zip = _read_state(storage, cfg, manifest)
+                    pulled.append(_upsert_profile_from_manifest(
+                        manifest, state_zip, mode="auto", allow_cross_os=allow_cross_os,
+                        expected_updated_at=local["updated_at"] if local else "",
+                    ))
+                except TeamSyncError as exc:
+                    if exc.code == "TEAM_PROFILE_LOCKED":
+                        holder = exc.detail.get("lock", {}).get("holder", "其他成员")
+                        skipped_locked.append({"profile_id": pid, "holder": holder})
+                    elif exc.code == "SYNC_CONFLICT":
+                        _record_sync_error(pid, exc.message)
+                        conflicts.append({
+                            "profile_id": pid, "name": local["name"] if local else pid,
+                            "remote_rev": exc.detail.get("remote_rev", r_rev), "local_rev": l_rev, "message": exc.message,
+                        })
                     else:
-                        unchanged += 1
-                except TeamSyncError as exc:
-                    errors.append({"profile_id": pid, "action": "sync", "message": exc.message})
-                except Exception as exc:  # noqa: BLE001
-                    errors.append({"profile_id": pid, "action": "sync", "message": str(exc)})
-
-        # 2. Push local stopped profiles that have never been synced to cloud yet
-        remote_set = set(remote_ids)
-        for pid, info in local_profiles.items():
-            if pid in remote_set:
-                continue
-            if info["status"] == "running":
-                skipped_locked.append({"profile_id": pid, "holder": "本机运行中"})
-                continue
-            with _profile_guard(pid):
-                try:
-                    pushed.append(_push_profile_with_storage(storage, cfg, pid, force=False))
-                except TeamSyncError as exc:
-                    errors.append({"profile_id": pid, "action": "push", "message": exc.message})
+                        errors.append({"profile_id": pid, "action": "sync" if manifest else "push", "message": exc.message})
+                except Exception as exc:  # One unavailable profile should not abort the batch.
+                    errors.append({"profile_id": pid, "action": "sync" if manifest else "push", "message": str(exc)})
 
     db.log(
         "sync.all",
@@ -1566,80 +1764,114 @@ def sync_all(*, allow_cross_os: bool = True) -> dict[str, Any]:
 
 
 def on_before_launch(profile_id: str) -> str | None:
-    """Acquire cloud lock & pull newer remote state before launching. Returns lock_token or None."""
+    """Acquire one lease and reconcile remote changes before allowing this launch."""
     cfg = get_decrypted_config()
-    if not cfg["enabled"] or not cfg["auto_lock_pull"] or not cfg["passphrase"]:
+    if not cfg["enabled"]:
         return None
-    with _profile_guard(profile_id):
-        lock_doc = acquire_lock(profile_id, force=False)
-        lock_token = str(lock_doc.get("lock_token") or "")
+    # A quick reopen must not discard the previous session's delayed final save.
+    with _heartbeat_lock:
+        pending = _pending_closes.get(profile_id)
+    if pending:
+        pending.join(timeout=CLOSE_WAIT_SECONDS)
+        if pending.is_alive():
+            raise TeamSyncError("TEAM_SYNC_BUSY", "上次关窗仍在同步，请稍后再试", 409)
+    if not cfg["auto_lock_pull"]:
+        return None
+    if not cfg["passphrase"]:
+        raise TeamSyncError("MISSING_PASSPHRASE", "无法读取团队加密口令，请检查同步设置", 422)
+    with _profile_guard(profile_id), _open_storage(cfg) as storage:
+        token = _claim_lease(storage, cfg, profile_id)["lock_token"]
         try:
-            with _open_storage(cfg) as storage:
-                remote_manifest = _read_remote_manifest(storage, cfg["passphrase"], profile_id)
-                if not remote_manifest:
-                    return lock_token
-                with db.session() as conn:
-                    _ensure_sync_table(conn)
-                    srow = conn.execute("SELECT remote_rev FROM profile_sync_state WHERE profile_id=?", (profile_id,)).fetchone()
-                    local_rev = int(srow["remote_rev"]) if srow else 0
-                remote_rev = int(remote_manifest.get("revision") or 0)
-                if remote_rev > local_rev:
-                    enc_state = storage.get_bytes(_state_key(profile_id))
-                    state_zip = decrypt_envelope(enc_state, cfg["passphrase"]) if enc_state else None
-                    _upsert_profile_from_manifest(remote_manifest, state_zip, mode="auto", allow_cross_os=True)
-        except TeamSyncError:
-            release_lock(profile_id, force=False, expected_token=lock_token)
+            manifest = _read_remote_manifest(storage, cfg["passphrase"], profile_id)
+            if manifest:
+                row = _local_sync_info(profile_id)
+                if int(manifest["revision"]) > (int(row["remote_rev"]) if row else 0):
+                    if row and (not row["remote_rev"] or (row["synced_hash"] and _current_local_hash(profile_id) != row["synced_hash"])):
+                        msg = "本机与云端均有修改，已保留本机内容。请在团队同步中处理冲突后再打开。"
+                        _record_sync_error(profile_id, msg)
+                        raise TeamSyncError("SYNC_CONFLICT", msg, 409)
+                    state_zip = _read_state(storage, cfg, manifest)
+                    _owned_lease(storage, cfg, profile_id, token)
+                    _upsert_profile_from_manifest(
+                        manifest, state_zip, mode="auto", allow_cross_os=True,
+                        expected_updated_at=row["updated_at"] if row else "",
+                    )
+            _owned_lease(storage, cfg, profile_id, token)
+            return token
+        except BaseException:
+            # Never launch the unverified local copy after a failed remote read.
+            _stop_heartbeat(profile_id, token)
+            try:
+                _release_lease(storage, cfg, profile_id, token)
+            except sync_storage.SyncStorageError:
+                pass
             raise
-        except Exception:  # noqa: BLE001
-            # Keep lock held so teammate doesn't collide; user still launches local copy
-            pass
-        return lock_token
 
 
-def on_launch_aborted(profile_id: str, lock_token: str | None = None) -> None:
-    """Release lock immediately if launch failed before Chromium started."""
+def validate_launch_lease(profile_id: str, lock_token: str) -> None:
+    """Recheck a lease after potentially slow preparation, before spawning."""
+    if _current_token(profile_id) != lock_token:
+        raise _lease_lost()
+    cfg = _require_enabled_config()
+    with _open_storage(cfg) as storage:
+        _owned_lease(storage, cfg, profile_id, lock_token)
+
+
+def _finish_lease(profile_id: str, lock_token: str | None) -> None:
     if not lock_token:
         return
     try:
         release_lock(profile_id, force=False, expected_token=lock_token)
-    except Exception:  # noqa: BLE001
+    except TeamSyncError as exc:
+        _record_sync_error(profile_id, exc.message)
+    finally:
         _stop_heartbeat(profile_id, expected_token=lock_token)
 
 
-def on_after_close(profile_id: str) -> None:
-    """Asynchronously push updated state (respecting conflicts) and release only our own lock token."""
-    with _heartbeat_lock:
-        expected_token = _active_lock_tokens.get(profile_id)
+def on_launch_aborted(profile_id: str, lock_token: str | None = None) -> None:
+    """Release lock immediately if launch failed before Chromium started."""
+    _finish_lease(profile_id, lock_token)
+
+
+def on_after_close(profile_id: str, session_id: str = "") -> None:
+    """Finish only the session that actually closed, never a later lease."""
+    expected_token = _current_token(profile_id)
     cfg = get_decrypted_config()
     if not cfg["enabled"] or not cfg["passphrase"]:
-        _stop_heartbeat(profile_id, expected_token=expected_token)
+        if expected_token:
+            _stop_heartbeat(profile_id, expected_token)
+        return
+    if cfg["auto_lock_pull"] and not expected_token:
+        # The heartbeat already reported a lost lease. Do not silently retry
+        # this close as a fresh standalone push after the other client leaves.
         return
 
     def _finish() -> None:
-        # Brief wait for Chromium SQLite WAL flush
-        time.sleep(0.35)
-        with _profile_guard(profile_id):
-            # If user already re-launched the profile or another lock token superseded ours, abort!
-            with _heartbeat_lock:
-                cur_tok = _active_lock_tokens.get(profile_id)
-                if expected_token and cur_tok and cur_tok != expected_token:
+        try:
+            time.sleep(0.35)  # Allow the browser's final SQLite WAL flush.
+            with _profile_guard(profile_id):
+                if _current_token(profile_id) != expected_token:
                     return
-            try:
                 with db.session() as conn:
-                    row = conn.execute("SELECT status FROM profiles WHERE id=?", (profile_id,)).fetchone()
-                    if row is not None and row["status"] == "running":
-                        return
-                if cfg["auto_push_on_close"]:
-                    try:
-                        push_profile(profile_id, force=False)
-                    except TeamSyncError as exc:
-                        _record_sync_error(profile_id, exc.message)
-                    except Exception as exc:  # noqa: BLE001
-                        _record_sync_error(profile_id, f"关窗自动推送失败：{exc}")
-            finally:
+                    row = conn.execute("SELECT status, last_session_id FROM profiles WHERE id=?", (profile_id,)).fetchone()
+                if row and (row["status"] == "running" or (session_id and row["last_session_id"] != session_id)):
+                    return
                 try:
-                    release_lock(profile_id, force=False, expected_token=expected_token)
-                except Exception:  # noqa: BLE001
-                    _stop_heartbeat(profile_id, expected_token=expected_token)
+                    if row and cfg["auto_push_on_close"]:
+                        with _open_storage(cfg) as storage:
+                            _push_profile_with_storage(storage, cfg, profile_id, expected_token=expected_token)
+                finally:
+                    if expected_token:
+                        _finish_lease(profile_id, expected_token)
+        except Exception as exc:
+            _record_sync_error(profile_id, f"关窗自动推送失败：{exc}")
+        finally:
+            with _heartbeat_lock:
+                if _pending_closes.get(profile_id) is threading.current_thread():
+                    _pending_closes.pop(profile_id, None)
 
-    threading.Thread(target=_finish, name=f"moltskin-sync-close-{profile_id[:8]}", daemon=True).start()
+    job = threading.Thread(target=_finish, name=f"moltskin-sync-close-{profile_id[:8]}", daemon=True)
+    with _heartbeat_lock:
+        if profile_id not in _pending_closes:
+            _pending_closes[profile_id] = job
+            job.start()

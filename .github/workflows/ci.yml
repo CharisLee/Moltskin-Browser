@@ -94,7 +94,7 @@ jobs:
           total = 2
           files = sorted(
               str(p) for p in Path("tests").glob("test_*.py")
-              if any(tok in p.read_text(encoding="utf-8", errors="ignore")
+              if p.name == "test_team_sync_concurrency.py" or any(tok in p.read_text(encoding="utf-8", errors="ignore")
                      for tok in ("MOLTSKIN_TEST_NATIVE_BROWSERS", "default_binary"))
           )
           selected = [f for idx, f in enumerate(files) if (idx % total) + 1 == shard]
@@ -154,6 +154,7 @@ jobs:
             tests/test_security_hardening_p0.py `
             tests/test_windows_platform.py `
             tests/test_windows_support.py `
+            tests/test_team_sync_concurrency.py `
             tests/test_backup_paths.py `
             tests/test_backup_safety.py `
             tests/test_updater.py `

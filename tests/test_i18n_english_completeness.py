@@ -75,6 +75,12 @@ def test_i18n_20langs_and_rtl_switching_cover_all_static_html_and_dynamic_patter
         "主机:端口:用户名:密码",
         "#1 TikTok · 短视频主号",
         "23 小时前",
+        "正在测试存储读写和占用锁…",
+        "存储读写与本机文件锁测试通过（32 ms）",
+        "存储读写与条件写入测试通过（55 ms）",
+        "当前云端为 v4（Bob），确定用本机配置和 Cookie 覆盖吗？",
+        "确认期间云端版本已变为 v5，请重新核对后再覆盖",
+        "此窗口的占用者已变更，请刷新后重新确认",
     ]
     all_inputs = sorted(static_strings | set(dynamic_samples))
 
