@@ -5278,7 +5278,13 @@
     "生物特征：全程强制拟人贝塞尔轨迹与真人击键节奏，更稳更抗风控": "Biométrique : utilise toujours des trajectoires de Bézier et une frappe humaine pour une stabilité maximale",
     "直连模式自动探测出口 IP": "Détecter automatiquement l'IP de sortie en mode direct",
     "关闭后直连窗口跳过外网出口探测并停止面板定时查询，秒开窗口且不向 ipinfo 暴露出口 IP": "Une fois désactivé, les profils directs ignorent la détection IP externe au lancement et arrêtent les requêtes ipinfo périodiques",
-    "单次最多 2000 行；自动识别比特浏览器 / AdsPower 导出的表格、JSON 与 key=value 文本、代理、2FA、系统指纹与大体积 Cookie": "Jusqu'à 2000 lignes par lot ; détecte automatiquement tableaux, JSON et texte key=value BitBrowser / AdsPower, proxys, 2FA, empreintes OS et gros cookies"
+    "单次最多 2000 行；自动识别比特浏览器 / AdsPower 导出的表格、JSON 与 key=value 文本、代理、2FA、系统指纹与大体积 Cookie": "Jusqu'à 2000 lignes par lot ; détecte automatiquement tableaux, JSON et texte key=value BitBrowser / AdsPower, proxys, 2FA, empreintes OS et gros cookies",
+    "默认硬件画像策略": "Stratégie de profil matériel par défaut",
+    "跟随系统或手动指定（下方固定项）": "Suivre le système ou valeurs fixes ci-dessous",
+    "随机 · 整套真机自洽抽取（匹配本机系统）": "Aléatoire · Profil matériel réel cohérent (OS hôte)",
+    "随机 · 整套 macOS 真机画像": "Aléatoire · Profil matériel réel macOS",
+    "随机 · 整套 Windows 真机画像": "Aléatoire · Profil matériel réel Windows",
+    "随机模式下，新建、批量创建与表格导入会自动整套无放回抽取平台版本、显卡、核数、内存、屏幕与窗口尺寸，同时保持下方的字体受限、噪声、WebRTC、UA 留空与按 IP 语言时区固定配方不变。": "En mode aléatoire, la création simple, par lot et l'import de tableau tirent sans remise un ensemble matériel cohérent (version OS, GPU, cœurs, mémoire, écran, fenêtre) tout en conservant vos réglages fixes ci-dessous (polices restreintes, bruit, WebRTC, UA vide et langue/fuseau par IP)."
   },
   "tpl": [
     [

@@ -261,6 +261,7 @@ DEFAULTS = {
         "browser_timezone": "",
         "startup_page": "default",
         "startup_urls": [],
+        "hardware_mode": "manual",
         "chromium_platform": "",
         "chromium_user_agent": "",
         "browser_window_size": "",

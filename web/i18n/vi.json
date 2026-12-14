@@ -5278,7 +5278,13 @@
     "生物特征：全程强制拟人贝塞尔轨迹与真人击键节奏，更稳更抗风控": "Sinh trắc học: luôn dùng quỹ đạo chuột Bezier và nhịp gõ như người thật để chống phát hiện ổn định nhất",
     "直连模式自动探测出口 IP": "Tự động dò IP đầu ra ở chế độ trực tiếp",
     "关闭后直连窗口跳过外网出口探测并停止面板定时查询，秒开窗口且不向 ipinfo 暴露出口 IP": "Khi tắt, hồ sơ trực tiếp bỏ qua kiểm tra IP bên ngoài khi mở và dừng truy vấn ipinfo định kỳ để khởi chạy tức thì",
-    "单次最多 2000 行；自动识别比特浏览器 / AdsPower 导出的表格、JSON 与 key=value 文本、代理、2FA、系统指纹与大体积 Cookie": "Tối đa 2000 dòng mỗi lần; tự nhận diện bảng, JSON và văn bản key=value từ BitBrowser / AdsPower, proxy, 2FA, dấu vân tay OS và Cookie lớn"
+    "单次最多 2000 行；自动识别比特浏览器 / AdsPower 导出的表格、JSON 与 key=value 文本、代理、2FA、系统指纹与大体积 Cookie": "Tối đa 2000 dòng mỗi lần; tự nhận diện bảng, JSON và văn bản key=value từ BitBrowser / AdsPower, proxy, 2FA, dấu vân tay OS và Cookie lớn",
+    "默认硬件画像策略": "Chiến lược cấu hình phần cứng mặc định",
+    "跟随系统或手动指定（下方固定项）": "Theo hệ thống hoặc chọn cố định bên dưới",
+    "随机 · 整套真机自洽抽取（匹配本机系统）": "Ngẫu nhiên · Bộ thiết bị thật đồng bộ (theo HĐH máy)",
+    "随机 · 整套 macOS 真机画像": "Ngẫu nhiên · Bộ thiết bị thật macOS",
+    "随机 · 整套 Windows 真机画像": "Ngẫu nhiên · Bộ thiết bị thật Windows",
+    "随机模式下，新建、批量创建与表格导入会自动整套无放回抽取平台版本、显卡、核数、内存、屏幕与窗口尺寸，同时保持下方的字体受限、噪声、WebRTC、UA 留空与按 IP 语言时区固定配方不变。": "Ở chế độ ngẫu nhiên, tạo đơn lẻ, tạo hàng loạt và nhập bảng tự động rút không hoàn lại trọn bộ phần cứng đồng bộ (HĐH, GPU, lõi, RAM, màn hình, cửa sổ) đồng thời giữ nguyên cấu hình cố định bên dưới (phông chữ hạn chế, nhiễu, WebRTC, UA trống và ngôn ngữ/múi giờ theo IP)."
   },
   "tpl": [
     [

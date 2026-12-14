@@ -3,13 +3,36 @@
 from __future__ import annotations
 
 import copy
+from collections.abc import Iterable, Mapping
 from typing import Any
 
-from . import config, db, geoip, proxy_checker
+from . import chromium_presets, config, db, geoip, proxy_checker
 
 LANGUAGE_MODES = ("auto_ip", "fixed", "system")
+HARDWARE_MODES = ("manual", "random_auto", "random_macos", "random_windows")
+_HARDWARE_MODE_TO_OS: dict[str, str] = {
+    "random_auto": "auto",
+    "random_macos": "macos",
+    "random_windows": "windows",
+}
+HARDWARE_TUPLE_FIELDS = (
+    "chromium_platform",
+    "chromium_webgl",
+    "chromium_screen",
+    "browser_window_size",
+    "chromium_hardware_concurrency",
+    "chromium_device_memory",
+)
 
 DEFAULT_PROFILE_DEFAULTS: dict[str, Any] = copy.deepcopy(config.DEFAULTS["profile_defaults"])
+
+
+def hardware_random_os_family(defaults: Mapping[str, Any] | None) -> str:
+    """Return target OS family for coherent random hardware draw, or '' when manual."""
+    mode = str((defaults or {}).get("hardware_mode") or "manual").strip().lower()
+    if mode == "random":
+        mode = "random_auto"
+    return _HARDWARE_MODE_TO_OS.get(mode, "")
 
 
 def normalize_profile_defaults(raw: Any) -> dict[str, Any]:
@@ -50,10 +73,17 @@ def normalize_profile_defaults(raw: Any) -> dict[str, Any]:
         raise ValueError("自定义启动网址必须是列表或换行文本。")
     out["startup_urls"] = config.validate_startup_urls(url_list)
 
+    hw_mode = str(raw.get("hardware_mode") or "manual").strip().lower()
+    if hw_mode == "random":
+        hw_mode = "random_auto"
+    if hw_mode not in HARDWARE_MODES:
+        raise ValueError("默认硬件画像模式仅支持 manual、random_auto、random_macos 或 random_windows。")
+    out["hardware_mode"] = hw_mode
+
     plat = str(raw.get("chromium_platform") or "").strip()
     if plat and plat not in config.CHROMIUM_PLATFORM_PRESETS:
         raise ValueError(f"不支持的默认系统平台标识：{plat}")
-    out["chromium_platform"] = plat
+    out["chromium_platform"] = "" if hw_mode != "manual" else plat
 
     ua = str(raw.get("chromium_user_agent") or "").strip()
     if ua:
@@ -63,17 +93,17 @@ def normalize_profile_defaults(raw: Any) -> dict[str, Any]:
     win_sz = str(raw.get("browser_window_size") or "").strip()
     if win_sz and win_sz not in config.CHROMIUM_BROWSER_WINDOW_SIZES:
         raise ValueError(f"不支持的默认窗口尺寸：{win_sz}")
-    out["browser_window_size"] = win_sz
+    out["browser_window_size"] = "" if hw_mode != "manual" else win_sz
 
     scr = str(raw.get("chromium_screen") or "").strip()
     if scr and scr not in config.CHROMIUM_SCREEN_PRESETS:
         raise ValueError(f"不支持的默认屏幕分辨率预设：{scr}")
-    out["chromium_screen"] = scr
+    out["chromium_screen"] = "" if hw_mode != "manual" else scr
 
     webgl = str(raw.get("chromium_webgl") or "").strip()
     if webgl and webgl not in config.CHROMIUM_WEBGL_PRESETS:
         raise ValueError(f"不支持的默认显卡 WebGL 预设：{webgl}")
-    out["chromium_webgl"] = webgl
+    out["chromium_webgl"] = "" if hw_mode != "manual" else webgl
 
     webrtc = str(raw.get("webrtc_policy") or "standard").strip().lower()
     if webrtc not in ("standard", "proxy", "disabled"):
@@ -105,8 +135,23 @@ def get_profile_defaults() -> dict[str, Any]:
         return copy.deepcopy(DEFAULT_PROFILE_DEFAULTS)
 
 
-def apply_defaults_to_new_profile(payload: Any, defaults: dict[str, Any] | None = None) -> tuple[Any, dict[str, Any]]:
-    """Apply saved global template defaults only to fields not explicitly provided by caller."""
+def apply_defaults_to_new_profile(
+    payload: Any,
+    defaults: dict[str, Any] | None = None,
+    *,
+    exclude_signatures: Iterable[str] | Mapping[str, int] | None = None,
+    os_family_override: str = "",
+    preset_meta: dict[str, Any] | None = None,
+) -> tuple[Any, dict[str, Any]]:
+    """Apply saved global template defaults only to fields not explicitly provided by caller.
+
+    When ``defaults["hardware_mode"]`` is a random mode (``random_auto``, ``random_macos``,
+    ``random_windows``) and the caller did not supply explicit hardware values, draws one
+    coherent hardware tuple (platform, WebGL, cores, memory, screen, window) without
+    replacement via :func:`chromium_presets.generate_chromium_preset`, while strictly
+    preserving fixed recipe settings (local_fonts, canvas/audio noise, WebRTC, geolocation,
+    auto-by-IP locale, and empty UA on same-OS profiles).
+    """
     defs = defaults if defaults is not None else get_profile_defaults()
     explicit = set(getattr(payload, "model_fields_set", set()) or set())
     updates: dict[str, Any] = {}
@@ -140,6 +185,41 @@ def apply_defaults_to_new_profile(payload: Any, defaults: dict[str, Any] | None 
         default_val = DEFAULT_PROFILE_DEFAULTS.get(k)
         if val != default_val:
             updates[k] = copy.deepcopy(val)
+
+    random_os = hardware_random_os_family(defs)
+    if random_os:
+        has_explicit_hw = any(
+            k in explicit and bool(getattr(payload, k, None))
+            for k in HARDWARE_TUPLE_FIELDS
+        )
+        if not has_explicit_hw:
+            target_os = (os_family_override or "").strip().lower() or random_os
+            preset = chromium_presets.generate_chromium_preset(
+                target_os,
+                chromium_version=str(getattr(payload, "chromium_version", "") or ""),
+                exclude_signatures=exclude_signatures,
+            )
+            for k in HARDWARE_TUPLE_FIELDS:
+                if k not in explicit or not getattr(payload, k, None):
+                    updates[k] = preset[k]
+            # Keep UA empty on same-OS so Chromium natively emits an up-to-date reduced UA,
+            # while filling UA on cross-OS so UA never contradicts Sec-CH-UA-Platform.
+            has_ua = bool(
+                ("chromium_user_agent" in explicit and getattr(payload, "chromium_user_agent", ""))
+                or updates.get("chromium_user_agent")
+            )
+            if preset.get("cross_os_simulated") and not has_ua and preset.get("chromium_user_agent"):
+                updates["chromium_user_agent"] = preset["chromium_user_agent"]
+            if preset_meta is not None:
+                preset_meta.update(
+                    {
+                        "hardware_signature": preset.get("hardware_signature") or "",
+                        "hardware_pool_size": int(preset.get("hardware_pool_size") or 0),
+                        "hardware_pool_exhausted": bool(preset.get("hardware_pool_exhausted")),
+                        "hardware_collision": bool(preset.get("hardware_collision")),
+                        "cross_os_simulated": bool(preset.get("cross_os_simulated")),
+                    }
+                )
 
     # If user configured custom startup URLs in the template without changing startup_page, activate custom mode cleanly
     if "startup_urls" in updates and updates["startup_urls"] and "startup_page" not in explicit and "startup_page" not in updates:

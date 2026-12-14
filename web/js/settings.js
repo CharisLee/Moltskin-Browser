@@ -650,6 +650,7 @@ function hydrateProfileDefaultsForm(pd, engine) {
   if ($("pdBrowserTimezone")) $("pdBrowserTimezone").value = d.browser_timezone || "";
   if ($("pdStartupPage")) $("pdStartupPage").value = d.startup_page || "default";
   if ($("pdStartupUrls")) $("pdStartupUrls").value = Array.isArray(d.startup_urls) ? d.startup_urls.join("\n") : "";
+  if ($("pdHardwareMode")) $("pdHardwareMode").value = d.hardware_mode || "manual";
   if ($("pdPlatform")) $("pdPlatform").value = d.chromium_platform || "";
   if ($("pdWindowSize")) $("pdWindowSize").value = d.browser_window_size || "";
   if ($("pdScreen")) $("pdScreen").value = d.chromium_screen || "";
@@ -663,11 +664,23 @@ function hydrateProfileDefaultsForm(pd, engine) {
   if ($("pdCanvasNoise")) $("pdCanvasNoise").checked = Boolean(d.chromium_canvas_noise);
   if ($("pdAudioNoise")) $("pdAudioNoise").checked = Boolean(d.chromium_audio_noise);
   syncProfileDefaultsLangState();
+  syncProfileDefaultsHardwareState();
 }
 
 function syncProfileDefaultsLangState() {
   const mode = $("pdLangMode")?.value || "auto_ip";
   if ($("pdBrowserLanguage")) $("pdBrowserLanguage").disabled = mode !== "fixed";
+}
+
+function syncProfileDefaultsHardwareState() {
+  const mode = $("pdHardwareMode")?.value || "manual";
+  const isRandom = mode !== "manual";
+  for (const id of ["pdPlatform", "pdWindowSize", "pdScreen", "pdWebgl"]) {
+    const el = $(id);
+    if (!el) continue;
+    el.disabled = isRandom;
+    if (isRandom) el.value = "";
+  }
 }
 
 function collectProfileDefaultsForm() {
@@ -677,17 +690,20 @@ function collectProfileDefaultsForm() {
     .filter(Boolean);
   let startupPage = $("pdStartupPage")?.value || "default";
   if (rawUrls.length && startupPage === "default") startupPage = "custom";
+  const hwMode = $("pdHardwareMode")?.value || "manual";
+  const isManualHw = hwMode === "manual";
   return {
     language_mode: $("pdLangMode")?.value || "auto_ip",
     browser_language: ($("pdLangMode")?.value === "fixed") ? ($("pdBrowserLanguage")?.value || "") : "",
     browser_timezone: $("pdBrowserTimezone")?.value || "",
     startup_page: startupPage,
     startup_urls: rawUrls,
-    chromium_platform: $("pdPlatform")?.value || "",
+    hardware_mode: hwMode,
+    chromium_platform: isManualHw ? ($("pdPlatform")?.value || "") : "",
     chromium_user_agent: ($("pdUserAgent")?.value || "").trim(),
-    browser_window_size: $("pdWindowSize")?.value || "",
-    chromium_screen: $("pdScreen")?.value || "",
-    chromium_webgl: $("pdWebgl")?.value || "",
+    browser_window_size: isManualHw ? ($("pdWindowSize")?.value || "") : "",
+    chromium_screen: isManualHw ? ($("pdScreen")?.value || "") : "",
+    chromium_webgl: isManualHw ? ($("pdWebgl")?.value || "") : "",
     webrtc_policy: $("pdWebrtc")?.value || "standard",
     geolocation: $("pdGeolocation")?.value || "standard",
     local_fonts: $("pdLocalFonts")?.value || "standard",
@@ -699,6 +715,7 @@ function collectProfileDefaultsForm() {
 }
 
 $("pdLangMode")?.addEventListener("change", syncProfileDefaultsLangState);
+$("pdHardwareMode")?.addEventListener("change", syncProfileDefaultsHardwareState);
 $("pdStartupUrls")?.addEventListener("input", () => {
   if (($("pdStartupUrls").value || "").trim() && $("pdStartupPage")?.value === "default") {
     $("pdStartupPage").value = "custom";
@@ -736,6 +753,7 @@ $("pdResetBtn")?.addEventListener("click", async () => {
           browser_timezone: "",
           startup_page: "default",
           startup_urls: [],
+          hardware_mode: "manual",
           chromium_platform: "",
           chromium_user_agent: "",
           browser_window_size: "",

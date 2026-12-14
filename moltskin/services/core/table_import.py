@@ -2069,11 +2069,21 @@ def commit_table(
                         px_tz = p_geo["timezone"] or ""
                         px_exit_ip = p_geo["exit_ip"] or ""
 
+                template_random_os = profile_defaults.hardware_random_os_family(saved_defaults)
+                use_template_random = bool(template_random_os)
+                should_draw_preset = bool(randomize_fingerprint or use_template_random)
                 preset: dict[str, Any] = {}
-                if randomize_fingerprint:
+                if should_draw_preset:
+                    effective_os = (
+                        item.os_family
+                        or (os_family if os_family and os_family != "auto" else "")
+                        or template_random_os
+                        or os_family
+                        or "auto"
+                    )
                     try:
                         preset = chromium_presets.generate_chromium_preset(
-                            item.os_family or os_family or "auto",
+                            effective_os,
                             proxy_country=px_country,
                             proxy_timezone=px_tz,
                             proxy_exit_ip=px_exit_ip,
@@ -2140,7 +2150,7 @@ def commit_table(
                 if item.startup_urls:
                     explicit_kwargs["startup_page"] = "custom"
                     explicit_kwargs["startup_urls"] = list(item.startup_urls)
-                if randomize_fingerprint and preset:
+                if should_draw_preset and preset:
                     # A separately imported screen must not inherit another template's
                     # unrelated window dimensions. Empty means the browser's default.
                     window_size = item.browser_window_size or (
@@ -2154,16 +2164,27 @@ def commit_table(
                             "chromium_device_memory": int(preset.get("chromium_device_memory") or 0),
                             "chromium_screen": item.chromium_screen or preset.get("chromium_screen") or "",
                             "browser_window_size": window_size,
-                            "chromium_user_agent": item.user_agent or preset.get("chromium_user_agent") or "",
-                            "chromium_canvas_noise": bool(preset.get("chromium_canvas_noise", True)),
-                            "chromium_audio_noise": bool(preset.get("chromium_audio_noise", True)),
                         }
                     )
-                    # Let preset auto-enable geo/webrtc ONLY when global template left them at standard.
-                    if saved_defaults.get("geolocation", "standard") == "standard" and preset.get("geolocation"):
-                        explicit_kwargs["geolocation"] = preset["geolocation"]
-                    if saved_defaults.get("webrtc_policy", "standard") == "standard" and preset.get("webrtc_policy"):
-                        explicit_kwargs["webrtc_policy"] = preset["webrtc_policy"]
+                    if use_template_random:
+                        # Global template random mode: strictly preserve fixed recipe (UA left blank
+                        # on same-OS unless row/template sets it; canvas/audio noise, WebRTC, geo,
+                        # local_fonts and locale strictly follow global template defaults).
+                        if item.user_agent:
+                            explicit_kwargs["chromium_user_agent"] = item.user_agent
+                        elif preset.get("cross_os_simulated") and not saved_defaults.get("chromium_user_agent"):
+                            explicit_kwargs["chromium_user_agent"] = preset.get("chromium_user_agent") or ""
+                    else:
+                        explicit_kwargs["chromium_user_agent"] = (
+                            item.user_agent or preset.get("chromium_user_agent") or ""
+                        )
+                        explicit_kwargs["chromium_canvas_noise"] = bool(preset.get("chromium_canvas_noise", True))
+                        explicit_kwargs["chromium_audio_noise"] = bool(preset.get("chromium_audio_noise", True))
+                        # Let preset auto-enable geo/webrtc ONLY when global template left them at standard.
+                        if saved_defaults.get("geolocation", "standard") == "standard" and preset.get("geolocation"):
+                            explicit_kwargs["geolocation"] = preset["geolocation"]
+                        if saved_defaults.get("webrtc_policy", "standard") == "standard" and preset.get("webrtc_policy"):
+                            explicit_kwargs["webrtc_policy"] = preset["webrtc_policy"]
                 else:
                     if item.chromium_screen:
                         explicit_kwargs["chromium_screen"] = item.chromium_screen

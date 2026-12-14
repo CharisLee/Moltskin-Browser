@@ -5278,7 +5278,13 @@
     "生物特征：全程强制拟人贝塞尔轨迹与真人击键节奏，更稳更抗风控": "Biometrik: selalu menggunakan lintasan mouse Bezier dan ritme ketik manusia untuk stabilitas maksimal",
     "直连模式自动探测出口 IP": "Deteksi otomatis IP keluar pada mode langsung",
     "关闭后直连窗口跳过外网出口探测并停止面板定时查询，秒开窗口且不向 ipinfo 暴露出口 IP": "Saat nonaktif, profil langsung melewati deteksi IP eksternal saat diluncurkan dan menghentikan kueri ipinfo berkala",
-    "单次最多 2000 行；自动识别比特浏览器 / AdsPower 导出的表格、JSON 与 key=value 文本、代理、2FA、系统指纹与大体积 Cookie": "Hingga 2000 baris per batch; otomatis mendeteksi tabel, JSON & teks key=value BitBrowser / AdsPower, proxy, 2FA, sidik jari OS, dan cookie besar"
+    "单次最多 2000 行；自动识别比特浏览器 / AdsPower 导出的表格、JSON 与 key=value 文本、代理、2FA、系统指纹与大体积 Cookie": "Hingga 2000 baris per batch; otomatis mendeteksi tabel, JSON & teks key=value BitBrowser / AdsPower, proxy, 2FA, sidik jari OS, dan cookie besar",
+    "默认硬件画像策略": "Strategi Profil Perangkat Keras Default",
+    "跟随系统或手动指定（下方固定项）": "Ikuti sistem atau pilih tetap di bawah",
+    "随机 · 整套真机自洽抽取（匹配本机系统）": "Acak · Paket perangkat nyata konsisten (sesuai OS host)",
+    "随机 · 整套 macOS 真机画像": "Acak · Paket perangkat nyata macOS",
+    "随机 · 整套 Windows 真机画像": "Acak · Paket perangkat nyata Windows",
+    "随机模式下，新建、批量创建与表格导入会自动整套无放回抽取平台版本、显卡、核数、内存、屏幕与窗口尺寸，同时保持下方的字体受限、噪声、WebRTC、UA 留空与按 IP 语言时区固定配方不变。": "Dalam mode acak, pembuatan tunggal, massal, dan impor tabel otomatis mengambil satu paket perangkat keras yang konsisten tanpa pengulangan (versi OS, GPU, core, memori, layar, jendela) sambil mempertahankan setelan tetap di bawah (font terbatas, noise, WebRTC, UA kosong, dan bahasa/zona waktu sesuai IP)."
   },
   "tpl": [
     [

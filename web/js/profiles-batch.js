@@ -1,5 +1,16 @@
 /* Profiles batch & detail: batch creation, JSON export/import, fingerprint detail & module picker. */
 /* ---------------- 批量创建 ---------------- */
+let batchTemplateHardwareMode = "manual";
+let batchTemplateHardwareOs = "";
+
+function batchHardwareModeToOs(mode) {
+  const m = String(mode || "manual").trim().toLowerCase();
+  if (m === "random" || m === "random_auto") return "auto";
+  if (m === "random_macos") return "macos";
+  if (m === "random_windows") return "windows";
+  return "";
+}
+
 async function openBatchModal() {
   fillBatchSelects();
   if (typeof settingsCache === "undefined" || !settingsCache) {
@@ -9,16 +20,22 @@ async function openBatchModal() {
     } catch (_) {}
   }
   const pd = (typeof settingsCache !== "undefined" && settingsCache?.profile_defaults) || {};
+  batchTemplateHardwareMode = String(pd.hardware_mode || "manual").trim().toLowerCase();
+  batchTemplateHardwareOs = batchHardwareModeToOs(batchTemplateHardwareMode);
+  const isTemplateRandom = Boolean(batchTemplateHardwareOs);
+  const hasManualFixedHw = !isTemplateRandom && Boolean(
+    pd.chromium_platform || pd.chromium_webgl || pd.chromium_screen || pd.browser_window_size
+  );
   const templateDraft = {
     browser_language: pd.language_mode === "fixed" ? (pd.browser_language || "") : "",
     browser_timezone: pd.browser_timezone || "",
     startup_page: pd.startup_page || "default",
     startup_urls: Array.isArray(pd.startup_urls) ? pd.startup_urls : [],
-    chromium_platform: pd.chromium_platform || "",
+    chromium_platform: isTemplateRandom ? "" : (pd.chromium_platform || ""),
     chromium_user_agent: pd.chromium_user_agent || "",
-    browser_window_size: pd.browser_window_size || "",
-    chromium_screen: pd.chromium_screen || "",
-    chromium_webgl: pd.chromium_webgl || "",
+    browser_window_size: isTemplateRandom ? "" : (pd.browser_window_size || ""),
+    chromium_screen: isTemplateRandom ? "" : (pd.chromium_screen || ""),
+    chromium_webgl: isTemplateRandom ? "" : (pd.chromium_webgl || ""),
     webrtc_policy: pd.webrtc_policy || "standard",
     geolocation: pd.geolocation || "standard",
     local_fonts: pd.local_fonts || "standard",
@@ -37,7 +54,7 @@ async function openBatchModal() {
   $("bMediaCapture").value = templateDraft.media_capture;
   $("bGeolocation").value = templateDraft.geolocation;
   $("bWebrtcPolicy").value = templateDraft.webrtc_policy;
-  $("bAutoChromiumPreset").checked = true;
+  $("bAutoChromiumPreset").checked = isTemplateRandom ? true : !hasManualFixedHw;
   $("bStartupPage").value = templateDraft.startup_page;
   $("bStartupUrls").value = (templateDraft.startup_urls || []).join("\n");
   renderStartupHint("b");
@@ -108,7 +125,7 @@ $("confirmBatch").onclick = async () => {
         const preset = await api("/chromium/fingerprint-preset", {
           method: "POST",
           body: JSON.stringify({
-            os_family: "auto",
+            os_family: batchTemplateHardwareOs || "auto",
             chromium_version: base.chromium_version || "",
             proxy_id: base.proxy_id || null,
             exclude_signatures: batchUsedSignatures,
@@ -118,24 +135,41 @@ $("confirmBatch").onclick = async () => {
         rowHwSig = preset.hardware_signature || "";
         rowHwExhausted = Boolean(preset.hardware_pool_exhausted);
         rowHwCollision = Boolean(preset.hardware_collision);
-        const canGeoAuto = !$("bGeolocation").disabled && !$("bGeolocation").querySelector('[value="auto"]')?.disabled;
-        const canWebrtcProxy = !$("bWebrtcPolicy").disabled && !$("bWebrtcPolicy").querySelector('[value="proxy"]')?.disabled;
-        rowPayload = {
-          ...rowPayload,
-          chromium_platform: rowPayload.chromium_platform || ($("bChromiumPlatform").disabled ? "" : preset.chromium_platform),
-          chromium_user_agent: rowPayload.chromium_user_agent || ($("bUserAgent").disabled ? "" : preset.chromium_user_agent),
-          chromium_webgl: rowPayload.chromium_webgl || ($("bChromiumWebgl").disabled ? "" : preset.chromium_webgl),
-          chromium_screen: rowPayload.chromium_screen || ($("bChromiumScreen").disabled ? "" : preset.chromium_screen),
-          browser_window_size: rowPayload.browser_window_size || ($("bBrowserWindowSize").disabled ? "" : preset.browser_window_size),
-          browser_language: rowPayload.browser_language || ($("bBrowserLanguage").disabled ? "" : preset.browser_language),
-          browser_timezone: rowPayload.browser_timezone || ($("bBrowserTimezone").disabled ? "" : preset.browser_timezone),
-          chromium_hardware_concurrency: rowPayload.chromium_hardware_concurrency || ($("bHardwareConcurrency").disabled ? 0 : preset.chromium_hardware_concurrency),
-          chromium_device_memory: rowPayload.chromium_device_memory || ($("bDeviceMemory").disabled ? 0 : preset.chromium_device_memory),
-          chromium_canvas_noise: rowPayload.chromium_canvas_noise || (!$("bCanvasNoise").disabled && Boolean(preset.chromium_canvas_noise)),
-          chromium_audio_noise: rowPayload.chromium_audio_noise || (!$("bAudioNoise").disabled && Boolean(preset.chromium_audio_noise)),
-          geolocation: rowPayload.geolocation !== "standard" ? rowPayload.geolocation : (canGeoAuto ? preset.geolocation : "standard"),
-          webrtc_policy: rowPayload.webrtc_policy !== "standard" ? rowPayload.webrtc_policy : (canWebrtcProxy ? preset.webrtc_policy : "standard"),
-        };
+        if (batchTemplateHardwareOs) {
+          // Template random mode: draw coherent hardware tuple only, keeping fixed recipe
+          // (local_fonts, canvas/audio noise, WebRTC, geolocation, auto-by-IP locale, empty same-OS UA).
+          rowPayload = {
+            ...rowPayload,
+            chromium_platform: rowPayload.chromium_platform || ($("bChromiumPlatform").disabled ? "" : preset.chromium_platform),
+            chromium_webgl: rowPayload.chromium_webgl || ($("bChromiumWebgl").disabled ? "" : preset.chromium_webgl),
+            chromium_screen: rowPayload.chromium_screen || ($("bChromiumScreen").disabled ? "" : preset.chromium_screen),
+            browser_window_size: rowPayload.browser_window_size || ($("bBrowserWindowSize").disabled ? "" : preset.browser_window_size),
+            chromium_hardware_concurrency: rowPayload.chromium_hardware_concurrency || ($("bHardwareConcurrency").disabled ? 0 : preset.chromium_hardware_concurrency),
+            chromium_device_memory: rowPayload.chromium_device_memory || ($("bDeviceMemory").disabled ? 0 : preset.chromium_device_memory),
+            chromium_user_agent: rowPayload.chromium_user_agent || (
+              preset.cross_os_simulated && !$("bUserAgent").disabled ? preset.chromium_user_agent : ""
+            ),
+          };
+        } else {
+          const canGeoAuto = !$("bGeolocation").disabled && !$("bGeolocation").querySelector('[value="auto"]')?.disabled;
+          const canWebrtcProxy = !$("bWebrtcPolicy").disabled && !$("bWebrtcPolicy").querySelector('[value="proxy"]')?.disabled;
+          rowPayload = {
+            ...rowPayload,
+            chromium_platform: rowPayload.chromium_platform || ($("bChromiumPlatform").disabled ? "" : preset.chromium_platform),
+            chromium_user_agent: rowPayload.chromium_user_agent || ($("bUserAgent").disabled ? "" : preset.chromium_user_agent),
+            chromium_webgl: rowPayload.chromium_webgl || ($("bChromiumWebgl").disabled ? "" : preset.chromium_webgl),
+            chromium_screen: rowPayload.chromium_screen || ($("bChromiumScreen").disabled ? "" : preset.chromium_screen),
+            browser_window_size: rowPayload.browser_window_size || ($("bBrowserWindowSize").disabled ? "" : preset.browser_window_size),
+            browser_language: rowPayload.browser_language || ($("bBrowserLanguage").disabled ? "" : preset.browser_language),
+            browser_timezone: rowPayload.browser_timezone || ($("bBrowserTimezone").disabled ? "" : preset.browser_timezone),
+            chromium_hardware_concurrency: rowPayload.chromium_hardware_concurrency || ($("bHardwareConcurrency").disabled ? 0 : preset.chromium_hardware_concurrency),
+            chromium_device_memory: rowPayload.chromium_device_memory || ($("bDeviceMemory").disabled ? 0 : preset.chromium_device_memory),
+            chromium_canvas_noise: rowPayload.chromium_canvas_noise || (!$("bCanvasNoise").disabled && Boolean(preset.chromium_canvas_noise)),
+            chromium_audio_noise: rowPayload.chromium_audio_noise || (!$("bAudioNoise").disabled && Boolean(preset.chromium_audio_noise)),
+            geolocation: rowPayload.geolocation !== "standard" ? rowPayload.geolocation : (canGeoAuto ? preset.geolocation : "standard"),
+            webrtc_policy: rowPayload.webrtc_policy !== "standard" ? rowPayload.webrtc_policy : (canWebrtcProxy ? preset.webrtc_policy : "standard"),
+          };
+        }
       }
       await api("/profiles", {
         method: "POST",

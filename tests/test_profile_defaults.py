@@ -495,3 +495,142 @@ def test_direct_ip_probe_disabled_setting_and_stale_while_revalidate(data_dir: P
         assert pdata["status"] == "disabled"
         assert pdata["disabled"] is True
         assert pdata["exit_ip"] is None
+
+
+def test_profile_defaults_hardware_mode_random_coherent_and_preserves_fixed_recipe(data_dir: Path):
+    """Issue #22: random hardware_mode draws coherent non-colliding hardware while preserving fixed recipe."""
+    from moltskin._platforms import current as host_platform
+    from moltskin.services.core import chromium_presets as cp
+
+    db.init_db()
+    hdr = {"Authorization": f"Bearer {security.get_token()}"}
+
+    with TestClient(app) as client:
+        # 1) Alias 'random' normalizes cleanly to 'random_auto' and clears stale fixed hardware fields
+        alias_resp = client.put(
+            "/api/v1/settings",
+            json={
+                "profile_defaults": {
+                    "hardware_mode": "random",
+                    "chromium_platform": "macos:15.5.0:arm64",
+                    "chromium_webgl": "Apple M3|Google Inc. (Apple)|ANGLE (Apple, ANGLE Metal Renderer: Apple M3, Unspecified Version)",
+                }
+            },
+            headers=hdr,
+        )
+        assert alias_resp.status_code == 200, alias_resp.text
+        pd_alias = alias_resp.json()["data"]["profile_defaults"]
+        assert pd_alias["hardware_mode"] == "random_auto"
+        assert pd_alias["chromium_platform"] == ""
+        assert pd_alias["chromium_webgl"] == ""
+
+        # 2) Configure Issue #22 real recipe: random macOS hardware + fixed privacy/fonts/noise/locale/blank UA
+        set_resp = client.put(
+            "/api/v1/settings",
+            json={
+                "profile_limit": 200,
+                "profile_defaults": {
+                    "hardware_mode": "random_macos",
+                    "language_mode": "auto_ip",
+                    "browser_language": "",
+                    "browser_timezone": "",
+                    "chromium_user_agent": "",
+                    "local_fonts": "restricted",
+                    "webrtc_policy": "proxy",
+                    "geolocation": "auto",
+                    "chromium_canvas_noise": True,
+                    "chromium_audio_noise": False,
+                    "block_images": True,
+                    "chromium_mute_audio": True,
+                },
+            },
+            headers=hdr,
+        )
+        assert set_resp.status_code == 200, set_resp.text
+
+        # 3) Single-create 20 profiles with bare {"name": ...}: every profile draws unique coherent macOS hardware
+        # while keeping UA empty (on macOS host), locale auto-by-IP, local_fonts=restricted, canvas=True, audio=False
+        single_sigs: list[str] = []
+        same_os_mac = host_platform.family == "macos"
+        for i in range(20):
+            cr = client.post("/api/v1/profiles", json={"name": f"RandSingle-{i:02d}"}, headers=hdr)
+            assert cr.status_code == 201, cr.text
+            p = cr.json()["data"]
+            assert p["chromium_platform"].startswith("macos:")
+            assert p["chromium_webgl"].startswith("Apple M")
+            assert p["chromium_screen"]
+            assert p["browser_window_size"]
+            assert p["chromium_hardware_concurrency"] > 0
+            assert p["chromium_device_memory"] == 8
+            assert cp.compatibility_error(
+                p["chromium_platform"],
+                p["chromium_webgl"],
+                hardware_concurrency=p["chromium_hardware_concurrency"],
+                user_agent=p["chromium_user_agent"],
+            ) == ""
+            # Fixed recipe strictly preserved
+            if same_os_mac:
+                assert p["chromium_user_agent"] == ""
+            assert p["browser_language"] == ""
+            assert p["browser_timezone"] == ""
+            assert p["local_fonts"] == "restricted"
+            assert p["webrtc_policy"] == "proxy"
+            assert p["geolocation"] == "auto"
+            assert p["chromium_canvas_noise"] is True
+            assert p["chromium_audio_noise"] is False
+            assert p["block_images"] is True
+            assert p["chromium_mute_audio"] is True
+            single_sigs.append(cp.hardware_signature(p))
+
+        assert len(set(single_sigs)) == 20
+        assert cp.count_collision_pairs(single_sigs) == 0
+
+        # 4) Table import (even with randomize_fingerprint=False) inherits template random hardware
+        # and avoids all 20 existing single-created profiles + preserves exact fixed recipe (audio_noise=False!)
+        csv_text = "acc_id,name\n" + "\n".join(f"rm_{i:02d},RandImport-{i:02d}" for i in range(15)) + "\n"
+        imp = client.post(
+            "/api/v1/import/table/commit",
+            json={"pasted_text": csv_text, "randomize_fingerprint": False},
+            headers=hdr,
+        )
+        assert imp.status_code == 200, imp.text
+        imp_data = imp.json()["data"]
+        assert imp_data["created"] == 15
+        assert imp_data["hardware_collision_pairs"] == 0
+
+        import_sigs: list[str] = []
+        for item in imp_data["created_profiles"]:
+            p = client.get(f"/api/v1/profiles/{item['id']}", headers=hdr).raise_for_status().json()["data"]
+            assert p["chromium_platform"].startswith("macos:")
+            assert p["chromium_webgl"].startswith("Apple M")
+            if same_os_mac:
+                assert p["chromium_user_agent"] == ""
+            assert p["local_fonts"] == "restricted"
+            assert p["chromium_canvas_noise"] is True
+            assert p["chromium_audio_noise"] is False
+            assert p["webrtc_policy"] == "proxy"
+            assert p["geolocation"] == "auto"
+            import_sigs.append(cp.hardware_signature(p))
+
+        assert len(set(single_sigs + import_sigs)) == 35
+        assert cp.count_collision_pairs(single_sigs + import_sigs) == 0
+
+        # 5) Cross-OS random_windows on macOS populates coherent Windows UA while preserving fixed recipe
+        client.put(
+            "/api/v1/settings",
+            json={
+                "profile_defaults": {
+                    "hardware_mode": "random_windows",
+                    "local_fonts": "restricted",
+                    "chromium_canvas_noise": True,
+                    "chromium_audio_noise": False,
+                }
+            },
+            headers=hdr,
+        ).raise_for_status()
+        win_p = client.post("/api/v1/profiles", json={"name": "RandWin-01"}, headers=hdr).raise_for_status().json()["data"]
+        assert win_p["chromium_platform"].startswith("windows:")
+        assert win_p["local_fonts"] == "restricted"
+        assert win_p["chromium_audio_noise"] is False
+        if host_platform.family != "windows":
+            assert "Windows NT 10.0" in win_p["chromium_user_agent"]

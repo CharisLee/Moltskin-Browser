@@ -182,6 +182,67 @@ function readEditorPreset() {
   return values;
 }
 
+function hardwareModeToOsFamily(mode) {
+  const m = String(mode || "manual").trim().toLowerCase();
+  if (m === "random" || m === "random_auto") return "auto";
+  if (m === "random_macos") return "macos";
+  if (m === "random_windows") return "windows";
+  return "";
+}
+
+async function applyTemplateHardwarePreset(osFamily, templateDefaults = {}) {
+  const form = profileForm;
+  if (!form || form.saving || form.generatingPreset || $("fLocalFonts").disabled) return false;
+  form.generatingPreset = true;
+  $("fGenerateChromiumPreset").disabled = true;
+  renderPresetAction();
+  try {
+    const preset = await api("/chromium/fingerprint-preset", {
+      method: "POST",
+      body: JSON.stringify({
+        os_family: osFamily || "auto",
+        chromium_version: $("fChromiumVersion").value || "",
+        proxy_id: $("fProxy").value || null,
+        avoid_existing: true,
+      }),
+    });
+    if (profileForm !== form || $("fLocalFonts").disabled) return false;
+    const hwFieldControls = [
+      ["chromium_platform", "fChromiumPlatform"],
+      ["chromium_webgl", "fChromiumWebgl"],
+      ["chromium_screen", "fChromiumScreen"],
+      ["browser_window_size", "fBrowserWindowSize"],
+      ["chromium_hardware_concurrency", "fHardwareConcurrency"],
+      ["chromium_device_memory", "fDeviceMemory"],
+    ];
+    for (const [key, id] of hwFieldControls) {
+      const control = $(id);
+      const value = preset[key];
+      if (!control || control.disabled || value == null) continue;
+      control.value = String(value);
+    }
+    // Keep UA blank on same-OS when template left UA blank; fill UA on cross-OS so UA matches platform.
+    if (preset.cross_os_simulated && !templateDefaults.chromium_user_agent && !$("fUserAgent").disabled && preset.chromium_user_agent) {
+      $("fUserAgent").value = preset.chromium_user_agent;
+      validateUserAgent("f");
+    }
+    form.generatedBundle = preset;
+    form.generatedVersion = $("fChromiumVersion").value;
+    form.generatedProxy = $("fProxy").value;
+    renderEditorSettings();
+    return true;
+  } catch (err) {
+    if (profileForm === form) toast(err.message, true);
+    return false;
+  } finally {
+    if (profileForm === form) {
+      form.generatingPreset = false;
+      $("fGenerateChromiumPreset").disabled = $("fLocalFonts").disabled;
+      renderPresetAction();
+    }
+  }
+}
+
 async function applyGeneratedChromiumPreset(osFamily = null) {
   const form = profileForm;
   if (!form || form.saving || form.generatingPreset || $("fLocalFonts").disabled) return false;
@@ -844,6 +905,16 @@ async function openProfileModal(id = null, {engine = "chromium", section = "prof
   if (!isEdit && autoPreset) {
     await applyGeneratedChromiumPreset("auto");
     if (profileForm !== form) return;
+  } else if (!isEdit) {
+    const pd = (typeof settingsCache !== "undefined" && settingsCache?.profile_defaults) || {};
+    const templateRandomOs = hardwareModeToOsFamily(pd.hardware_mode);
+    if (templateRandomOs) {
+      if ($("fPresetOsFamily") && Array.from($("fPresetOsFamily").options).some((o) => o.value === templateRandomOs)) {
+        $("fPresetOsFamily").value = templateRandomOs;
+      }
+      await applyTemplateHardwarePreset(templateRandomOs, pd);
+      if (profileForm !== form) return;
+    }
   }
   $(section).open = true;
   openModal("profileMask", section === "profileBasics" ? $("fName") : $(section).querySelector("summary"));

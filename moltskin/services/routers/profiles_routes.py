@@ -306,7 +306,16 @@ def create_profile(payload: NewProfile):
                 conn.execute("DELETE FROM profile_preset_drafts WHERE id=?", (draft_id,))
 
             global_defs = profile_defaults.get_profile_defaults()
-            effective, global_defs = profile_defaults.apply_defaults_to_new_profile(effective, global_defs)
+            existing_hw_sigs = (
+                chromium_presets.load_existing_hardware_signatures(conn)
+                if profile_defaults.hardware_random_os_family(global_defs)
+                else None
+            )
+            effective, global_defs = profile_defaults.apply_defaults_to_new_profile(
+                effective,
+                global_defs,
+                exclude_signatures=existing_hw_sigs or None,
+            )
 
             if effective.startup_page == "custom" and not effective.startup_urls:
                 raise HTTPException(422, detail={"code": "INVALID_STARTUP_URLS", "message": "自定义启动页模式请至少填写一个网址"})

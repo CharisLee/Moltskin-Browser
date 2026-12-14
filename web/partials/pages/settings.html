@@ -220,6 +220,17 @@
                 <textarea class="input mono" id="pdStartupUrls" rows="2" dir="ltr" placeholder="https://www.linkedin.com/&#10;https://x.com/"></textarea>
               </div>
 
+              <div class="field">
+                <label for="pdHardwareMode">默认硬件画像策略</label>
+                <select class="select" id="pdHardwareMode" aria-describedby="pdHardwareModeHint">
+                  <option value="manual">跟随系统或手动指定（下方固定项）</option>
+                  <option value="random_auto">随机 · 整套真机自洽抽取（匹配本机系统）</option>
+                  <option value="random_macos">随机 · 整套 macOS 真机画像</option>
+                  <option value="random_windows">随机 · 整套 Windows 真机画像</option>
+                </select>
+                <span class="hint" id="pdHardwareModeHint">随机模式下，新建、批量创建与表格导入会自动整套无放回抽取平台版本、显卡、核数、内存、屏幕与窗口尺寸，同时保持下方的字体受限、噪声、WebRTC、UA 留空与按 IP 语言时区固定配方不变。</span>
+              </div>
+
               <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px">
                 <div class="field">
                   <label for="pdPlatform">默认系统平台标识</label>
