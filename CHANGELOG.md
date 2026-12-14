@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.0.9 — 2026-12-14
+
+### Production Migration & Anti-Correlation Overhaul: 300+ OS Font Filter Kernel Upgrade, 11,474 Dual-OS Coherent Hardware Pool (`0` Collisions), Fail-Closed Keychain Protection, Fast Direct-IP Launch & Template Random Strategy
+
+> **Community Thanks**: Deep gratitude to **[@jayck88](https://github.com/jayck88)** for rigorous line-by-line source auditing, quantitative collision modeling, and real-machine verification across **Issues #16, #18, #19, #20, #21, and #22** — this release directly addresses every single one of those findings.
+
+- **Two-Tier OS Factory Font Filter Kernel Upgrade (`0006-fonts-filter.patch`, Issue #16)**:
+  - Expanded restricted-mode font whitelists from 54 fonts to authentic OS factory baselines (**macOS 300 core + 129 optional**, **Windows 92 core + 210 optional**, **Linux 34 core + 21 optional**) with deterministic per-profile seeded optional-font differentiation (`--moltskin-hardware-seed`), `.ttc` pair grouping, and style-suffix normalization.
+  - Live BrowserScan verification improved from `54` to **`313–331` fonts (`100%` authenticity)** with distinct per-profile font hashes (`64373AF4` vs `ECF97673`).
+- **Dual-Platform Hardware Diversity Expansion & Sampling Without Replacement (Issue #20)**:
+  - Expanded **macOS** to **5,964** spec-verified combinations (added **Apple M5 Max**, 15 shipping macOS arm64 point versions, 17 Retina/external HiDPI displays × 16 work-area-verified window sizes, real market-share weighting) and **Windows** to **5,510** spec-verified combinations (**14 mainstream Intel/NVIDIA/AMD GPUs** aligned with WebGL families & WebGPU architectures, 5 real Chrome Windows Client Hint versions `10.0.0..19.0.0`, 6 new HiDPI scaling presets).
+  - Enabled **weighted sampling without replacement** across both existing DB profiles and the current batch in `POST /api/v1/chromium/fingerprint-preset`, single preview, batch creation, and table import — reducing 567-profile macOS collisions from **~893 pairs to `0` pairs** (and `1,000/1,000` unique with **`0` pairs** on Windows), with explicit pool-exhaustion signaling and per-batch collision reporting.
+- **Global Profile Defaults Random Hardware Strategy & Full-Path Inheritance (Issue #19 & Issue #22)**:
+  - Added **Default Hardware Profile Strategy (`hardware_mode`)** in **Settings → New Profile Global Defaults** (`manual` / `random_auto` / `random_macos` / `random_windows`): draws a coherent hardware tuple `(platform, WebGL, cores, memory, screen, window)` without replacement across **Single Create, Batch Create, and Table Import** while strictly preserving fixed recipe settings (`local_fonts=restricted`, Canvas/Audio noise, WebRTC, geolocation, auto-by-IP locale, and blank same-OS UA).
+  - Fixed Batch Create (`profiles-batch.js`) and Table Import (`table_import.py`) so both hydrate and apply `profile_defaults` identically to Single Create (no longer resetting `local_fonts` to `standard`); raised batch modal limit to `1000`.
+- **Idempotent 2,000-Row Table Migration & Per-Row Transaction Isolation (Issue #19)**:
+  - Added `profiles.external_id` with partial unique index (`idx_profiles_external_id`) automatically mapping `acc_id`, `serial_number`, `user_id`, `external_id`, `env_id`, `browser_id`, and BitBrowser JSON `id`.
+  - Switched `commit_table()` to independent per-row `BEGIN IMMEDIATE` transactions so a single invalid row never rolls back previously committed rows; re-uploading the same file safely skips existing `external_id` rows with zero duplicates.
+  - Raised default single-batch `MAX_ROWS` from `500` to **`2000`** (configurable `100..10000` via `MOLTSKIN_TABLE_IMPORT_MAX_ROWS` or `table_import_max_rows`), synced across all 20 UI languages.
+- **Fail-Closed Master Key Protection (Issue #18)**:
+  - `secret_store.py` now inspects SQLite ciphertext columns and portable cookie blobs read-only before generating a new master key; when macOS Keychain is locked/unavailable and existing encrypted data exists, Moltskin fails closed with `MasterKeyUnavailableError` (`HTTP 503 MASTER_KEY_UNAVAILABLE`) instead of silently overwriting the key and stranding Vault passwords, TOTP secrets, proxy passwords, and cookies. Added admin-scoped `GET /api/v1/security/key-status` & explicit `POST /api/v1/security/reset-key`.
+- **Fast Non-Blocking Direct-IP Launch & Disable Toggle (Issue #21)**:
+  - Replaced serial exit-IP probing with parallel endpoint racing, 30s failure caching, 5-min healthy cache with async startup warm-up, and stale-while-revalidate non-blocking fallback.
+  - Added **Settings → Proxy & Security → Auto-probe exit IP in direct mode (`direct_ip_probe_enabled`)** — cold direct launches now complete in **`122 ms` (OFF) / `249 ms` (ON warm)**.
+- **In-Place Upgrade Control Panel Reload**:
+  - `open_panel.py` now closes stale desktop panel windows when restarting an outdated background daemon and tracks `X-Moltskin-Version` so the top-left version badge always reflects the running version immediately after upgrading.
+
 ## 1.0.8 — 2026-12-14
 
 ### Sales & Lead Discovery Polish, BrowserScan 100% WebGL Timing Parity (`38/38` Kernel), IP Auto-Locale Hardening & Native macOS Instant Window Quit

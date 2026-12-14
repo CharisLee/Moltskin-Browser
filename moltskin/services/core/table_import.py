@@ -24,7 +24,6 @@ from . import (
     config,
     cookies as cookie_store,
     db,
-    geoip,
     profile_defaults,
     proxy_parser,
     proxy_settings,
