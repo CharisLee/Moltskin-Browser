@@ -134,16 +134,8 @@ def test_mcp_tool_router_version_and_catalog_parity():
     assert cat_main == cat_pkg == cat_js
 
 
-def test_architecture_module_links_and_sales_views():
-    from typing import get_args, get_type_hints
-
-    from moltskin.services.routers.sales_ops import sales_overview
-
+def test_architecture_module_links():
     architecture = (ROOT / "docs/ARCHITECTURE.md").read_text(encoding="utf-8")
     paths = re.findall(r"`((?:moltskin|web|scripts)/[A-Za-z0-9_./-]+)`", architecture)
-    assert {"moltskin/services/core/sales_ops/", "web/js/ws-sales.js", "web/js/sales-state.js"} <= set(paths)
+    assert {"moltskin/services/core/extensions_loader.py", "moltskin/services/core/web_templates.py", "web/js/workspaces.js"} <= set(paths)
     assert not [path for path in paths if not (ROOT / path).exists()]
-    api = (ROOT / "docs/API.md").read_text(encoding="utf-8")
-    section = api.split("`GET /sales-ops/overview`", 1)[1].split("\n###", 1)[0]
-    for view in get_args(get_type_hints(sales_overview)["view"]):
-        assert f"| `{view}`" in section

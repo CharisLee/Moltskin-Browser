@@ -26,3 +26,6 @@ chromium/.rebase.lock
 
 # release artifacts
 dist/
+
+# optional local Open-Core extensions (kept in independent private repos)
+/extensions/

@@ -8,9 +8,23 @@
     ai_web: { label: "AI 网页", sub: "Claude / ChatGPT / Gemini 防封防降智稳定环境", defaultPage: "ai-web-hub", special: true, beta: true },
     ecommerce: { label: "跨境电商", sub: "一店一固定代理 IP、测试宽带/机房 IP 与老店 Cookie 免登录导入", defaultPage: "ecommerce-hub", special: true, beta: true },
     scraper: { label: "数据采集", sub: "多小号轮流抓取达人邮箱、客户联系方式与商品评价，抓完自动休眠省内存", defaultPage: "scraper-hub", special: true, beta: true },
-    sales: { label: "销售与询盘", sub: "输入产品和目标客户，AI 派发多窗口自动搜索发帖人与评论区买家并录入客户表", defaultPage: "sales-comments", special: true, beta: true },
   };
-  const SPECIAL_MODES = ["social", "ai_web", "ecommerce", "scraper", "sales"];
+  const SPECIAL_MODES = ["social", "ai_web", "ecommerce", "scraper"];
+  const EXT_PAGE_TO_MODE = new Map();
+  for (const ext of window.MOLTSKIN_EXTENSIONS || []) {
+    for (const wm of ext.workspace_modes || []) {
+      if (!wm?.key || WS_MODES[wm.key]) continue;
+      WS_MODES[wm.key] = {
+        label: wm.label || wm.key,
+        sub: wm.sub || "",
+        defaultPage: wm.defaultPage || "windows",
+        special: wm.special !== false,
+        beta: Boolean(wm.beta),
+      };
+      if (wm.special !== false && !SPECIAL_MODES.includes(wm.key)) SPECIAL_MODES.push(wm.key);
+      for (const pg of wm.pages || []) EXT_PAGE_TO_MODE.set(pg, wm.key);
+    }
+  }
 
   let defaultSpecialMode = localStorage.getItem("moltskin.ws_default_special") || "social";
   if (!SPECIAL_MODES.includes(defaultSpecialMode)) defaultSpecialMode = "social";
@@ -106,8 +120,8 @@
       applyWsModeDom("ecommerce");
     } else if (["scraper-windows", "scraper-hub", "scraper-cli", "scraper-results"].includes(page)) {
       applyWsModeDom("scraper");
-    } else if (page === "sales-hub" || page === "sales-comments") {
-      applyWsModeDom("sales");
+    } else if (EXT_PAGE_TO_MODE.has(page)) {
+      applyWsModeDom(EXT_PAGE_TO_MODE.get(page));
     } else if (["windows", "trash", "proxies", "vault", "extensions", "schedules", "logs", "settings"].includes(page)) {
       applyWsModeDom("base");
     }

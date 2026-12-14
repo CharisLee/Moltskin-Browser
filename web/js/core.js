@@ -70,14 +70,42 @@ function preferredView() {
   return saved === "grid" || saved === "table" ? saved : (phoneLayout.matches ? "grid" : "table");
 }
 
+/* Open-Core installed extensions manifest (parsed from CSP-safe meta tag) */
+window.MOLTSKIN_EXTENSIONS = (() => {
+  try {
+    const raw = document.querySelector('meta[name="moltskin-extensions"]')?.content || "[]";
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_) {
+    return [];
+  }
+})();
+
+/* Pluggable page lifecycle registry for optional workspace extensions */
+const _pageHooks = new Map();
+window.registerPageHooks = function registerPageHooks(pageId, hooks) {
+  if (!pageId || !hooks) return;
+  _pageHooks.set(pageId, hooks);
+};
+window.notifyPageRefresh = function notifyPageRefresh(pageId) {
+  const hook = _pageHooks.get(pageId);
+  if (hook && typeof hook.onRefresh === "function") hook.onRefresh();
+};
+
 /* 所属模块：窗口属于哪个业务模块（可选，支持多选）；各模块页面只显示属于自己的窗口 */
 const MODULES = [
   { key: "social", label: "社媒运营", hint: "社媒账号窗口、发帖与养号" },
   { key: "ai_web", label: "AI 网页", hint: "Claude / ChatGPT / Gemini 稳定窗口" },
   { key: "ecommerce", label: "跨境电商", hint: "店铺窗口、固定代理 IP" },
   { key: "scraper", label: "数据采集", hint: "采集接口与网页数据采集" },
-  { key: "sales", label: "销售与获客", hint: "客户开发、多窗找客与线索跟进" },
 ];
+for (const ext of window.MOLTSKIN_EXTENSIONS) {
+  for (const mod of ext.profile_modules || []) {
+    if (mod?.key && !MODULES.some((m) => m.key === mod.key)) {
+      MODULES.push({ key: mod.key, label: mod.label || mod.key, hint: mod.hint || "" });
+    }
+  }
+}
 function profileModulesOf(p) {
   if (!p) return [];
   const raw = Array.isArray(p.modules) ? p.modules : String(p.module || "").split(",");
@@ -625,9 +653,10 @@ function go(page) {
   if (["scraper-hub", "scraper-results"].includes(page) && typeof window.loadScraperHub === "function") window.loadScraperHub();
   if (page === "scraper-cli" && typeof window.loadScraperCliHub === "function") window.loadScraperCliHub();
   if (page === "ai-web-hub" && typeof window.loadAiWebHub === "function") window.loadAiWebHub();
-  if (page === "sales-hub" && typeof window.loadSalesHub === "function") window.loadSalesHub();
-  if (page === "sales-comments") window.salesComments?.open();
-  else window.salesComments?.leave();
+  for (const [hookPage, hook] of _pageHooks.entries()) {
+    if (hookPage === page) hook.open?.();
+    else hook.leave?.();
+  }
   if (location.hash !== "#/" + page) history.replaceState(null, "", "#/" + page);
   if (fromDrawer) {
     const title = $("page-" + page).querySelector("h1");

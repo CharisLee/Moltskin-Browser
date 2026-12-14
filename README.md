@@ -130,7 +130,7 @@ To keep maintenance sustainable and reliability high, Moltskin explicitly separa
 | Tier | Scope | Support Policy |
 | :--- | :--- | :--- |
 | **Core (First-Class)** | 10-patch Chromium `159` (primary line; `158`/`156` archived on demand), isolated profiles/proxies/cookies/vault, fail-closed updater & portable backups, Scoped API Tokens + Per-Profile ACL, and the **15 Core MCP/CLI browser primitives** (`list/create/launch/stop_profile`, `assign_profile_proxy`, `navigate/snapshot/click/fill/hover/scroll/press_key/upload/screenshot/wait_for_page`). | Actively maintained, regression-tested, priority bug fixes. |
-| **Experimental / Community** | Site-specific DOM adapters (`moltskin/site_adapters/` for X/TikTok/IG/etc.), vertical workspaces (Social Ops, E-Commerce, Scraper, Sales & Inquiry preview), and extra high-level MCP wrappers. | Best-effort, no SLA; AI Agents can drive any site directly via generic `snapshot_page` + `click`/`fill`/`upload` without depending on site DOM adapters. PRs welcome. |
+| **Experimental / Community** | Site-specific DOM adapters (`moltskin/site_adapters/` for X/TikTok/IG/etc.), vertical workspaces (Social Ops, E-Commerce, Scraper), pluggable Open-Core extensions (`extensions_loader.py`), and extra high-level MCP wrappers. | Best-effort, no SLA; AI Agents can drive any site directly via generic `snapshot_page` + `click`/`fill`/`upload` without depending on site DOM adapters. PRs welcome. |
 | **Docs & Signing** | Official docs maintained in **English** & **简体中文**; Windows Authenticode signing guide & CI hooks ready in [docs/windows-code-signing.md](docs/windows-code-signing.md). | Prevents stale translation drift and prepares SmartScreen-free Windows releases. |
 
 ---
@@ -209,7 +209,7 @@ flowchart TB
         AgentUI["Optional Multi-Window LLM Assistant<br/>Approval / Auto / Solo Modes"]
     end
 
-    subgraph Core["Local Daemon · FastAPI on 127.0.0.1 (28 Modular APIRouters)"]
+    subgraph Core["Local Daemon · FastAPI on 127.0.0.1 (26 Modular APIRouters)"]
         direction LR
         Security["Host Allowlist · Origin Check<br/>Constant-Time Bearer Auth"]
         CDP["Python CDP Layer (cdp.py)<br/>Isolated World · Input Simulation"]
@@ -242,10 +242,10 @@ flowchart TB
 
 ### Built-In Workspace Modules *(Experimental)*
 
-> **Maintenance Note**: Vertical workspaces (Social Ops, E-Commerce, Scraper, Sales & Inquiry preview) are classified as **Experimental / Community-Maintained**. Core maintenance prioritizes the patched Chromium `159` kernel, profile/proxy/credential isolation, and generic Agent/MCP browser primitives.
+> **Maintenance Note**: Vertical workspaces (Social Ops, E-Commerce, Scraper) are classified as **Experimental / Community-Maintained**. Core maintenance prioritizes the patched Chromium `159` kernel, profile/proxy/credential isolation, generic Agent/MCP browser primitives, and the Open-Core extension loader.
 
 Beyond core profile and kernel management, the local panel includes modular workspaces:
-- **Sales & Lead Discovery Workspace ([Comment Discovery](docs/API.md#comment-discovery))**: Dispatches multiple isolated windows in parallel to scan public posts and comments (or import existing comment files), scores purchase intent with AI or local rules, saves leads with verbatim evidence and 1-click handle copy into a structured CRM table, and hands uncertain or login-gated windows straight to the foreground. Discovery never sends unsolicited messages.
+- **Open-Core Extension Loader ([Architecture](docs/ARCHITECTURE.md#open-core-extension-mechanism))**: Mounts external FastAPI routers, lifespan hooks, sidebar groups, page partials, and scoped `/ext/{id}/` CSS/JS assets cleanly via `<app_root>/extensions/`, `MOLTSKIN_EXTENSION_DIRS`, or Python `moltskin.extensions` entry points without modifying core files.
 - **Bulk Table Import & Global Profile Templates**: One-click migration of up to `2,000` profiles from Excel, CSV, JSON, AdsPower, or BitBrowser with `external_id` deduplication, plus a global default template supporting coherent zero-collision random hardware across Single Create, Batch Create, and Table Import.
 - **Proxy Pool & Parser**: Parses standard proxy strings and vendor `curl` snippets (Decodo, Oxylabs, Bright Data, etc.), checks latency/exit IP, and aligns profile timezone/locale to the proxy exit.
 - **Local Credential Vault & TOTP**: Encrypted per-profile credentials, 6-digit TOTP generation, and optional form autofill.
@@ -530,7 +530,7 @@ Moltskin/
 │   ├── _chromium/            # Namespaced standalone kernel catalog & helpers shipped inside PyPI wheels
 │   ├── _platforms/           # Host OS process, window & directory-lock adapters (macOS / Windows / Linux)
 │   ├── services/core/        # FastAPI core, ProxyBridge, Fernet/OS secret store, Sans-I/O cdp_ops, Python CDP & MCP server (63 tools)
-│   ├── services/routers/     # 28 modular FastAPI domain APIRouters
+│   ├── services/routers/     # 26 modular FastAPI domain APIRouters
 │   └── client.py             # Python SDK client
 ├── packages/js/              # Zero-dependency Node.js / TypeScript SDK & CLI
 ├── release/                  # macOS notarized DMG packager & Windows launcher/Inno Setup scripts

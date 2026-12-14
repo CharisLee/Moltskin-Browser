@@ -2319,8 +2319,7 @@ async function refresh({ silent = false, background = false } = {}) {
     }
     // Business data can change independently of profile status (e.g. a reminder becomes due).
     if (state.page === "ai-web-hub") window.loadAiWebHub?.();
-    if (state.page === "sales-hub") window.loadSalesHub?.();
-    if (state.page === "sales-comments") window.salesComments?.syncProfiles();
+    window.notifyPageRefresh?.(state.page);
     if (["ecommerce-hub", "ecommerce-preflight", "ecommerce-migration"].includes(state.page)) window.loadEcommerceHub?.();
   } finally {
     if (revision === dashboardRevision) dashboardLoading = false;

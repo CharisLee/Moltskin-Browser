@@ -129,7 +129,7 @@
 | 层级 | 包含范围 | 维护承诺 |
 | :--- | :--- | :--- |
 | **Core（主力维护）** | 10 组 C++ 补丁 Chromium `159` 主线（`158`/`156` 按需归档）、环境/代理/Cookie/凭证物理隔离、Fail-Closed 更新器与便携口令备份、Scoped Token + 每环境 ACL，以及 **15 个核心 MCP/CLI 浏览器原语**（`list/create/launch/stop_profile`、`assign_profile_proxy`、`navigate/snapshot/click/fill/hover/scroll/press_key/upload/screenshot/wait_for_page`）。 | 持续维护、回归测试覆盖、优先修复 Bug。 |
-| **Experimental / 社区共建** | 针对特定站点的 DOM 适配器（`moltskin/site_adapters/`：X/TikTok/IG 等）、垂直工作台（社媒运营、跨境电商、数据采集、销售与询盘预览）及上层业务封装工具。 | 尽力而为、不承诺 SLA；AI Agent 可直接通过通用 `snapshot_page` + `click`/`fill`/`upload` 驱动任意网站，不依赖脆弱的站点 DOM 适配器，欢迎社区 PR。 |
+| **Experimental / 社区共建** | 针对特定站点的 DOM 适配器（`moltskin/site_adapters/`：X/TikTok/IG 等）、垂直工作台（社媒运营、跨境电商、数据采集）、Open-Core 扩展挂载机制（`extensions_loader.py`）及上层业务封装工具。 | 尽力而为、不承诺 SLA；AI Agent 可直接通过通用 `snapshot_page` + `click`/`fill`/`upload` 驱动任意网站，不依赖脆弱的站点 DOM 适配器，欢迎社区 PR。 |
 | **文档与签名** | 官方文档聚焦维护 **English** 与 **简体中文**；Windows Authenticode 代码签名脚本与接入指南已就绪，详见 [docs/windows-code-signing.md](../windows-code-signing.md)。 | 消除多语文档漂移，推进 Windows 端零 SmartScreen 拦截发布。 |
 
 ---
@@ -208,7 +208,7 @@ flowchart TB
         AgentUI["可选多窗口 LLM 助手<br/>审批 / 自动 / Solo 三档模式"]
     end
 
-    subgraph Core["本地守护服务 · FastAPI 127.0.0.1（28 个模块化 APIRouter）"]
+    subgraph Core["本地守护服务 · FastAPI 127.0.0.1（26 个模块化 APIRouter）"]
         direction LR
         Security["Host 白名单 · Origin 校验<br/>恒定时间 Bearer Token 鉴权"]
         CDP["Python CDP 控制层 (cdp.py)<br/>Isolated World · 分段输入模拟"]
@@ -241,10 +241,10 @@ flowchart TB
 
 ### 内置工作台模块（Experimental · 实验扩展）
 
-> 社媒运营、跨境电商、数据采集、销售与询盘等垂直工作台属于 **Experimental / 社区共建模块**。核心团队优先保障浏览器内核、隔离底座与通用 Agent 原语的稳定性。
+> 社媒运营、跨境电商、数据采集等垂直工作台属于 **Experimental / 社区共建模块**。核心团队优先保障浏览器内核、隔离底座、通用 Agent 原语与 Open-Core 扩展机制的稳定性。
 
 在环境与内核管理之上，控制台内置了以下常用模块：
-- **销售与客户开发工作台（[评论区找客](../SALES_COMMENTS.md)）**：多指纹窗口并行检索公开帖子与评论区（也支持导入评论文件），通过 AI 或本地规则识别真实采购意向，自动将客户、原话依据与一键复制账号沉淀进客户表；遇到登录墙或存疑评论自动停靠待人工核实，绝不自动群发消息。
+- **Open-Core 扩展加载机制（[架构说明](../ARCHITECTURE.md#open-core-extension-mechanism)）**：支持通过 `<app_root>/extensions/`、`MOLTSKIN_EXTENSION_DIRS` 或 Python `moltskin.extensions` Entry Point 动态挂载外部 FastAPI 路由、生命周期钩子、工作台导航、页面片段及隔离静态资源 `/ext/{id}/`，无需改动主仓核心代码。
 - **表格批量迁移与全局默认模板**：支持从 Excel / CSV / JSON / AdsPower / BitBrowser 一次性迁移最多 `2,000` 个环境并按 `external_id` 幂等防重；全局默认模板支持“整套真机随机硬件 + 固定防关联配方”跨新建/批量/导入全链路复用。
 - **代理池与命令解析**：支持常规代理格式及主流代理商 `curl` 命令直接粘贴解析、测速探针与按出口 IP 对齐时区/语言。
 - **本地凭证库与 2FA**：按环境加密存储账密、生成 6 位 TOTP 动态码与表单自动填充。
@@ -525,7 +525,7 @@ Moltskin/
 │   ├── _chromium/            # 打包随 PyPI 分发的命名空间化内核目录与校验工具
 │   ├── _platforms/           # 跨平台进程、窗口与目录锁适配层（macOS / Windows / Linux）
 │   ├── services/core/        # FastAPI 核心服务、ProxyBridge、Fernet/系统密钥库、Sans-I/O cdp_ops、Python CDP 与 MCP（63 工具）
-│   ├── services/routers/     # 28 个模块化业务域 FastAPI APIRouter
+│   ├── services/routers/     # 26 个模块化业务域 FastAPI APIRouter
 │   └── client.py             # Python SDK 客户端
 ├── packages/js/              # 零依赖 Node.js / TypeScript SDK 与 CLI
 ├── release/                  # macOS 公证 DMG 打包脚本与 Windows 启动器 / Inno Setup 脚本

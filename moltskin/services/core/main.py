@@ -24,6 +24,7 @@ from . import (
     config,
     cookies as cookie_store,
     db,
+    extensions_loader,
     launcher,
     memory_governor,
     observation,
@@ -62,7 +63,6 @@ from .profile_helpers import (
     serialize_profile,
     serialize_proxy,
 )
-from .sales_ops.comment_jobs import CommentRunner
 from .schemas import (
     PROFILE_FORMAT_VERSION,
     AccessPolicy,
@@ -156,7 +156,7 @@ async def lifespan(app: FastAPI):
     get_token()
     launcher.cleanup_orphans()
     launcher.cleanup_browser_orphans()
-    app.state.comment_runner = CommentRunner()
+    extensions_loader.run_startup_hooks(app)
     stop_event = Event()
     health_thread = Thread(target=proxy_health_loop, args=(stop_event,), daemon=True)
     health_thread.start()
@@ -173,7 +173,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         stop_event.set()
-        app.state.comment_runner.close()
+        extensions_loader.run_shutdown_hooks(app)
         bitbrowser_compat.bridge.stop()
         memory_governor.stop()
         if not os.environ.get("PYTEST_CURRENT_TEST"):
@@ -393,6 +393,10 @@ for _core_router in (_static_web.router, _profiles_routes.router, _profiles_runt
 
 for _domain_router in _MOLTSKIN_DOMAIN_ROUTERS:
     app.include_router(_domain_router)
+
+for _ext in extensions_loader.discover_extensions():
+    for _ext_router in _ext.routers:
+        app.include_router(_ext_router)
 
 __all__ = [
     "PANEL_CSP",

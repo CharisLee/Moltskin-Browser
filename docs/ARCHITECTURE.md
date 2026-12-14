@@ -5,9 +5,9 @@ Moltskin is organized into **three explicit layers** so external contributors ca
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
 │  Layer 3 — Optional Vertical Workspaces (Pluggable Domain Modules)      │
-│  social_ops/ · ecommerce_ops/ · scraper_ops/ · sales_ops/               │
-│  ai_web_ops.py                                                          │
-│  web/partials/pages/{social,ecommerce,scraper-*,ai-web,sales}.html      │
+│  social_ops/ · ecommerce_ops/ · scraper_ops/ · ai_web_ops.py            │
+│  + Open-Core Extensions (extensions_loader.py → external plugins)       │
+│  web/partials/pages/{social,ecommerce,scraper-*,ai-web}.html            │
 ├─────────────────────────────────────────────────────────────────────────┤
 │  Layer 2 — Automation, CLI & AI Agent Runtime                           │
 │  mcp_server.py · browser_cli.py · site_cli.py · data_export.py          │
@@ -49,24 +49,15 @@ If you only want to contribute to **Chromium C++ fingerprint patches, proxy rout
 
 ## 3. Layer 3: Optional Vertical Workspaces
 
-The core packages `social_ops/`, `ecommerce_ops/`, `scraper_ops/` and `sales_ops/` and the module `ai_web_ops.py` use dedicated FastAPI routers in `moltskin/services/routers/` and page templates in `web/partials/pages/`.
+The core packages `social_ops/`, `ecommerce_ops/`, `scraper_ops/` and the module `ai_web_ops.py` use dedicated FastAPI routers in `moltskin/services/routers/` and page templates in `web/partials/pages/`.
 
-### Sales and inquiries
+### Open-Core Extension Mechanism
 
-`moltskin/services/routers/sales_ops.py` and `moltskin/services/routers/sales_comments.py` serve the API documented in [Sales & Inquiries](API.md#sales--inquiries-experimental). The implementation lives in `moltskin/services/core/sales_ops/`.
+`moltskin/services/core/extensions_loader.py` lets external or commercial vertical workspaces (such as Moltskin Sales Pro) mount cleanly onto the MIT core without modifying core source files:
 
-| Module | Responsibility |
-| --- | --- |
-| `store.py` | Creates the sales tables on first use through `_ensure_tables` using sessions from `db.py`. Owns leads, activity history, duplicate checks and candidate lists. |
-| `intake.py` | Parses inquiries and imports CSV files or collection jobs. |
-| `comment_sources.py`, `comment_dom.py` | Validate selected sources and read author/text pairs in a single comment container. Existing tabs are read in place. |
-| `comment_data.py`, `comment_intent.py` | Normalize the author, post and comment separately. Classify comments with local rules or the configured model. |
-| `comment_jobs.py`, `comment_store.py` | Schedule work, checkpoint input and persist decisions, customers and internal notes. The service lifespan pauses interrupted jobs on startup. |
-| `radar.py` | Provides search presets and extracts candidates. |
-| `assist.py` | Previews conversations, prepares replies and records confirmed actions. |
-| `terminal.py` | Dispatches sales window commands. |
-
-The inbox uses the overview row for customer fields, conflict warnings and time-sensitive follow-up status. The selected lead's activity list can be reused while `updated_at` is unchanged. Each activity write must update its parent lead in the same transaction.
+- **Discovery**: `<app_root>/extensions/<name>/moltskin_extension.py`, `MOLTSKIN_EXTENSION_DIRS`, or Python entry points (`moltskin.extensions`). Set `MOLTSKIN_DISABLE_EXTENSIONS=1` to run strictly in core-only mode.
+- **Backend mounting**: Extensions return a `MoltskinExtension` descriptor declaring FastAPI `routers`, optional `on_startup` / `on_shutdown` lifespan hooks, and an optional `web_dir`.
+- **Frontend mounting**: `moltskin/services/core/web_templates.py` expands `<!-- @extensions styles|sprites|sidebar|pages|scripts -->` slots, injects CSP-safe workspace metadata via `<meta name="moltskin-extensions">`, and serves extension CSS/JS strictly under `/ext/{ext_id}/(styles|js)/...`.
 
 ## 4. Frontend Modular Structure (Zero-Build)
 
@@ -80,12 +71,7 @@ The inbox uses the overview row for customer fields, conflict warnings and time-
 | `web/i18n.js` | Loads `/i18n/<lang>.json` on demand. A language change updates the page. Later DOM changes update affected nodes only. |
 | `web/js/i18n-patterns.js` | Dynamic regex translation rules |
 | `web/js/appearance-usage.js` | Theme/accent/font controller & SVG usage charts |
-| `web/js/workspaces.js` | Workspace switcher, smart memory pool & social calendar/radar/warmup |
-| `web/partials/pages/sales.html` | Sales desk, radar and first contact queue |
-| `web/js/sales-state.js` | Inbox filters and in-memory drafts scoped to a lead and window |
-| `web/js/ws-sales.js` | Sales page events, data loading and the embedded live view |
-| `web/js/sales-comments.js` | Comment task editor, progress, result filters, evidence review and customer links |
-| `web/styles/sales.css` | Sales workspace layout |
+| `web/js/workspaces.js` | Workspace switcher, dynamic extension mode loader, smart memory pool & social calendar/radar/warmup |
 | `web/js/ws-scraper.js` | Scraper Hub & 14-Platform CLI Acquisition Marketplace |
 | `web/js/ws-ecommerce.js` | Cross-Border E-Commerce Workbench |
 | `web/js/ws-ai-web.js` | AI Web Studio & role window pages (`采集窗口` / `社媒账号窗口`) |

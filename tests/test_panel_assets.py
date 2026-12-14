@@ -42,8 +42,8 @@ def test_panel_serves_all_declared_assets(data_dir):
         for folder, ext, allowed in (("js", ".js", JS_FILES), ("styles", ".css", STYLE_FILES)):
             files = {p.stem for p in (WEB / folder).glob("*" + ext)}
             assert {Path(p).stem for p in paths if p.startswith(f"/{folder}/")} == allowed == files
-        assert paths.index("/js/sales-state.js") < paths.index("/js/ws-sales.js")
-        assert "/styles/sales.css" in paths and "/i18n.js" in paths
+        assert paths.index("/js/core.js") < paths.index("/js/workspaces.js")
+        assert "/styles/layout.css" in paths and "/i18n.js" in paths
         assert I18N_LANGS == {p.stem for p in (WEB / "i18n").glob("*.json")}
         types = {".js": "javascript", ".css": "text/css", ".json": "application/json"}
         for url in panel.assets + [f"/i18n/{lang}.json" for lang in I18N_LANGS]:
@@ -59,9 +59,9 @@ def test_panel_serves_all_declared_assets(data_dir):
 def test_staged_panel_detects_missing_and_stale_files(tmp_path):
     staged = shutil.copytree(WEB, tmp_path / "web")
     assert not check_assets(staged)
-    (staged / "js" / "sales-state.js").unlink()
-    (staged / "styles" / "sales.css").write_text("/* stale */", encoding="utf-8")
+    (staged / "js" / "workspaces.js").unlink()
+    (staged / "styles" / "layout.css").write_text("/* stale */", encoding="utf-8")
     assert check_assets(staged) == [
-        f"Missing web asset {Path('js/sales-state.js')}",
-        f"Outdated web asset {Path('styles/sales.css')}",
+        f"Missing web asset {Path('js/workspaces.js')}",
+        f"Outdated web asset {Path('styles/layout.css')}",
     ]

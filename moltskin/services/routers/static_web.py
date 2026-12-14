@@ -19,6 +19,7 @@ from ..core import (
     config,
     db,
     ecommerce_ops,
+    extensions_loader,
     platform_preview,
     social_accounts,
     vault as secret_vault,
@@ -165,14 +166,14 @@ I18N_LANGS = frozenset({
     "de", "es", "fr", "it", "pl", "tr", "id", "fa", "ar",
 })
 STYLE_FILES = frozenset({
-    "tokens", "layout", "sales", "sales-comments", "modals", "agent", "rtl",
+    "tokens", "layout", "modals", "agent", "rtl",
 })
 JS_FILES = frozenset({
     "core", "profiles", "profiles-list", "profiles-actions", "profiles-batch",
     "table-import", "proxies", "settings", "team-sync",
     "social-suite", "agent-state", "agent-monitor", "agent-history", "agent-cards", "agent",
     "live-view", "workspaces",
-    "ws-scraper", "ws-ecommerce", "ws-ai-web", "sales-state", "ws-sales", "sales-comments",
+    "ws-scraper", "ws-ecommerce", "ws-ai-web",
     "i18n-patterns", "appearance-usage",
 })
 
@@ -220,6 +221,36 @@ def script_js(name: str):
         raise HTTPException(404)
     path = config.WEB_DIR / "js" / f"{name}.js"
     if not path.is_file():
+        raise HTTPException(404)
+    return FileResponse(
+        path,
+        media_type="application/javascript; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get("/ext/{ext_id}/styles/{name}.css")
+def extension_stylesheet_css(ext_id: str, name: str):
+    ext = extensions_loader.get_extension(ext_id)
+    if ext is None or name not in ext.stylesheets:
+        raise HTTPException(404)
+    path = extensions_loader.resolve_extension_web_file(ext, f"styles/{name}.css")
+    if path is None:
+        raise HTTPException(404)
+    return FileResponse(
+        path,
+        media_type="text/css; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get("/ext/{ext_id}/js/{name}.js")
+def extension_script_js(ext_id: str, name: str):
+    ext = extensions_loader.get_extension(ext_id)
+    if ext is None or name not in ext.scripts:
+        raise HTTPException(404)
+    path = extensions_loader.resolve_extension_web_file(ext, f"js/{name}.js")
+    if path is None:
         raise HTTPException(404)
     return FileResponse(
         path,

@@ -1,11 +1,14 @@
 """Offline pytest fixtures. Live-service checks run via their script entry points."""
 
+import os
 import sys
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+# Core repo tests validate pure Open-Core mode even when commercial extensions are installed in .venv.
+os.environ.setdefault("MOLTSKIN_DISABLE_EXTENSIONS", "1")
 
 collect_ignore = ["test_m0.py", "test_edge.py", "test_e2e.py", "test_runtime.py"]
 
