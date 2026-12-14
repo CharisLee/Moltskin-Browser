@@ -156,7 +156,9 @@ def resolve_ip_locale(
     proxy_exit_ip: str = "",
     allow_cached_direct_ip: bool = True,
     allow_live_direct_ip: bool = False,
+    allow_stale_direct_ip: bool = False,
     direct_cache_max_age: float | None = None,
+    direct_probe_timeout: float = 1.8,
 ) -> tuple[str, str]:
     """Resolve (browser_language, browser_timezone) from proxy geo/exit IP or host direct IP."""
     country = (proxy_country or "").strip().upper()
@@ -168,11 +170,17 @@ def resolve_ip_locale(
 
     if not country and not proxy_exit_ip and (allow_cached_direct_ip or allow_live_direct_ip):
         direct = proxy_checker.cached_direct_ip(max_age=direct_cache_max_age)
-        if not direct and allow_live_direct_ip:
+        if not direct and allow_stale_direct_ip:
+            stale = proxy_checker.cached_direct_ip(max_age=1800.0)
+            if stale:
+                direct = stale
+                if allow_live_direct_ip:
+                    proxy_checker.warm_direct_ip_async(channel="ipinfo")
+        if not direct and allow_live_direct_ip and not proxy_checker.has_fresh_direct_ip_failure(channel="ipinfo"):
             try:
                 probed = proxy_checker.check_direct_ip(
                     channel="ipinfo",
-                    timeout=2.5,
+                    timeout=direct_probe_timeout,
                     max_age=direct_cache_max_age,
                 )
                 if probed.get("status") in ("ok", "slow") or probed.get("ok"):

@@ -245,6 +245,8 @@ async function loadSettings() {
     $("sProxyUrl").value = s.proxy_check_url;
     $("sProxyHealth").value = s.proxy_health_check_minutes ?? 30;
     $("sRequireProxy").value = String(s.require_proxy_ok ?? false);
+    if ($("sDirectIpProbe")) $("sDirectIpProbe").value = String(s.direct_ip_probe_enabled !== false);
+    state.directIpProbeEnabled = s.direct_ip_probe_enabled !== false;
     $("sPortScan").value = String(s.port_scan_protection ?? true);
     $("sPortScanAllow").value = s.port_scan_allowlist ?? "";
     $("dataDir").textContent = s.data_dir || "data/";
@@ -772,10 +774,19 @@ $("saveSettings").onclick = async () => {
       proxy_check_url: $("sProxyUrl").value.trim(),
       proxy_health_check_minutes: Number($("sProxyHealth").value) || 0,
       require_proxy_ok: $("sRequireProxy").value === "true",
+      direct_ip_probe_enabled: $("sDirectIpProbe") ? $("sDirectIpProbe").value === "true" : true,
       port_scan_protection: $("sPortScan").value === "true",
       port_scan_allowlist: $("sPortScanAllow").value.trim(),
       profile_defaults: collectProfileDefaultsForm(),
     })});
+    const directProbeOn = $("sDirectIpProbe") ? $("sDirectIpProbe").value === "true" : true;
+    state.directIpProbeEnabled = directProbeOn;
+    if (!directProbeOn) {
+      state.directIp = null;
+      if (typeof renderDirectIpHints === "function") renderDirectIpHints();
+    } else {
+      if (typeof probeSystemNetworkSilently === "function") probeSystemNetworkSilently().catch(() => {});
+    }
     toast("已保存");
     await refresh();
   } catch (err) { toast(err.message, true); }

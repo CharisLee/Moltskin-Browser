@@ -5279,7 +5279,9 @@
     "生物特征": "Biometric",
     "智能操控：社媒与高风控页自动走生物特征拟人，常规页走极速直达": "Auto: biometric human motion on social/high-risk pages, fast direct control on regular pages",
     "极速操控：AI 毫秒级直达点击与输入，无拟人延迟，速度最快": "Fast AI: millisecond direct clicks and typing with zero humanization delay",
-    "生物特征：全程强制拟人贝塞尔轨迹与真人击键节奏，更稳更抗风控": "Biometric: always uses Bezier mouse trajectories and human keystroke cadence for maximum anti-detection stability"
+    "生物特征：全程强制拟人贝塞尔轨迹与真人击键节奏，更稳更抗风控": "Biometric: always uses Bezier mouse trajectories and human keystroke cadence for maximum anti-detection stability",
+    "直连模式自动探测出口 IP": "Auto-probe exit IP in direct mode",
+    "关闭后直连窗口跳过外网出口探测并停止面板定时查询，秒开窗口且不向 ipinfo 暴露出口 IP": "When off, direct profiles skip external exit-IP probes on launch and stop periodic panel ipinfo polling for instant startup and privacy"
   },
   "tpl": [
     [

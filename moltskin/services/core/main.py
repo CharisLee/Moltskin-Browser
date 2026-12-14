@@ -29,6 +29,7 @@ from . import (
     observation,
     proxy_checker,
     scheduler,
+    secret_store,
     selftest,
     updater,
     workspace_defaults,
@@ -166,6 +167,8 @@ async def lifespan(app: FastAPI):
     memory_governor.start()
     if not os.environ.get("PYTEST_CURRENT_TEST"):
         bitbrowser_compat.bridge.sync_from_db()
+        if db.get_setting("direct_ip_probe_enabled", True):
+            proxy_checker.warm_direct_ip_async()
     try:
         yield
     finally:
@@ -306,6 +309,21 @@ async def http_exception_handler(request: Request, exc: HTTPException):
 @app.exception_handler(cookie_store.CookieImportError)
 async def cookie_import_error_handler(request: Request, exc: cookie_store.CookieImportError):
     return JSONResponse(status_code=422, content={"error": {"code": "INVALID_COOKIES", "message": str(exc)}})
+
+
+@app.exception_handler(secret_store.MasterKeyUnavailableError)
+async def master_key_unavailable_handler(request: Request, exc: secret_store.MasterKeyUnavailableError):
+    return JSONResponse(
+        status_code=503,
+        content={
+            "error": {
+                "code": "MASTER_KEY_UNAVAILABLE",
+                "reason": exc.reason,
+                "backend": exc.backend,
+                "message": str(exc),
+            }
+        },
+    )
 
 
 

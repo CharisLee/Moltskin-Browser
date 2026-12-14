@@ -462,6 +462,15 @@
 
                 <div class="st-row">
                   <div class="st-row-info">
+                    <span class="st-row-label">直连模式自动探测出口 IP</span>
+                    <span class="st-row-desc">关闭后直连窗口跳过外网出口探测并停止面板定时查询，秒开窗口且不向 ipinfo 暴露出口 IP</span>
+                  </div>
+                  <select class="st-sr-select" id="sDirectIpProbe" tabindex="-1"><option value="false">否</option><option value="true">是</option></select>
+                  <button type="button" class="st-switch" role="switch" aria-checked="true" data-bind-select="sDirectIpProbe" aria-label="直连模式自动探测出口 IP"></button>
+                </div>
+
+                <div class="st-row">
+                  <div class="st-row-info">
                     <span class="st-row-label">本地端口扫描防护 <span class="st-rec-pill">推荐</span></span>
                     <span class="st-row-desc">拦截外部网页通过 HTTP / WebSocket 探测本机 127.0.0.1 / localhost 端口</span>
                   </div>

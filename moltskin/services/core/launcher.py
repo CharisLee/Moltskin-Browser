@@ -839,11 +839,14 @@ def _launch_impl(
     elif locale_auto_flag or not effective_language or not effective_timezone:
         defs = profile_defaults.get_profile_defaults()
         lang_mode = defs.get("language_mode", "auto_ip")
-        if lang_mode == "auto_ip":
+        direct_probe_enabled = bool(db.get_setting("direct_ip_probe_enabled", True))
+        if lang_mode == "auto_ip" and direct_probe_enabled:
             ip_lang, ip_tz = profile_defaults.resolve_ip_locale(
                 allow_cached_direct_ip=True,
+                allow_stale_direct_ip=True,
                 allow_live_direct_ip=not bool(os.environ.get("PYTEST_CURRENT_TEST")),
-                direct_cache_max_age=15.0,
+                direct_cache_max_age=300.0,
+                direct_probe_timeout=1.8,
             )
             if locale_auto_flag:
                 effective_language = ip_lang or effective_language
@@ -856,11 +859,13 @@ def _launch_impl(
         elif lang_mode == "fixed":
             if defs.get("browser_language"):
                 effective_language = effective_language or str(defs["browser_language"])
-            if not effective_timezone:
+            if not effective_timezone and direct_probe_enabled:
                 _, ip_tz = profile_defaults.resolve_ip_locale(
                     allow_cached_direct_ip=True,
+                    allow_stale_direct_ip=True,
                     allow_live_direct_ip=not bool(os.environ.get("PYTEST_CURRENT_TEST")),
-                    direct_cache_max_age=15.0,
+                    direct_cache_max_age=300.0,
+                    direct_probe_timeout=1.8,
                 )
                 effective_timezone = ip_tz or effective_timezone
 

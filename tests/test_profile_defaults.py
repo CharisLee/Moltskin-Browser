@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import time
 
@@ -383,3 +384,114 @@ def test_launcher_partial_manual_locale_and_unchecked_proxy_launch(data_dir: Pat
             conn.execute("UPDATE profiles SET status='ready' WHERE id IN (?, ?)", (p_px["id"], p_partial["id"]))
         assert p_partial_after["browser_language"] == "en-GB"
         assert p_partial_after["browser_timezone"] == ""
+
+
+def test_direct_ip_failure_caching_and_parallel_race(monkeypatch):
+    """Issue #21: failed direct-IP probes are cached for cooldown, and endpoints race concurrently."""
+    with proxy_checker._direct_cache_lock:
+        proxy_checker._direct_cache.clear()
+    monkeypatch.setattr(proxy_checker, "_system_proxy_url", lambda: None)
+
+    # 1. Offline/failed probe is cached so back-to-back calls do NOT retry all endpoints serially.
+    calls = []
+
+    def fake_race_fail(urls, *, candidate_proxy, timeout):
+        calls.append((list(urls), candidate_proxy, timeout))
+        return None, None, "network unreachable"
+
+    monkeypatch.setattr(proxy_checker, "_race_direct_probe_urls", fake_race_fail)
+    first = proxy_checker.check_direct_ip(channel="ipinfo", timeout=1.5)
+    second = proxy_checker.check_direct_ip(channel="ipinfo", timeout=1.5)
+    assert first["status"] == "failed"
+    assert second["status"] == "failed"
+    assert len(calls) == 1
+    assert proxy_checker.has_fresh_direct_ip_failure(channel="ipinfo") is True
+
+    # Explicit force_refresh bypasses failure cache.
+    proxy_checker.check_direct_ip(channel="ipinfo", force_refresh=True, timeout=1.5)
+    assert len(calls) == 2
+
+    # 2. Parallel race: 3 slow/failing endpoints + 1 fast endpoint returns immediately (< 0.8s).
+    monkeypatch.undo()
+    monkeypatch.setattr(proxy_checker, "_system_proxy_url", lambda: None)
+    with proxy_checker._direct_cache_lock:
+        proxy_checker._direct_cache.clear()
+
+    class _Resp:
+        def __init__(self, body: dict):
+            self._body = body
+            self.text = json.dumps(body)
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return self._body
+
+    class _RaceClient:
+        def __init__(self, **kwargs):
+            pass
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def get(self, url: str):
+            if "ipinfo.io" in url or "decodo" in url or "amazonaws" in url:
+                time.sleep(1.2)
+                raise RuntimeError("slow endpoint")
+            time.sleep(0.03)
+            return _Resp({"ip": "198.51.100.99", "country": "US", "timezone": "America/New_York"})
+
+    monkeypatch.setattr(proxy_checker.httpx, "Client", _RaceClient)
+    t0 = time.monotonic()
+    res = proxy_checker.check_direct_ip(channel="ipinfo", force_refresh=True, timeout=1.5)
+    elapsed = time.monotonic() - t0
+    assert res["status"] in ("ok", "slow")
+    assert res["exit_ip"] == "198.51.100.99"
+    assert elapsed < 0.8, f"Expected parallel race < 0.8s, took {elapsed:.2f}s"
+
+
+def test_direct_ip_probe_disabled_setting_and_stale_while_revalidate(data_dir: Path, monkeypatch):
+    """Issue #21: disabling direct_ip_probe_enabled skips API/launch probing; stale cache serves non-blocking."""
+    db.init_db()
+    hdr = {"Authorization": f"Bearer {security.get_token()}"}
+
+    with proxy_checker._direct_cache_lock:
+        proxy_checker._direct_cache.clear()
+
+    # 1. Stale-while-revalidate returns cached locale in 0 ms without synchronous check_direct_ip().
+    warm_calls = []
+    monkeypatch.setattr(proxy_checker, "warm_direct_ip_async", lambda channel="ipinfo": warm_calls.append(channel))
+    monkeypatch.setattr(
+        proxy_checker,
+        "check_direct_ip",
+        lambda **_kw: (_ for _ in ()).throw(AssertionError("should not synchronously probe when stale cache exists")),
+    )
+    with proxy_checker._direct_cache_lock:
+        proxy_checker._direct_cache["ipinfo|direct"] = (
+            time.monotonic() - 400.0,
+            {"status": "ok", "exit_ip": "198.51.100.55", "country": "JP", "timezone": "Asia/Tokyo"},
+        )
+    try:
+        lang, tz = profile_defaults.resolve_ip_locale(
+            allow_cached_direct_ip=True,
+            allow_stale_direct_ip=True,
+            allow_live_direct_ip=True,
+            direct_cache_max_age=300.0,
+        )
+        assert (lang, tz) == ("ja-JP", "Asia/Tokyo")
+        assert warm_calls == ["ipinfo"]
+    finally:
+        with proxy_checker._direct_cache_lock:
+            proxy_checker._direct_cache.clear()
+
+    # 2. Setting direct_ip_probe_enabled=False disables silent /api/v1/network/direct-ip without touching network.
+    with TestClient(app) as client:
+        upd = client.put("/api/v1/settings", json={"direct_ip_probe_enabled": False}, headers=hdr)
+        assert upd.status_code == 200
+        assert upd.json()["data"]["direct_ip_probe_enabled"] is False
+
+        probe = client.get("/api/v1/network/direct-ip", headers=hdr)
+        assert probe.status_code == 200
+        pdata = probe.json()["data"]
+        assert pdata["status"] == "disabled"
+        assert pdata["disabled"] is True
+        assert pdata["exit_ip"] is None

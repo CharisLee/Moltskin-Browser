@@ -288,6 +288,7 @@ def required_scope_for_request(method: str, path: str) -> str:
     # 1. Token management, critical system lifecycle & arbitrary local filesystem reads -> admin only
     if (
         path.startswith("/api/v1/auth/tokens")
+        or path.startswith("/api/v1/security/")
         or path == "/api/v1/system/prepare-quit"
         or path == "/api/v1/system/pick-directory"
         or "/import-local-dir" in path

@@ -412,12 +412,20 @@ function renderDirectIpHints() {
 
 let directIpProbing = false;
 async function probeSystemNetworkSilently({ force = false, channel = "ipinfo" } = {}) {
+  if (!force && state.directIpProbeEnabled === false) return null;
   if (directIpProbing) return state.directIp;
   directIpProbing = true;
   try {
     const qs = `${force ? "refresh=true&" : ""}channel=${encodeURIComponent(channel || "ipinfo")}`;
     const res = await api(`/network/direct-ip?${qs}`);
+    if (res?.disabled) {
+      state.directIpProbeEnabled = false;
+      state.directIp = null;
+      renderDirectIpHints();
+      return res;
+    }
     if (res?.exit_ip) {
+      state.directIpProbeEnabled = true;
       const changed = state.directIp?.exit_ip !== res.exit_ip || state.directIp?.country !== res.country;
       state.directIp = res;
       if (changed) {

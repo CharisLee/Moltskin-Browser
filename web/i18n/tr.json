@@ -5276,7 +5276,9 @@
     "生物特征": "Biyometrik",
     "智能操控：社媒与高风控页自动走生物特征拟人，常规页走极速直达": "Akıllı: sosyal/yüksek riskli sayfalarda biyometrik, normal sayfalarda hızlı doğrudan kontrol",
     "极速操控：AI 毫秒级直达点击与输入，无拟人延迟，速度最快": "Hızlı AI: simülasyon gecikmesi olmadan milisaniyede doğrudan tıklama ve yazma",
-    "生物特征：全程强制拟人贝塞尔轨迹与真人击键节奏，更稳更抗风控": "Biyometrik: maksimum kararlılık için her zaman Bezier fare yörüngesi ve insan yazım ritmi kullanır"
+    "生物特征：全程强制拟人贝塞尔轨迹与真人击键节奏，更稳更抗风控": "Biyometrik: maksimum kararlılık için her zaman Bezier fare yörüngesi ve insan yazım ritmi kullanır",
+    "直连模式自动探测出口 IP": "Doğrudan modda çıkış IP adresini otomatik algıla",
+    "关闭后直连窗口跳过外网出口探测并停止面板定时查询，秒开窗口且不向 ipinfo 暴露出口 IP": "Kapatıldığında doğrudan profiller açılışta harici IP sorgusunu atlar ve panelin periyodik ipinfo isteklerini durdurur"
   },
   "tpl": [
     [

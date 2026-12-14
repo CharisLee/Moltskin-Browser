@@ -372,6 +372,23 @@ def test_proxy_endpoint(payload: ProxyTestRequest):
 
 @router.get("/api/v1/network/direct-ip")
 def get_direct_ip(refresh: bool = False, channel: str = "ipinfo"):
+    if not refresh and not bool(db.get_setting("direct_ip_probe_enabled", True)):
+        return {
+            "data": {
+                "status": "disabled",
+                "disabled": True,
+                "exit_ip": None,
+                "country": None,
+                "region": None,
+                "city": None,
+                "timezone": None,
+                "locale": None,
+                "latitude": None,
+                "longitude": None,
+                "latency_ms": None,
+                "error": None,
+            }
+        }
     return {"data": proxy_checker.check_direct_ip(channel=channel, force_refresh=refresh)}
 
 

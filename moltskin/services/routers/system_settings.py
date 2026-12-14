@@ -535,6 +535,7 @@ def get_settings():
     }
     data.setdefault("background_resident", True)
     data.setdefault("quit_on_last_window_close", True)
+    data.setdefault("direct_ip_probe_enabled", True)
     data.setdefault("social_notify_desktop", True)
     data.setdefault("social_notify_on_success", False)
     data.setdefault("social_notify_webhook_url", "")
@@ -573,7 +574,7 @@ def put_settings(payload: dict[str, Any]):
     allowed = set(config.DEFAULTS)
     for key, value in payload.items():
         if key in allowed:
-            if key == "quit_on_last_window_close":
+            if key in ("quit_on_last_window_close", "direct_ip_probe_enabled"):
                 value = bool(value)
             db.set_setting(key, value)
             if key == "background_resident":
@@ -778,6 +779,14 @@ def delete_api_token(token_id: str):
     return {"data": {"id": token_id, "revoked": True}}
 
 
+@router.get("/api/v1/security/key-status")
+def get_master_key_status():
+    """Return non-destructive master key health status (admin-only)."""
+    from ..core import secret_store
+
+    return {"data": secret_store.master_key_health()}
+
+
 @router.post("/api/v1/security/rotate-key")
 def rotate_master_encryption_key():
     """Rotate the Fernet master key and re-encrypt all stored database secrets (admin-only)."""
@@ -787,4 +796,17 @@ def rotate_master_encryption_key():
         result = secret_store.rotate_master_key()
     except ValueError as exc:
         raise HTTPException(409, detail={"code": "KEY_ROTATION_FAILED", "message": str(exc)}) from exc
+    return {"data": result}
+
+
+@router.post("/api/v1/security/reset-key")
+def reset_master_encryption_key(payload: dict[str, Any]):
+    """Explicitly reset an unrecoverable master key after user confirmation of ciphertext loss (admin-only)."""
+    from ..core import secret_store
+
+    confirm = bool(payload.get("confirm_data_loss")) if isinstance(payload, dict) else False
+    try:
+        result = secret_store.reset_master_key(confirm_data_loss=confirm)
+    except ValueError as exc:
+        raise HTTPException(400, detail={"code": "CONFIRMATION_REQUIRED", "message": str(exc)}) from exc
     return {"data": result}

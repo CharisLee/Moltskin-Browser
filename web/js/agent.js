@@ -438,8 +438,10 @@ document.querySelectorAll("[data-agent-prompt]").forEach((chip) => {
   }, 4000);
   if (location.hostname !== "panel.test") {
     setInterval(() => {
-      if (!document.hidden && canAutoRefresh()) probeSystemNetworkSilently().catch(() => {});
-    }, 60000);
+      if (!document.hidden && canAutoRefresh() && state.directIpProbeEnabled !== false) {
+        probeSystemNetworkSilently().catch(() => {});
+      }
+    }, 300000);
   }
 })();
 

@@ -5276,7 +5276,9 @@
     "生物特征": "Biometrico",
     "智能操控：社媒与高风控页自动走生物特征拟人，常规页走极速直达": "Auto: movimenti biometrici su social/siti a rischio, modalità rapida sulle pagine normali",
     "极速操控：AI 毫秒级直达点击与输入，无拟人延迟，速度最快": "IA Rapida: clic e digitazione diretti in millisecondi senza ritardi simulati",
-    "生物特征：全程强制拟人贝塞尔轨迹与真人击键节奏，更稳更抗风控": "Biometrico: usa sempre traiettorie di Bézier e ritmo di digitazione umano per la massima stabilità"
+    "生物特征：全程强制拟人贝塞尔轨迹与真人击键节奏，更稳更抗风控": "Biometrico: usa sempre traiettorie di Bézier e ritmo di digitazione umano per la massima stabilità",
+    "直连模式自动探测出口 IP": "Rileva automaticamente l'IP di uscita in modalità diretta",
+    "关闭后直连窗口跳过外网出口探测并停止面板定时查询，秒开窗口且不向 ipinfo 暴露出口 IP": "Se disattivato, i profili diretti saltano il controllo IP esterno all'avvio e interrompono le query periodiche verso ipinfo"
   },
   "tpl": [
     [

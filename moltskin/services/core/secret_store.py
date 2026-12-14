@@ -21,6 +21,7 @@ import hashlib
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -36,6 +37,19 @@ DPAPI_NAME = "proxy.key.dpapi"
 LIBSECRET_REF_NAME = "proxy.key.libsecret"
 KEYCHAIN_SERVICE = "org.moltskin.master-key"
 DPAPI_PREFIX = "dpapi:v1:"
+_PORTABLE_COOKIE_FILENAMES = (
+    "moltskin-portable-cookies.enc",
+    "moltskin-pending-session-cookies.enc",
+)
+
+
+class MasterKeyUnavailableError(RuntimeError):
+    """Raised fail-closed when an existing master key cannot be read or encrypted data exists without a key."""
+
+    def __init__(self, message: str, *, reason: str = "master_key_unavailable", backend: str = "") -> None:
+        super().__init__(message)
+        self.reason = reason
+        self.backend = backend
 
 
 def key_path() -> Path:
@@ -465,6 +479,66 @@ def recover_interrupted_rotation() -> bool:
     return False
 
 
+def _existing_encrypted_data_source() -> str | None:
+    """Detect any persisted ``enc:v1:`` ciphertext under ``DATA_DIR`` without mutating state.
+
+    Returns a short human-readable source label (e.g. ``sqlite`` or ``portable-cookies``)
+    when encrypted secrets already exist, or ``None`` for a genuinely fresh installation.
+    """
+    db_candidates: list[Path] = []
+    data_db = config.DATA_DIR / "moltskin.db"
+    if data_db.is_file():
+        db_candidates.append(data_db)
+    try:
+        cfg_db = config.DB_PATH
+        if (
+            cfg_db.is_file()
+            and cfg_db.resolve().parent == config.DATA_DIR.resolve()
+            and all(cfg_db.resolve() != p.resolve() for p in db_candidates)
+        ):
+            db_candidates.append(cfg_db)
+    except OSError:
+        pass
+
+    for db_file in db_candidates:
+        conn = None
+        try:
+            conn = sqlite3.connect(f"file:{db_file.resolve()}?mode=ro", uri=True, timeout=2.0)
+            if _first_encrypted_sample_in_db(conn) is not None:
+                return "sqlite"
+        except sqlite3.Error:
+            # Never assume an unreadable existing DB is empty — fail closed only if we confirm ciphertexts
+            # or let normal DB error paths handle corrupted SQLite files.
+            continue
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:  # noqa: BLE001
+                    pass
+
+    profiles_dir = config.DATA_DIR / "profiles"
+    if profiles_dir.is_dir():
+        try:
+            for entry in profiles_dir.iterdir():
+                if not entry.is_dir():
+                    continue
+                for fname in _PORTABLE_COOKIE_FILENAMES:
+                    snap = entry / fname
+                    if not snap.is_file() or snap.is_symlink():
+                        continue
+                    try:
+                        with snap.open("r", encoding="utf-8", errors="ignore") as fh:
+                            head = fh.read(len(PREFIX) + 4).strip()
+                        if is_encrypted(head):
+                            return "portable-cookies"
+                    except OSError:
+                        continue
+        except OSError:
+            pass
+    return None
+
+
 def _master_key() -> bytes:
     config.ensure_dirs()
     pref = _backend_preference()
@@ -472,6 +546,7 @@ def _master_key() -> bytes:
     ref_path = keychain_ref_path()
     dpapi_path = dpapi_key_path()
     ls_path = libsecret_ref_path()
+    os_failure: MasterKeyUnavailableError | None = None
 
     # 1. Existing OS-backed Keychain reference (macOS)
     if ref_path.is_file() and pref != "file":
@@ -480,15 +555,32 @@ def _master_key() -> bytes:
         loaded = _macos_keychain_read(account)
         if loaded:
             return loaded
+        os_failure = MasterKeyUnavailableError(
+            f"无法从 macOS 钥匙串读取 Moltskin 主密钥（账户：{account}）。"
+            "为防止静默生成新密钥导致密码保险箱、TOTP、代理密码与便携 Cookie 快照永久无法解密，已阻止覆盖。"
+            "请检查系统钥匙串是否已解锁、是否允许 Moltskin 访问，或从原机/加密备份恢复主密钥。",
+            reason="keychain_missing",
+            backend="macos-keychain",
+        )
 
     # 2. Existing OS-backed DPAPI blob (Windows)
     if dpapi_path.is_file() and pref != "file":
         raw_text = dpapi_path.read_text(encoding="ascii").strip()
         if raw_text.startswith(DPAPI_PREFIX):
-            blob = base64.b64decode(raw_text[len(DPAPI_PREFIX):])
-            loaded = _win_dpapi_unprotect(blob)
+            try:
+                blob = base64.b64decode(raw_text[len(DPAPI_PREFIX):])
+            except (ValueError, TypeError):
+                blob = b""
+            loaded = _win_dpapi_unprotect(blob) if blob else None
             if loaded:
                 return loaded.strip()
+        os_failure = MasterKeyUnavailableError(
+            "无法通过 Windows DPAPI 解密 Moltskin 主密钥（proxy.key.dpapi）。"
+            "可能原因：数据目录迁移自其他电脑或系统账号，或密钥文件已损坏。"
+            "为防止覆盖旧密钥导致已有加密数据永久失效，已阻止自动生成新密钥。",
+            reason="dpapi_unreadable",
+            backend="windows-dpapi",
+        )
 
     # 3. Existing OS-backed libsecret reference (Linux desktop)
     if ls_path.is_file() and pref != "file":
@@ -497,18 +589,118 @@ def _master_key() -> bytes:
         loaded = _linux_libsecret_read(account)
         if loaded:
             return loaded
+        os_failure = MasterKeyUnavailableError(
+            f"无法从系统密钥环（libsecret）读取 Moltskin 主密钥（账户：{account}）。"
+            "为防止覆盖旧密钥导致已有密码保险箱、TOTP、代理密码与 Cookie 快照无法解密，已阻止自动生成新密钥。",
+            reason="libsecret_missing",
+            backend="linux-libsecret",
+        )
 
     # 4. Existing legacy plaintext 0600 key file (backward-compatible)
     if plain_path.is_file():
         key = plain_path.read_bytes().strip()
         if not key:
-            raise ValueError("代理密钥文件为空")
+            raise MasterKeyUnavailableError(
+                "本地主密钥文件（proxy.key）为空，已阻止覆盖生成新密钥以保护已有加密数据。",
+                reason="empty_key_file",
+                backend="file-0600",
+            )
         return key
 
-    # 5. Provision a new master key
+    # Fail closed if an OS key reference existed but could not be read.
+    if os_failure is not None:
+        raise os_failure
+
+    # Fail closed if encrypted secrets already exist in SQLite or portable cookie snapshots
+    # (e.g. DATA_DIR copied across machines without its key file, or MOLTSKIN_KEY_BACKEND=file
+    # set when only an OS key ref exists).
+    existing_source = _existing_encrypted_data_source()
+    if existing_source is not None:
+        raise MasterKeyUnavailableError(
+            "检测到数据目录中已存在加密数据（密码保险箱、代理密码、TOTP 或便携 Cookie 快照），但当前缺少对应主密钥。"
+            "为防止新密钥覆盖导致历史密文永久无法解密，已拒绝自动生成新密钥。"
+            "请恢复原有主密钥或使用加密备份迁移；若确认放弃全部历史密文，请显式执行主密钥重置。",
+            reason="existing_ciphertexts_without_key",
+            backend=key_storage_mode(),
+        )
+
+    # 5. Provision a new master key (only on genuinely fresh installation without existing ciphertexts)
     key = Fernet.generate_key()
     _persist_master_key(key)
     return key
+
+
+def master_key_health() -> dict[str, object]:
+    """Inspect master key availability non-destructively without generating or mutating keys."""
+    pref = _backend_preference()
+    plain_path = key_path()
+    ref_path = keychain_ref_path()
+    dpapi_path = dpapi_key_path()
+    ls_path = libsecret_ref_path()
+    has_any_ref = any(p.is_file() for p in (plain_path, ref_path, dpapi_path, ls_path))
+    existing_source = _existing_encrypted_data_source()
+
+    if not has_any_ref and existing_source is None:
+        return {
+            "ok": True,
+            "initialized": False,
+            "backend": "uninitialized",
+            "has_encrypted_data": False,
+            "reason": "",
+            "message": "尚未初始化主密钥（首次写入敏感配置时将自动创建）",
+        }
+    try:
+        key = _master_key()
+        Fernet(key)
+    except MasterKeyUnavailableError as exc:
+        return {
+            "ok": False,
+            "initialized": has_any_ref,
+            "backend": exc.backend or key_storage_mode(),
+            "has_encrypted_data": existing_source is not None,
+            "reason": exc.reason,
+            "message": str(exc),
+        }
+    except (ValueError, TypeError) as exc:
+        return {
+            "ok": False,
+            "initialized": has_any_ref,
+            "backend": key_storage_mode(),
+            "has_encrypted_data": existing_source is not None,
+            "reason": "invalid_key_format",
+            "message": f"主密钥格式损坏：{exc}",
+        }
+    return {
+        "ok": True,
+        "initialized": True,
+        "backend": "file-0600" if (pref == "file" and plain_path.is_file()) else key_storage_mode(),
+        "has_encrypted_data": existing_source is not None,
+        "reason": "",
+        "message": "主密钥状态正常",
+    }
+
+
+def reset_master_key(*, confirm_data_loss: bool = False) -> dict[str, object]:
+    """Explicitly discard an unrecoverable master key reference and provision a new master key.
+
+    Requires ``confirm_data_loss=True`` so callers can never trigger destructive key replacement accidentally.
+    """
+    if not confirm_data_loss:
+        raise ValueError("重置主密钥会导致现有无法解密的密文永久失效，必须显式传入 confirm_data_loss=True 确认")
+    config.ensure_dirs()
+    _clear_pending_key()
+    for path in (key_path(), keychain_ref_path(), dpapi_key_path(), libsecret_ref_path()):
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+    new_key = Fernet.generate_key()
+    backend = _persist_master_key(new_key)
+    return {
+        "reset": True,
+        "backend": backend,
+        "warning": "已生成全新主密钥；此前使用旧密钥加密的保险箱密码、TOTP、代理密码与便携 Cookie 快照需重新录入。",
+    }
 
 
 def rotate_master_key() -> dict[str, object]:

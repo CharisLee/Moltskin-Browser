@@ -5276,7 +5276,9 @@
     "生物特征": "Sinh trắc học",
     "智能操控：社媒与高风控页自动走生物特征拟人，常规页走极速直达": "Tự động: dùng thao tác sinh trắc học trên trang mạng xã hội/rủi ro cao, siêu tốc trên trang thường",
     "极速操控：AI 毫秒级直达点击与输入，无拟人延迟，速度最快": "Siêu tốc AI: nhấp và nhập trực tiếp ở mức mili giây, không có độ trễ mô phỏng",
-    "生物特征：全程强制拟人贝塞尔轨迹与真人击键节奏，更稳更抗风控": "Sinh trắc học: luôn dùng quỹ đạo chuột Bezier và nhịp gõ như người thật để chống phát hiện ổn định nhất"
+    "生物特征：全程强制拟人贝塞尔轨迹与真人击键节奏，更稳更抗风控": "Sinh trắc học: luôn dùng quỹ đạo chuột Bezier và nhịp gõ như người thật để chống phát hiện ổn định nhất",
+    "直连模式自动探测出口 IP": "Tự động dò IP đầu ra ở chế độ trực tiếp",
+    "关闭后直连窗口跳过外网出口探测并停止面板定时查询，秒开窗口且不向 ipinfo 暴露出口 IP": "Khi tắt, hồ sơ trực tiếp bỏ qua kiểm tra IP bên ngoài khi mở và dừng truy vấn ipinfo định kỳ để khởi chạy tức thì"
   },
   "tpl": [
     [

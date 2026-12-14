@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from ipaddress import ip_address
 import os
-from threading import Lock
+from threading import Lock, Thread
 import time
 from typing import Any
 from urllib.parse import quote
@@ -40,9 +41,12 @@ PROBE_CHANNELS: dict[str, tuple[str, ...]] = {
     ),
 }
 
-_DIRECT_CACHE_TTL_SEC = 90.0
+_DIRECT_CACHE_TTL_SEC = 300.0
+_DIRECT_FAIL_CACHE_TTL_SEC = 30.0
 _direct_cache_lock = Lock()
 _direct_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+_direct_warm_lock = Lock()
+_direct_warm_inflight = False
 
 
 def _system_proxy_url() -> str | None:
@@ -479,24 +483,136 @@ def cached_direct_ip(*, max_age: float | None = None) -> dict[str, Any] | None:
         return dict(best[1]) if best else None
 
 
+def has_fresh_direct_ip_failure(
+    *,
+    channel: str = "ipinfo",
+    max_age: float | None = None,
+) -> bool:
+    """Return True if a recent direct-IP probe for the current system proxy failed within cooldown."""
+    chan = (channel or "ipinfo").strip().lower() or "ipinfo"
+    sys_proxy = _system_proxy_url()
+    cache_key = f"{chan}|{sys_proxy or 'direct'}"
+    ttl = _DIRECT_FAIL_CACHE_TTL_SEC if max_age is None else max(0.0, float(max_age))
+    now = time.monotonic()
+    with _direct_cache_lock:
+        cached = _direct_cache.get(cache_key)
+        if not cached:
+            return False
+        ts, item = cached
+        return item.get("status") == "failed" and (now - ts) < ttl
+
+
+def warm_direct_ip_async(channel: str = "ipinfo") -> None:
+    """Refresh the host direct-IP cache asynchronously in a single deduplicated daemon thread."""
+    global _direct_warm_inflight
+    with _direct_warm_lock:
+        if _direct_warm_inflight:
+            return
+        _direct_warm_inflight = True
+
+    def _run() -> None:
+        global _direct_warm_inflight
+        try:
+            check_direct_ip(channel=channel, force_refresh=False, timeout=2.5)
+        except Exception:  # noqa: BLE001 - best-effort background warmup
+            pass
+        finally:
+            with _direct_warm_lock:
+                _direct_warm_inflight = False
+
+    Thread(target=_run, daemon=True, name="moltskin-direct-ip-warm").start()
+
+
+def _race_direct_probe_urls(
+    probe_urls: list[str] | tuple[str, ...],
+    *,
+    candidate_proxy: str | None,
+    timeout: float,
+) -> tuple[dict[str, Any] | None, int | None, str | None]:
+    """Probe direct-IP endpoints concurrently and return the first valid parsed response."""
+    urls = list(probe_urls)
+    if not urls:
+        return None, None, "未配置探测地址"
+    eff_timeout = max(0.8, float(timeout))
+
+    def _probe_one(url: str) -> tuple[dict[str, Any], int]:
+        client_kwargs: dict[str, Any] = {
+            "timeout": eff_timeout,
+            "trust_env": False,
+            "follow_redirects": True,
+            "headers": {"Accept": "application/json", "User-Agent": "curl/8.7.1"},
+        }
+        if candidate_proxy:
+            client_kwargs["proxy"] = candidate_proxy
+        started = time.perf_counter()
+        with httpx.Client(**client_kwargs) as client:
+            resp = client.get(url)
+            resp.raise_for_status()
+            parsed = _parse_probe_response(resp)
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            return parsed, latency_ms
+
+    if len(urls) == 1:
+        try:
+            parsed, latency_ms = _probe_one(urls[0])
+            return parsed, latency_ms, None
+        except Exception as exc:  # noqa: BLE001
+            return None, None, str(exc)
+
+    last_error: str | None = None
+    pool = ThreadPoolExecutor(max_workers=min(4, len(urls)), thread_name_prefix="moltskin-ip-probe")
+    futures = [pool.submit(_probe_one, u) for u in urls]
+    try:
+        for fut in as_completed(futures, timeout=eff_timeout + 0.5):
+            try:
+                parsed, latency_ms = fut.result()
+                return parsed, latency_ms, None
+            except Exception as exc:  # noqa: BLE001
+                last_error = str(exc)
+    except Exception as exc:  # noqa: BLE001 - TimeoutError or transient pool error
+        last_error = last_error or str(exc)
+    finally:
+        for fut in futures:
+            fut.cancel()
+        pool.shutdown(wait=False, cancel_futures=True)
+    return None, None, last_error
+
+
 def check_direct_ip(
     *,
     channel: str = "ipinfo",
     force_refresh: bool = False,
-    timeout: float = 4.5,
+    timeout: float = 3.0,
     max_age: float | None = None,
+    fail_max_age: float | None = None,
 ) -> dict[str, Any]:
-    """Probe the host machine's system-network public exit IP & country (respecting OS system proxy)."""
+    """Probe the host machine's system-network public exit IP & country (respecting OS system proxy).
+
+    Caches both healthy responses (default 5 min) and failed probes (default 30s) per
+    ``(channel, system_proxy)`` key and races endpoints concurrently so slow/offline
+    networks never stall profile launch for 15-20s.
+    """
     chan = (channel or "ipinfo").strip().lower() or "ipinfo"
     sys_proxy = _system_proxy_url()
     cache_key = f"{chan}|{sys_proxy or 'direct'}"
     ttl = _DIRECT_CACHE_TTL_SEC if max_age is None else max(0.0, float(max_age))
+    fail_ttl = (
+        min(ttl, _DIRECT_FAIL_CACHE_TTL_SEC)
+        if fail_max_age is None
+        else max(0.0, float(fail_max_age))
+    )
     now = time.monotonic()
     if not force_refresh:
         with _direct_cache_lock:
             cached = _direct_cache.get(cache_key)
-            if cached and (now - cached[0]) < ttl:
-                return dict(cached[1])
+            if cached:
+                ts, item = cached
+                age = now - ts
+                if item.get("status") == "failed":
+                    if age < fail_ttl:
+                        return dict(item)
+                elif age < ttl:
+                    return dict(item)
 
     probe_urls = _probe_urls_for_channel(chan)
     parsed: dict[str, Any] | None = None
@@ -507,31 +623,19 @@ def check_direct_ip(
     for candidate_proxy in proxy_candidates:
         if parsed is not None:
             break
-        try:
-            client_kwargs: dict[str, Any] = {
-                "timeout": max(1.0, float(timeout)),
-                "trust_env": False,
-                "follow_redirects": True,
-                "headers": {"Accept": "application/json", "User-Agent": "curl/8.7.1"},
-            }
-            if candidate_proxy:
-                client_kwargs["proxy"] = candidate_proxy
-            with httpx.Client(**client_kwargs) as client:
-                for url in probe_urls:
-                    started = time.perf_counter()
-                    try:
-                        resp = client.get(url)
-                        resp.raise_for_status()
-                        parsed = _parse_probe_response(resp)
-                        latency_ms = int((time.perf_counter() - started) * 1000)
-                        break
-                    except Exception as exc:  # noqa: BLE001
-                        last_error = str(exc)
-        except Exception as exc:  # noqa: BLE001
-            last_error = str(exc)
+        p_res, p_lat, p_err = _race_direct_probe_urls(
+            probe_urls,
+            candidate_proxy=candidate_proxy,
+            timeout=timeout,
+        )
+        if p_res is not None and p_lat is not None:
+            parsed, latency_ms = p_res, p_lat
+            break
+        if p_err:
+            last_error = p_err
 
     if parsed is None or latency_ms is None:
-        return {
+        failed_result = {
             "status": "failed",
             "exit_ip": None,
             "country": None,
@@ -544,6 +648,9 @@ def check_direct_ip(
             "latency_ms": None,
             "error": last_error or "无法探测本机公网出口 IP",
         }
+        with _direct_cache_lock:
+            _direct_cache[cache_key] = (time.monotonic(), dict(failed_result))
+        return failed_result
 
     result = _enrich_with_local_geo(parsed, latency_ms, allow_external_intel=(chan != "ipify"))
     with _direct_cache_lock:
