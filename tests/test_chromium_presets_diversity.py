@@ -28,7 +28,40 @@ def test_all_os_hardware_templates_validate_and_pool_sizes():
     assert any("Apple M5 Max" in cand["chromium_webgl"] for cand, _ in macos_cands)
 
     win_cands = cp.enumerate_hardware_candidates("windows")
-    assert len(win_cands) >= 300
+    assert len(win_cands) >= 5000
+
+
+def test_windows_1000_profiles_without_replacement_zero_collisions_and_gpu_routing():
+    from moltskin.services.core import chromium
+
+    for tpl in cp._WINDOWS_TEMPLATES:
+        wgl = tpl["chromium_webgl"]
+        fam = chromium._webgl_profile_family("windows", wgl)
+        wgpu = chromium._webgpu_profile(wgl)
+        assert fam in ("windows-intel", "windows-nvidia", "windows-amd")
+        assert wgpu is not None and wgpu[0] in ("intel", "nvidia", "amd")
+
+    used: Counter[str] = Counter()
+    sigs: list[str] = []
+    gpu_counts: Counter[str] = Counter()
+    exhausted = 0
+
+    for i in range(1000):
+        preset = cp.generate_chromium_preset("windows", seed=20265000 + i, exclude_signatures=used)
+        sig = preset["hardware_signature"]
+        assert sig
+        used[sig] += 1
+        sigs.append(sig)
+        gpu_counts[preset["chromium_webgl"].partition("|")[0]] += 1
+        if preset["hardware_pool_exhausted"]:
+            exhausted += 1
+
+    assert len(set(sigs)) == 1000
+    assert cp.count_collision_pairs(sigs) == 0
+    assert exhausted == 0
+    # Mainstream Iris Xe / RTX 3060 / UHD must outweigh flagship/newer desktop GPUs
+    assert gpu_counts["Intel Iris Xe"] > gpu_counts["NVIDIA GeForce RTX 4070"]
+    assert gpu_counts["NVIDIA GeForce RTX 3060"] > gpu_counts["AMD Radeon RX 7600"]
 
 
 def test_macos_567_profiles_without_replacement_zero_collisions_and_market_weights():

@@ -393,15 +393,17 @@ def _webgpu_profile(webgl_preset: str) -> tuple[str, str, str] | None:
     lower = (vendor + " " + renderer + " " + label).lower()
     if "nvidia" in lower:
         vendor_id = "nvidia"
-        if re.search(r"\brtx\s*40\d{2}\b", lower):
+        if re.search(r"\brtx\s*50\d{2}\b", lower):
+            architecture = "blackwell"
+        elif re.search(r"\brtx\s*40\d{2}\b", lower):
             architecture = "ada-lovelace"
-        elif re.search(r"\brtx\s*20\d{2}\b", lower):
+        elif re.search(r"\b(?:rtx\s*20\d{2}|gtx\s*16\d{2})\b", lower):
             architecture = "turing"
         else:
             architecture = "ampere"
     elif "amd" in lower or "radeon" in lower:
         vendor_id = "amd"
-        architecture = "rdna-3" if re.search(r"\brx\s*7\d{3}\b", lower) else "rdna-2"
+        architecture = "rdna-3" if re.search(r"\b(?:rx\s*7\d{3}|780m)\b", lower) else "rdna-2"
     elif "qualcomm" in lower or "adreno" in lower:
         vendor_id = "qualcomm"
         architecture = "adreno-7xx"
@@ -409,7 +411,13 @@ def _webgpu_profile(webgl_preset: str) -> tuple[str, str, str] | None:
         vendor_id = "arm"
         architecture = "valhall"
     elif "intel" in lower:
-        vendor_id, architecture = "intel", "gen-12lp"
+        vendor_id = "intel"
+        if "arc" in lower:
+            architecture = "xe-lpg"
+        elif re.search(r"\buhd\s*(?:graphics\s*)?6\d{2}\b", lower):
+            architecture = "gen-9"
+        else:
+            architecture = "gen-12lp"
     elif "apple" in lower:
         vendor_id, architecture = "apple", "metal-3"
     else:
