@@ -30,6 +30,8 @@
 @property(nonatomic, copy) NSString *dataDirPath;
 @property(nonatomic, copy) NSString *portString;
 @property(nonatomic, copy) NSString *versionString;
+@property(nonatomic, copy) NSString *appDisplayName;
+@property(nonatomic, copy) NSString *bundleIdentifier;
 @property(nonatomic, assign) BOOL quitting;
 @property(nonatomic, assign) BOOL panelOpenedOnce;
 @property(nonatomic, assign) BOOL watchdogBusy;
@@ -51,6 +53,13 @@
   env[@"MOLTSKIN_CHROMIUM_BINARY"] = self.browserAppPath;
   if (self.portString.length > 0) {
     env[@"MOLTSKIN_PORT"] = self.portString;
+  }
+  if (self.appDisplayName.length > 0) {
+    env[@"MOLTSKIN_PANEL_APP_NAME"] = self.appDisplayName;
+  }
+  if (self.bundleIdentifier.length > 0) {
+    env[@"MOLTSKIN_PANEL_BUNDLE_ID"] =
+        [self.bundleIdentifier stringByAppendingString:@".panel"];
   }
   if (!env[@"MOLTSKIN_SEED_DEFAULTS"]) {
     env[@"MOLTSKIN_SEED_DEFAULTS"] = @"1";
@@ -104,8 +113,8 @@
     NSData *raw = [self runOpenPanelWithArgs:@[ @"--status" ]
                                  waitForExit:YES
                                   timeoutSec:2.5];
-    NSString *label =
-        [NSString stringWithFormat:@"Moltskin %@ · 待机中", self.versionString];
+    NSString *label = [NSString
+        stringWithFormat:@"%@ %@ · 待机中", self.appDisplayName, self.versionString];
     if (raw.length > 0) {
       NSDictionary *json =
           [NSJSONSerialization JSONObjectWithData:raw options:0 error:nil];
@@ -114,11 +123,11 @@
         NSInteger running = [json[@"running_profiles"] integerValue];
         if (running > 0) {
           label = [NSString
-              stringWithFormat:@"Moltskin %@ · %ld 个窗口运行中",
-                               self.versionString, (long)running];
+              stringWithFormat:@"%@ %@ · %ld 个窗口运行中",
+                               self.appDisplayName, self.versionString, (long)running];
         } else {
           label = [NSString
-              stringWithFormat:@"Moltskin %@ · 服务运行中", self.versionString];
+              stringWithFormat:@"%@ %@ · 服务运行中", self.appDisplayName, self.versionString];
         }
       }
     }
@@ -133,7 +142,7 @@
 - (void)openPanel:(id)sender {
   if (self.quitting) return;
   self.headerItem.title =
-      [NSString stringWithFormat:@"Moltskin %@ · 正在打开面板…", self.versionString];
+      [NSString stringWithFormat:@"%@ %@ · 正在打开面板…", self.appDisplayName, self.versionString];
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     [self runOpenPanelWithArgs:@[ @"--show-errors" ]
                    waitForExit:YES
@@ -271,7 +280,7 @@
   self.statusItem = [[NSStatusBar systemStatusBar]
       statusItemWithLength:NSSquareStatusItemLength];
   NSStatusBarButton *btn = self.statusItem.button;
-  btn.toolTip = @"Moltskin 指纹浏览器工作台";
+  btn.toolTip = [NSString stringWithFormat:@"%@ 指纹浏览器工作台", self.appDisplayName];
 
   NSString *iconPath = [[[NSBundle mainBundle] resourcePath]
       stringByAppendingPathComponent:@"statusbar.png"];
@@ -284,11 +293,12 @@
     btn.title = @"M";
   }
 
-  NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Moltskin"];
+  NSMenu *menu = [[NSMenu alloc] initWithTitle:self.appDisplayName];
   menu.delegate = self;
 
   self.headerItem = [[NSMenuItem alloc]
-      initWithTitle:[NSString stringWithFormat:@"Moltskin %@ · 正在启动…",
+      initWithTitle:[NSString stringWithFormat:@"%@ %@ · 正在启动…",
+                                               self.appDisplayName,
                                                self.versionString]
              action:nil
       keyEquivalent:@""];
@@ -320,7 +330,7 @@
   [menu addItem:[NSMenuItem separatorItem]];
 
   NSMenuItem *quitItem =
-      [[NSMenuItem alloc] initWithTitle:@"安全退出 Moltskin"
+      [[NSMenuItem alloc] initWithTitle:[NSString stringWithFormat:@"安全退出 %@", self.appDisplayName]
                                  action:@selector(quitMoltskin:)
                           keyEquivalent:@"q"];
   quitItem.target = self;
@@ -394,15 +404,25 @@ int main(int argc, const char *argv[]) {
         [resPath stringByAppendingPathComponent:@"Moltskin Browser.app"];
 
     NSDictionary *env = [[NSProcessInfo processInfo] environment];
+    NSString *displayName =
+        [bundle objectForInfoDictionaryKey:@"CFBundleDisplayName"]
+            ?: ([bundle objectForInfoDictionaryKey:@"CFBundleName"] ?: @"Moltskin");
+    NSString *bundleId =
+        [bundle objectForInfoDictionaryKey:@"CFBundleIdentifier"]
+            ?: @"org.moltskin.app";
+    NSString *plistDataName =
+        [bundle objectForInfoDictionaryKey:@"MoltskinDataDirName"] ?: @"Moltskin";
+    NSString *plistPort =
+        [bundle objectForInfoDictionaryKey:@"MoltskinDefaultPort"] ?: @"";
     NSString *dataDir = env[@"MOLTSKIN_DATA_DIR"];
     if (dataDir.length == 0) {
       NSString *appSupport = [NSSearchPathForDirectoriesInDomains(
           NSApplicationSupportDirectory, NSUserDomainMask, YES) firstObject];
-      dataDir = [appSupport stringByAppendingPathComponent:@"Moltskin"];
+      dataDir = [appSupport stringByAppendingPathComponent:plistDataName];
     } else {
       dataDir = [dataDir stringByExpandingTildeInPath];
     }
-    NSString *portStr = env[@"MOLTSKIN_PORT"] ?: @"";
+    NSString *portStr = env[@"MOLTSKIN_PORT"] ?: plistPort;
     NSString *verStr =
         [bundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]
             ?: @"0.9";
@@ -436,6 +456,8 @@ int main(int argc, const char *argv[]) {
     delegate.dataDirPath = dataDir;
     delegate.portString = portStr;
     delegate.versionString = verStr;
+    delegate.appDisplayName = displayName;
+    delegate.bundleIdentifier = bundleId;
 
     // Single-instance check per MOLTSKIN_DATA_DIR
     NSString *lockPath =

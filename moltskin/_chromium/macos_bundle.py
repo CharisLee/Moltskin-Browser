@@ -209,23 +209,49 @@ def _file_digest(path: Path) -> str:
     return digest.hexdigest()
 
 
+def resolve_panel_branding() -> tuple[str, str, Path]:
+    """Resolve Control Panel Dock name, bundle ID, and PNG icon (OSS default or Pro extension)."""
+    default_icon = PANEL_ICON_PNG if PANEL_ICON_PNG.is_file() else (ROOT / "web" / "logo.png")
+    env_icon = os.environ.get("MOLTSKIN_PANEL_ICON_PNG", "").strip()
+    pro_icon: Path | None = Path(env_icon).expanduser() if env_icon else None
+    if (pro_icon is None or not pro_icon.is_file()) and os.environ.get("MOLTSKIN_DISABLE_EXTENSIONS") != "1":
+        pro_icon = None
+        ext_root = ROOT / "extensions"
+        if ext_root.is_dir():
+            for cand in sorted(ext_root.glob("*/assets/logo-panel-pro.png")) + sorted(
+                ext_root.glob("*/*/web/assets/logo-panel-pro.png")
+            ):
+                if cand.is_file():
+                    pro_icon = cand
+                    break
+    if pro_icon is not None and pro_icon.is_file():
+        app_name = os.environ.get("MOLTSKIN_PANEL_APP_NAME", "").strip() or "Moltskin Pro"
+        bundle_id = os.environ.get("MOLTSKIN_PANEL_BUNDLE_ID", "").strip() or "org.moltskin.pro.panel"
+        return app_name, bundle_id, pro_icon
+    app_name = os.environ.get("MOLTSKIN_PANEL_APP_NAME", "").strip() or PANEL_APP_NAME
+    bundle_id = os.environ.get("MOLTSKIN_PANEL_BUNDLE_ID", "").strip() or PANEL_BUNDLE_ID
+    return app_name, bundle_id, default_icon
+
+
 def ensure_panel_app(browser_binary: Path, data_dir: Path) -> Path:
-    """Return a dedicated `Moltskin.app` executable for the Control Panel window."""
+    """Return a dedicated `Moltskin.app` (or `Moltskin Pro.app`) executable for the Control Panel window."""
     if sys.platform != "darwin":
         return browser_binary
     source_app = enclosing_app_bundle(browser_binary)
     if source_app is None:
         return browser_binary
 
-    panel_app = data_dir / "Moltskin.app"
+    panel_name, panel_bundle_id, panel_icon = resolve_panel_branding()
+    panel_app = data_dir / f"{panel_name}.app"
     panel_exec = panel_app / "Contents" / "MacOS" / browser_binary.name
-    panel_icon = PANEL_ICON_PNG if PANEL_ICON_PNG.is_file() else (ROOT / "web" / "logo.png")
     framework = source_app / "Contents/Frameworks/Chromium Framework.framework/Chromium Framework"
     with browser_binary.open("rb") as stream:
         is_script = stream.read(2) == b"#!"
     # Signing the branded copy changes its bytes. Record the source digests
     # inside that copy, including the framework that contains Chromium itself.
     identity = {
+        "app_name": panel_name,
+        "bundle_id": panel_bundle_id,
         "launcher": _file_digest(browser_binary),
         "framework": _file_digest(framework) if not is_script or framework.is_file() else None,
         "icon": _file_digest(panel_icon) if panel_icon.is_file() else None,
@@ -247,12 +273,12 @@ def ensure_panel_app(browser_binary: Path, data_dir: Path) -> Path:
     if not matches:
         data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=data_dir, prefix=".panel-app-") as tmp:
-            staged = Path(tmp) / "Moltskin.app"
+            staged = Path(tmp) / f"{panel_name}.app"
             _clone_bundle(source_app, staged)
             brand_app_bundle(
                 staged,
-                app_name=PANEL_APP_NAME,
-                bundle_id=PANEL_BUNDLE_ID,
+                app_name=panel_name,
+                bundle_id=panel_bundle_id,
                 icon_png=panel_icon,
                 requires_aqua=True,
                 register=False,

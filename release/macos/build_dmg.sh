@@ -24,11 +24,19 @@ else
   SIGN_ID="$APPLE_SIGN_IDENTITY"
 fi
 NOTARY_PROFILE="${APPLE_NOTARY_PROFILE:-}"
-if [[ -z "$NOTARY_PROFILE" && "$SIGN_ID" == Developer\ ID\ Application:* ]]; then
+if [[ "${MOLTSKIN_SKIP_NOTARIZE:-0}" == "1" ]]; then
+  NOTARY_PROFILE=""
+elif [[ -z "$NOTARY_PROFILE" && "$SIGN_ID" == Developer\ ID\ Application:* ]]; then
   if xcrun notarytool history --keychain-profile "moltskin-notary" >/dev/null 2>&1; then
     NOTARY_PROFILE="moltskin-notary"
   fi
 fi
+
+APP_NAME="${MOLTSKIN_APP_NAME:-Moltskin}"
+BUNDLE_ID="${MOLTSKIN_BUNDLE_ID:-org.moltskin.app}"
+DATA_DIR_NAME="${MOLTSKIN_DATA_DIR_NAME:-$APP_NAME}"
+DEFAULT_PORT="${MOLTSKIN_DEFAULT_PORT:-}"
+DMG_PREFIX="${MOLTSKIN_DMG_PREFIX:-${APP_NAME// /-}}"
 
 if [[ "$ARCH" != "arm64" && "$ARCH" != "x86_64" ]]; then
   echo "Unsupported macOS architecture: $ARCH" >&2
@@ -84,12 +92,12 @@ STAGE_PARENT="$ROOT/dist"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/moltskin-dmg-build.XXXXXX")"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
-APP_OUT="$STAGE_PARENT/Moltskin.app"
-DMG_OUT="$STAGE_PARENT/Moltskin-${VERSION}-macOS-${ARCH}.dmg"
+APP_OUT="$STAGE_PARENT/${APP_NAME}.app"
+DMG_OUT="$STAGE_PARENT/${DMG_PREFIX}-${VERSION}-macOS-${ARCH}.dmg"
 rm -rf "$APP_OUT" "$DMG_OUT" "$DMG_OUT.sha256"
 mkdir -p "$STAGE_PARENT"
 
-APP_STAGE="$WORK_DIR/Moltskin.app"
+APP_STAGE="$WORK_DIR/${APP_NAME}.app"
 CONTENTS="$APP_STAGE/Contents"
 MACOS_DIR="$CONTENTS/MacOS"
 RES_DIR="$CONTENTS/Resources"
@@ -150,23 +158,27 @@ cat > "$CONTENTS/Info.plist" <<PLIST
   <key>CFBundleDevelopmentRegion</key>
   <string>zh_CN</string>
   <key>CFBundleDisplayName</key>
-  <string>Moltskin</string>
+  <string>${APP_NAME}</string>
   <key>CFBundleExecutable</key>
   <string>Moltskin</string>
   <key>CFBundleIconFile</key>
   <string>app.icns</string>
   <key>CFBundleIdentifier</key>
-  <string>org.moltskin.app</string>
+  <string>${BUNDLE_ID}</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>Moltskin</string>
+  <string>${APP_NAME}</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
   <string>${VERSION}</string>
   <key>CFBundleVersion</key>
   <string>${VERSION}</string>
+  <key>MoltskinDataDirName</key>
+  <string>${DATA_DIR_NAME}</string>
+  <key>MoltskinDefaultPort</key>
+  <string>${DEFAULT_PORT}</string>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
   <key>LSUIElement</key>
@@ -282,14 +294,14 @@ ditto "$APP_STAGE" "$APP_OUT"
 echo "==> Creating compressed disk image: $(basename "$DMG_OUT")..."
 DMG_ROOT="$WORK_DIR/dmg-root"
 mkdir -p "$DMG_ROOT/.background"
-ditto "$APP_STAGE" "$DMG_ROOT/Moltskin.app"
+ditto "$APP_STAGE" "$DMG_ROOT/${APP_NAME}.app"
 ln -s /Applications "$DMG_ROOT/Applications"
 cp "$DMG_BG_PNG" "$DMG_ROOT/.background/background.png"
-if [[ -f "$ROOT/release/macos/dmg-DS_Store" ]]; then
+if [[ -f "$ROOT/release/macos/dmg-DS_Store" && "$APP_NAME" == "Moltskin" ]]; then
   cp "$ROOT/release/macos/dmg-DS_Store" "$DMG_ROOT/.DS_Store"
 fi
 
-VOL_NAME="Moltskin"
+VOL_NAME="$APP_NAME"
 hdiutil detach "/Volumes/$VOL_NAME" -force -quiet 2>/dev/null || true
 hdiutil create -volname "$VOL_NAME" -srcfolder "$DMG_ROOT" -fs HFS+ -ov -format UDZO -imagekey zlib-level=9 "$DMG_OUT" >/dev/null
 

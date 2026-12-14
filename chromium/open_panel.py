@@ -411,7 +411,7 @@ def open_manager(port: int, data: Path) -> None:
                     return
             # A closed app window may still have a live Chromium singleton. Reopen
             # using its existing bundle without changing files beneath that process.
-            panel_app = data / "Moltskin.app"
+            panel_app = data / f"{macos_bundle.resolve_panel_branding()[0]}.app"
             existing_panel = native.host_platform.resolve_chromium_binary(panel_app)
             busy_panel = bool(pid) or (profile != previous and native.chromium_owns_directory(previous))
             if sys.platform == "darwin" and not busy_panel and existing_panel.is_file():
