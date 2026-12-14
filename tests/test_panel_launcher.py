@@ -176,3 +176,124 @@ def test_unrelated_port_never_receives_api_token(tmp_path):
         assert target.startswith("/api/v1/health?panel_challenge=")
         assert "Authorization" not in headers
         assert token not in headers and token not in target
+
+
+@pytest.mark.parametrize("profiles_running", [0, 2])
+def test_restart_stale_version_respects_profiles_running_and_closes_panel(tmp_path, monkeypatch, profiles_running):
+    token = "stale-upgrade-token"
+    (tmp_path / "api.token").write_text(token)
+    (tmp_path / "daemon.pid").write_text("4242")
+    (tmp_path / "manager-port").write_text("0")
+    profile = tmp_path / "manager-desktop"
+    profile.mkdir()
+    (profile / "SingletonLock").symlink_to(f"{socket.gethostname()}-5151")
+
+    prepare_quit_calls = []
+
+    class FakeOldDaemon(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/api/v1/stats":
+                body = json.dumps({"data": {"profiles_total": 5, "profiles_running": profiles_running}}).encode()
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self.send_response(404)
+            self.end_headers()
+
+        def do_POST(self):
+            if self.path == "/api/v1/system/prepare-quit":
+                prepare_quit_calls.append(self.path)
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"data":[]}')
+                return
+            self.send_response(404)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    terminated = []
+    monkeypatch.setattr(open_panel, "_current_app_version", lambda: "1.0.8")
+    monkeypatch.setattr(open_panel, "_probe_service_health", lambda port, data: {"status": "ok", "version": "1.0.7"})
+    monkeypatch.setattr(open_panel.native, "chromium_owns_directory", lambda folder: folder == profile)
+    monkeypatch.setattr(open_panel, "_terminate_pid", lambda pid, timeout_sec=4.0: terminated.append(pid))
+    monkeypatch.setattr(open_panel, "_port_is_free", lambda port: True)
+
+    with HTTPServer(("127.0.0.1", 0), FakeOldDaemon) as server:
+        (tmp_path / "manager-port").write_text(str(server.server_port))
+        serving = Thread(target=server.serve_forever, daemon=True)
+        serving.start()
+        try:
+            open_panel._restart_stale_version_service_if_idle(server.server_port, tmp_path)
+            status = open_panel.service_status(server.server_port, tmp_path)
+        finally:
+            server.shutdown()
+            serving.join()
+
+    assert status["running_profiles"] == profiles_running
+    assert status["total_profiles"] == 5
+    if profiles_running > 0:
+        assert prepare_quit_calls == []
+        assert terminated == []
+    else:
+        assert prepare_quit_calls == ["/api/v1/system/prepare-quit"]
+        assert terminated == [5151, 4242]
+
+
+def test_open_manager_reloads_stale_panel_window_version(tmp_path, monkeypatch):
+    port = 18765
+    profile = tmp_path / "manager-desktop"
+    profile.mkdir()
+    (tmp_path / "manager-port").write_text(str(port))
+    (tmp_path / "manager-version").write_text("1.0.7")
+    (profile / "SingletonLock").symlink_to(f"{socket.gethostname()}-7001")
+    owners = {profile: 7001}
+    terminated = []
+    launches = []
+
+    def terminate(pid, timeout_sec=4.0):
+        terminated.append(pid)
+        if owners.get(profile) == pid:
+            owners.pop(profile, None)
+            (profile / "SingletonLock").unlink(missing_ok=True)
+
+    def launch(args, **kwargs):
+        launches.append(args)
+        (profile / "SingletonLock").symlink_to(f"{socket.gethostname()}-7002")
+        owners[profile] = 7002
+        return SimpleNamespace(poll=lambda: None)
+
+    monkeypatch.setattr(open_panel.sys, "platform", "darwin")
+    monkeypatch.setattr(open_panel, "ensure_service", lambda *args: None)
+    monkeypatch.setattr(open_panel, "_current_app_version", lambda: "1.0.8")
+    monkeypatch.setattr(open_panel, "_probe_service_health", lambda p, d: {"status": "ok", "version": "1.0.8"})
+    monkeypatch.setattr(open_panel, "_ensure_panel_dock_shim", lambda d: None)
+    monkeypatch.setattr(open_panel, "_terminate_pid", terminate)
+    monkeypatch.setattr(open_panel.native, "chromium_owns_directory", lambda folder: folder in owners)
+    monkeypatch.setattr(open_panel.native, "probe", lambda *args, **kwargs: ("/test/Chromium", "1"))
+    monkeypatch.setattr(open_panel.macos_bundle, "ensure_panel_app", lambda binary, d: binary)
+    monkeypatch.setattr(subprocess, "Popen", launch)
+
+    open_panel.open_manager(port, tmp_path)
+
+    assert terminated == [7001]
+    assert len(launches) == 1
+    assert (tmp_path / "manager-version").read_text(encoding="utf-8") == "1.0.8"
+
+
+def test_panel_version_meta_and_api_header(tmp_path):
+    from fastapi.testclient import TestClient
+    from moltskin import __version__
+    from moltskin.services.core.main import app
+    from moltskin.services.core.web_templates import render_index_html
+
+    html = render_index_html()
+    assert f'<meta name="moltskin-version" content="v{__version__}">' in html
+    assert f'id="brandVer" data-no-i18n>v{__version__}</span>' in html
+
+    client = TestClient(app)
+    resp = client.get("/api/v1/health")
+    assert resp.status_code == 200
+    assert resp.headers.get("X-Moltskin-Version") == __version__

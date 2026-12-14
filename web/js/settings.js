@@ -463,7 +463,7 @@ function formatUpdateBytes(bytes) {
 
 function renderUpdateView(statusData, checkData) {
   if (statusData?.current_version) {
-    $("updCurVer").textContent = `v${statusData.current_version}`;
+    syncServerVersion(statusData.current_version);
   }
   const check = checkData || statusData?.last_check || null;
   const job = statusData?.job || null;

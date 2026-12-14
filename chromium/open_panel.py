@@ -129,9 +129,23 @@ def service_matches(port: int, data: Path) -> bool:
     return _probe_service_health(port, data) is not None
 
 
+def _close_manager_windows(port: int, data: Path) -> None:
+    """Terminate any running Control Panel Chromium window so the next open reloads cleanly."""
+    saved_port = data / "manager-port"
+    for prof_name in ("manager-desktop", "manager-browser"):
+        prof = data / prof_name
+        if prof.is_dir() and native.chromium_owns_directory(prof):
+            try:
+                pid_str = manager_pid(prof, port, saved_port)
+                if pid_str and pid_str.isdigit():
+                    _terminate_pid(int(pid_str), timeout_sec=4.0)
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def _restart_stale_version_service_if_idle(port: int, data: Path) -> None:
     """When the user upgrades Moltskin.app in place while an older daemon is resident,
-    restart the old daemon cleanly if no browser profiles are actively running."""
+    restart the old daemon and stale Control Panel window cleanly if no browser profiles are running."""
     current_ver = _current_app_version()
     if not current_ver:
         return
@@ -151,14 +165,15 @@ def _restart_stale_version_service_if_idle(port: int, data: Path) -> None:
         if resp.status == 200:
             payload = json.loads(resp.read(8192))
             stats = payload.get("data", payload) if isinstance(payload, dict) else {}
-            running_profiles = int(stats.get("running", 0) or 0)
+            running_profiles = int(stats.get("profiles_running", stats.get("running", 0)) or 0)
     except (OSError, ValueError, http.client.HTTPException):
         return
     finally:
         conn.close()
     if running_profiles > 0:
         return
-    # Stop the idle outdated daemon so ensure_service launches the updated version.
+    # Stop the idle outdated daemon and close any stale Control Panel window so
+    # ensure_service/open_manager launch the updated version and reload fresh UI assets.
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     try:
         token = (data / "api.token").read_text(encoding="utf-8").strip()
@@ -168,6 +183,7 @@ def _restart_stale_version_service_if_idle(port: int, data: Path) -> None:
         pass
     finally:
         conn.close()
+    _close_manager_windows(port, data)
     pid_file = data / "daemon.pid"
     if pid_file.is_file():
         try:
@@ -351,6 +367,8 @@ def open_manager(port: int, data: Path) -> None:
         with _exclusive_lock(lock):
             ensure_service(port, data, log)
             saved_port = data / "manager-port"
+            saved_version = data / "manager-version"
+            current_ver = _current_app_version()
             app_switch = f"--app=http://127.0.0.1:{port}/#/windows"
             profile = data / "manager-desktop"
             previous = data / "manager-browser"
@@ -365,6 +383,17 @@ def open_manager(port: int, data: Path) -> None:
             profile.mkdir(mode=0o700, exist_ok=True)
             _ensure_panel_preferences(profile)
             pid = manager_pid(profile, port, saved_port)
+            if pid and current_ver and saved_version.is_file():
+                try:
+                    panel_ver = saved_version.read_text(encoding="utf-8").strip()
+                except OSError:
+                    panel_ver = ""
+                if panel_ver and panel_ver != current_ver:
+                    health = _probe_service_health(port, data)
+                    live_ver = str((health or {}).get("version") or "").strip()
+                    if live_ver == current_ver:
+                        _close_manager_windows(port, data)
+                        pid = manager_pid(profile, port, saved_port)
             if pid and sys.platform == "win32":
                 from moltskin._platforms.windows import bring_process_to_front
 
@@ -400,6 +429,8 @@ def open_manager(port: int, data: Path) -> None:
                 if sys.platform == "darwin" and not busy_panel:
                     panel_binary = macos_bundle.ensure_panel_app(panel_binary, data)
             saved_port.write_text(str(port), encoding="utf-8")
+            if current_ver:
+                saved_version.write_text(current_ver, encoding="utf-8")
             panel_url = f"http://127.0.0.1:{port}/#/windows"
             args = [str(panel_binary), f"--user-data-dir={profile}", f"--moltskin-panel-port={port}",
                     "--no-first-run", "--no-default-browser-check", "--window-size=1680,980", f"--app={panel_url}"]
@@ -549,8 +580,8 @@ def service_status(port: int, data: Path) -> dict:
             stats = payload.get("data", payload) if isinstance(payload, dict) else {}
             return {
                 "online": True,
-                "running_profiles": int(stats.get("running", 0) or 0),
-                "total_profiles": int(stats.get("profiles", 0) or 0),
+                "running_profiles": int(stats.get("profiles_running", stats.get("running", 0)) or 0),
+                "total_profiles": int(stats.get("profiles_total", stats.get("profiles", 0)) or 0),
                 "panel_open": panel_open,
                 "background_resident": bg_resident,
                 "port": port,
@@ -601,16 +632,7 @@ def quit_manager(port: int, data: Path) -> None:
         finally:
             conn.close()
 
-    saved_port = data / "manager-port"
-    for prof_name in ("manager-desktop", "manager-browser"):
-        prof = data / prof_name
-        if prof.is_dir() and native.chromium_owns_directory(prof):
-            try:
-                pid_str = manager_pid(prof, port, saved_port)
-                if pid_str and pid_str.isdigit():
-                    _terminate_pid(int(pid_str), timeout_sec=4.0)
-            except Exception:  # noqa: BLE001
-                pass
+    _close_manager_windows(port, data)
 
     pid_file = data / "daemon.pid"
     if pid_file.is_file():

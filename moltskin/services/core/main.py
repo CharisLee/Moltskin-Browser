@@ -288,6 +288,8 @@ async def auth_middleware(request: Request, call_next):
     response.headers.setdefault("Referrer-Policy", "no-referrer")
     if path == "/" or path.startswith("/api/v1"):
         response.headers.setdefault("Cache-Control", "no-store")
+    if path.startswith("/api/v1"):
+        response.headers.setdefault("X-Moltskin-Version", __version__)
     return response
 
 

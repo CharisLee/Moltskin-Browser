@@ -1,6 +1,40 @@
 const TOKEN = document.querySelector('meta[name="moltskin-token"]')?.content || "";
+const PAGE_VERSION = (
+  document.querySelector('meta[name="moltskin-version"]')?.content ||
+  document.getElementById("brandVer")?.textContent ||
+  ""
+).trim().replace(/^v/i, "");
 window.__MOLTSKIN_API_TOKEN__ = TOKEN;
 const $ = (id) => document.getElementById(id);
+
+let _pendingVersionReload = null;
+function syncServerVersion(rawVer) {
+  const serverVer = String(rawVer || "").trim().replace(/^v/i, "");
+  if (!serverVer) return;
+  const label = "v" + serverVer;
+  const brandEl = $("brandVer");
+  if (brandEl && brandEl.textContent !== label) brandEl.textContent = label;
+  const updEl = $("updCurVer");
+  if (updEl && updEl.textContent !== label) updEl.textContent = label;
+  if (!PAGE_VERSION || serverVer === PAGE_VERSION) return;
+  try {
+    if (sessionStorage.getItem("moltskin.reloadedForVer") === serverVer) return;
+  } catch (_) { /* ignore */ }
+  const tryReload = () => {
+    if (document.querySelector("dialog[open]")) return false;
+    try { sessionStorage.setItem("moltskin.reloadedForVer", serverVer); } catch (_) { /* ignore */ }
+    window.location.reload();
+    return true;
+  };
+  if (!tryReload() && !_pendingVersionReload) {
+    _pendingVersionReload = setInterval(() => {
+      if (tryReload()) {
+        clearInterval(_pendingVersionReload);
+        _pendingVersionReload = null;
+      }
+    }, 1500);
+  }
+}
 
 $("skipContent").onclick = (event) => {
   event.preventDefault();
@@ -296,6 +330,7 @@ async function api(path, options = {}) {
       ...(options.headers || {}),
     },
   });
+  syncServerVersion(res.headers?.get?.("X-Moltskin-Version"));
   let body = null;
   try { body = await res.json(); } catch (_) { /* 空响应 */ }
   if (!res.ok || (body && body.error)) {
