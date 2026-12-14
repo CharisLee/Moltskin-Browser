@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.0.8 — 2026-12-14
+
+### Sales & Lead Discovery Polish, BrowserScan 100% WebGL Timing Parity (`38/38` Kernel), IP Auto-Locale Hardening & Native macOS Instant Window Quit
+
+> **Community Thanks**: Sincere thanks to **[@jayck88](https://github.com/jayck88)** (Issues #14 & #15) and **[@home16668](https://github.com/home16668)** (Issue #6) for persistent real-machine testing, blunt feedback, and actionable diagnostics on macOS ARM64 & Docker.
+
+- **Sales & Lead Discovery Workspace Overhaul (`sales-comments.js`, `ws-sales.js`, `sales_ops/`)**:
+  - **Refined Lead Discovery & Leads Table UI**: Replaced demo-style status dots with mature cards/tables and the unified blue breathing scan indicator, dropped redundant placeholder letter avatars in the Leads Table, and added **one-click username copy** per lead.
+  - **Streamlined Task Switcher & Failure Diagnostics**: Added hover `×` task deletion on the top task bar, removed redundant trailing `+` and historical retry/paused badges, preserved failure-scene preview snapshots for windows requiring login/attention, and fixed clicking "Open Window to Log In" (`打开窗口登录`) so running fingerprint windows are focused directly to the foreground instead of raising a `该环境正在运行` error.
+  - **End-to-End Multi-Window Buyer Discovery → Leads Table**: Connected live multi-window AI post & comment discovery seamlessly with the unified customer table for real-time buyer qualification and evidence archiving.
+- **BrowserScan 100% WebGL Parity & `38/38` Kernel Upgrade (`0005` + `0001` + `0002`, Issue #15 & Issue #6)**:
+  - **WebGL GPU-IPC Timing Side-Channel & `Int32Array` Fix (`0005`)**: `kUnmaskedRendererWebgl` / `kUnmaskedVendorWebgl` now execute the real `ContextGL()->GetString(...)` IPC round-trip before returning the spoofed string (eliminating the 56×–107× timing anomaly), `MAX_VIEWPORT_DIMS` returns a native `DOMInt32Array` (`Int32Array`) instead of a JS `Array` (restoring bit-exact `WebGL Report` hash parity), and WebGL2/extension-gated enums are strictly guarded behind `IsWebGL2()` / `ExtensionEnabled(...)`. Live-verified **100% green** on BrowserScan for Apple M3 & Apple M5 presets.
+  - **Native macOS Instant Quit on Last Window Close (`0001` + `0002`, 38th capability `moltskin-quit-on-last-window-close`, Issue #6)**: Added `MoltskinQuitOnLastWindowObserver` inside macOS `AppController` (`GlobalBrowserCollection::OnBrowserClosed`) so closing the last profile window via red `×` or `Cmd+W` terminates Chromium natively in `105–206 ms` (with immediate Dock icon removal, panel status sync, and preserved local cookies), while yellow-button minimize, multi-window partial close, and opt-out (`quit_on_last_window_close = false`) stay alive cleanly. Fixed `open_panel.py` to auto-restart idle outdated-version daemons on in-place app upgrades and verify real CoreGraphics windows.
+- **IP-Driven Auto-Language & Auto-Timezone Hardening (Issue #14 — Python, JS SDK & UI)**:
+  - Removed all random New York / Tokyo / London fallback pools from both Python (`chromium_presets.py`) and JS SDK (`packages/js/src/presets.mjs`); presets without bound proxy geo now cleanly default to `"自动按 IP 匹配"` (`"" / ""`) and dynamically align to the real proxy or direct/VPN exit IP.
+  - Fixed `cached_direct_ip()` status-key matching, added `geoip.timezone_for_country()` fallback, tightened launch-time direct-IP cache freshness to `15 s` for faster VPN node switching, fixed the mid-launch `409 PROFILE_CHANGED` race when launching an unchecked proxy for the first time, fixed partial manual overrides (e.g., pinned language + auto timezone) so the auto field never leaks host timezone, added dynamic `<option>` insertion for non-top-16 IANA timezones in `align-proxy`, and unified empty detail labels to `"自动按 IP 匹配"`.
+- **Desktop Visual Polish (`0002` + `web/logo-panel.png`)**:
+  - Centered the browser toolbar profile badge pill horizontally with symmetric padding and fixed inactive-window label contrast via `OnThemeChanged()`.
+  - Upgraded the macOS Control Panel Dock icon (`web/logo-panel.png`) to a clean Studio Emerald Apple HIG squircle with centered chameleon mark.
+
 ## 1.0.7 — 2026-12-13
 
 ### Fingerprint Coherence & `37/37` Kernel Stealth, Performance & Auto Dual-Mode Speedups, Team Sync Integrity & Community Contributions

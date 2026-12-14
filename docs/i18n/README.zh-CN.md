@@ -9,7 +9,7 @@
 <p>
   <a href="https://pypi.org/project/moltskin/"><img src="https://img.shields.io/pypi/v/moltskin?style=flat-square&color=16a34a&label=PyPI" alt="PyPI moltskin"></a>
   <a href="https://github.com/yushui2022/Moltskin-Browser/actions/workflows/ci.yml"><img src="https://github.com/yushui2022/Moltskin-Browser/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.7"><img src="https://img.shields.io/badge/版本-v1.0.7-2563eb?style=flat-square" alt="v1.0.7"></a>
+  <a href="https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.8"><img src="https://img.shields.io/badge/版本-v1.0.8-2563eb?style=flat-square" alt="v1.0.8"></a>
   <img src="https://img.shields.io/badge/内核-Chromium_159.0.8154.59_(10_Orthogonal_C%2B%2B_Patches)-0f172a?style=flat-square" alt="Chromium 159.0.8154.59">
   <img src="https://img.shields.io/badge/运行平台-macOS_arm64_%7C_Windows_x64_%7C_Linux_x86__64-475569?style=flat-square" alt="运行平台">
   <a href="../../LICENSE"><img src="https://img.shields.io/badge/开源协议-MIT-16a34a?style=flat-square" alt="MIT"></a>
@@ -67,18 +67,18 @@
 
 > 如果需要可视化多账号管理、代理池与内置 AI 中控，请直接下载下方桌面安装包。
 
-## 下载中心（`v1.0.7`）
+## 下载中心（`v1.0.8`）
 
-桌面安装包默认内置 Chromium `159.0.8154.59` 内核，开箱即用；**macOS Apple Silicon (`arm64`)** 已升级至 [`v1.0.7`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.7)（`37/37` 项原生 C++ 能力），Windows 与 Linux 在 `v1.0.7` 出包前分别保留 [`v1.0.6`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.6) 与 [`v1.0.4`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.4) 直链。
+桌面安装包默认内置 Chromium `159.0.8154.59` 内核，开箱即用；**macOS Apple Silicon (`arm64`)** 已升级至 [`v1.0.8`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.8)（`38/38` 项原生 C++ 能力），Windows 与 Linux 在 `v1.0.8` 出包前分别保留 [`v1.0.6`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.6) 与 [`v1.0.4`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.4) 直链。
 
-### 桌面客户端（`v1.0.7` · 内置 Chromium `159.0.8154.59`）
+### 桌面客户端（`v1.0.8` · 内置 Chromium `159.0.8154.59`）
 
 | 平台 | 安装形态 | 直链下载 | 说明与校验 |
 | :--- | :--- | :--- | :--- |
-| **macOS (`arm64`)** | Apple Silicon `.dmg`（`v1.0.7`） | [`Moltskin-1.0.7-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.7/Moltskin-1.0.7-macOS-arm64.dmg) | Developer ID 签名 + Apple 公证（`37/37` C++ 能力） · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.7/Moltskin-1.0.7-macOS-arm64.dmg.sha256) |
-| **Windows (`x64`)** | 安装向导 `.exe`（`v1.0.6`） | [`Moltskin-1.0.6-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.6/Moltskin-1.0.6-Setup-x64.exe) | Windows 10/11 Inno Setup 6 安装包（`v1.0.7` 待 Windows 端出包） · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.6/SHA256SUMS.txt) |
-| **Windows (`x64`)** | 免安装便携 `.zip`（`v1.0.6`） | [`Moltskin-1.0.6-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.6/Moltskin-1.0.6-Windows-x64.zip) | 解压至无空格英文目录运行 `Moltskin.exe`（`v1.0.7` 待 Windows 端出包） · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.6/SHA256SUMS.txt) |
-| **Linux (`x86_64`)** | Ubuntu / Debian `.deb`（`v1.0.4`） | [`Moltskin-1.0.4-Linux-x64.deb`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.4/Moltskin-1.0.4-Linux-x64.deb) (`175 MB`) | 内置 Python 3.12 + Chromium `159` + AppArmor 沙盒规则（`v1.0.7` 待 Linux 端出包） · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.4/SHA256SUMS-linux.txt) |
+| **macOS (`arm64`)** | Apple Silicon `.dmg`（`v1.0.8`） | [`Moltskin-1.0.8-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/Moltskin-1.0.8-macOS-arm64.dmg) | Developer ID 签名 + Apple 公证（`38/38` C++ 能力） · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/Moltskin-1.0.8-macOS-arm64.dmg.sha256) |
+| **Windows (`x64`)** | 安装向导 `.exe`（`v1.0.6`） | [`Moltskin-1.0.6-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.6/Moltskin-1.0.6-Setup-x64.exe) | Windows 10/11 Inno Setup 6 安装包（`v1.0.8` 待 Windows 端出包） · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.6/SHA256SUMS.txt) |
+| **Windows (`x64`)** | 免安装便携 `.zip`（`v1.0.6`） | [`Moltskin-1.0.6-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.6/Moltskin-1.0.6-Windows-x64.zip) | 解压至无空格英文目录运行 `Moltskin.exe`（`v1.0.8` 待 Windows 端出包） · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.6/SHA256SUMS.txt) |
+| **Linux (`x86_64`)** | Ubuntu / Debian `.deb`（`v1.0.4`） | [`Moltskin-1.0.4-Linux-x64.deb`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.4/Moltskin-1.0.4-Linux-x64.deb) (`175 MB`) | 内置 Python 3.12 + Chromium `159` + AppArmor 沙盒规则（`v1.0.8` 待 Linux 端出包） · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.4/SHA256SUMS-linux.txt) |
 | **Linux (`x86_64`)** | 免安装便携 `.tar.gz`（`v1.0.4`） | [`Moltskin-1.0.4-Linux-x64.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.4/Moltskin-1.0.4-Linux-x64.tar.gz) (`249 MB`) | 解压后运行 `./moltskin` · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.4/SHA256SUMS-linux.txt) |
 
 ### 独立 Chromium 内核（[`chromium-kernels`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/chromium-kernels)）
@@ -95,7 +95,7 @@
 
 | 平台 | 当前发布状态 | 内核与分发形态 | 当前验证范围 |
 | :--- | :--- | :--- | :--- |
-| **macOS (`arm64`)** | **Beta（`v1.0.7`）** | 主力 10 组补丁 Chromium `159`（`158`/`156` 归档）· Developer ID 签名与 Apple 公证 `.dmg` | 本机真机编译 + `37/37` C++ 能力探针 + `rebrowser-bot-detector` 16/16 + `scripts/verify_moltskin.py` + 原生 CI 已随 [v1.0.7](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.7) 发布 |
+| **macOS (`arm64`)** | **Beta（`v1.0.8`）** | 主力 10 组补丁 Chromium `159`（`158`/`156` 归档）· Developer ID 签名与 Apple 公证 `.dmg` | 本机真机编译 + `38/38` C++ 能力探针 + BrowserScan 100% + `rebrowser-bot-detector` 16/16 + `scripts/verify_moltskin.py` + 原生 CI 已随 [v1.0.8](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.8) 发布 |
 | **Windows (`x64`)** | **Beta（`v1.0.6`）** | 主力 10 组补丁 Chromium `159`（`158`/`156` 归档）· Inno Setup `.exe` 与便携 `.zip`（未签名，已备好 Azure Trusted Signing 钩子） | Windows `159` 真机安装包已随 [`v1.0.6`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.6) 发布（附 `SHA256SUMS.txt`） |
 | **Linux (`x86_64`)** | **Beta（`v1.0.4`）** | 主力 10 组补丁 Chromium `159.0.8154.59` · Ubuntu/Debian `.deb` 与免安装 `.tar.gz`（亦支持通过 `chromium/build_linux.py` 源码编译） | Ubuntu 24.04 x86_64 真机编译 + `31/31` C++ 能力探针 + 真实桌面与 Xvfb 验收已随 [`v1.0.4`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.4) 发布（附 `SHA256SUMS-linux.txt`） |
 
@@ -348,8 +348,8 @@ with MoltskinClient() as client:
 
 ## 快速开始
 
-### 方式一：macOS Apple Silicon `.dmg`（`v1.0.7`，Developer ID 签名与 Apple 公证）
-1. 从 [GitHub Releases](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.7) 下载 [`Moltskin-1.0.7-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.7/Moltskin-1.0.7-macOS-arm64.dmg)（同页附带 `.sha256`）。
+### 方式一：macOS Apple Silicon `.dmg`（`v1.0.8`，Developer ID 签名与 Apple 公证）
+1. 从 [GitHub Releases](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.8) 下载 [`Moltskin-1.0.8-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/Moltskin-1.0.8-macOS-arm64.dmg)（同页附带 `.sha256`）。
 2. 打开镜像，将 **`Moltskin`** 拖入 **`Applications`**。
 3. 在「应用程序」中启动 **`Moltskin`**（可在「设置 → 外观与语言」切换 20 种界面语言）。
 
