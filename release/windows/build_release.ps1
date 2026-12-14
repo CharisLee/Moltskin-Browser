@@ -18,6 +18,8 @@ param(
 
     [string]$Version = "",
     [string]$OutputRoot = "",
+    [string]$IconPath = "",
+    [string]$ExtensionBundleDir = "",
     [switch]$SkipInstaller,
 
     # Optional Authenticode signing (none | azure | pfx | thumbprint)
@@ -80,9 +82,26 @@ New-Item -ItemType Directory -Force -Path $BuildTmp | Out-Null
 $ResFile = Join-Path $BuildTmp "launcher.res"
 $LauncherExe = Join-Path $BuildTmp "Moltskin.exe"
 
+if ([string]::IsNullOrWhiteSpace($ExtensionBundleDir) -and $env:MOLTSKIN_EXTENSION_BUNDLE_DIR) {
+    $ExtensionBundleDir = $env:MOLTSKIN_EXTENSION_BUNDLE_DIR
+}
+if ([string]::IsNullOrWhiteSpace($IconPath) -and $env:MOLTSKIN_WINDOWS_ICO) {
+    $IconPath = $env:MOLTSKIN_WINDOWS_ICO
+}
+if ([string]::IsNullOrWhiteSpace($IconPath) -and -not [string]::IsNullOrWhiteSpace($ExtensionBundleDir)) {
+    $ProIco = Join-Path $ExtensionBundleDir "assets\moltskin-pro.ico"
+    if (Test-Path $ProIco) { $IconPath = $ProIco }
+}
+
 Push-Location $WinDir
 try {
-    & rc.exe /nologo /fo $ResFile "launcher.rc"
+    $RcArgs = @("/nologo", "/fo", $ResFile)
+    if (-not [string]::IsNullOrWhiteSpace($IconPath) -and (Test-Path $IconPath)) {
+        $ResolvedIco = (Resolve-Path $IconPath).Path.Replace('\', '\\')
+        $RcArgs += "/DMOLTSKIN_ICON_FILE=`"$ResolvedIco`""
+    }
+    $RcArgs += "launcher.rc"
+    & rc.exe @RcArgs
     if ($LASTEXITCODE -ne 0) { throw "rc.exe failed (run from a VS 2022 x64 Developer PowerShell)" }
 
     & cl.exe /nologo /O2 /EHsc /MT /DUNICODE /D_UNICODE /Fo"$BuildTmp\" "launcher.cpp" $ResFile /Fe:$LauncherExe /link /SUBSYSTEM:WINDOWS user32.lib
@@ -104,6 +123,14 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "windows_bundle.py failed" }
     & python "scripts\verify_panel_assets.py" (Join-Path $BundleDir "web")
     if ($LASTEXITCODE -ne 0) { throw "Panel asset verification failed" }
+    if (-not [string]::IsNullOrWhiteSpace($ExtensionBundleDir) -and (Test-Path $ExtensionBundleDir)) {
+        $ExtDest = Join-Path $BundleDir "extensions"
+        New-Item -ItemType Directory -Force -Path $ExtDest | Out-Null
+        Copy-Item -Recurse -Force (Join-Path $ExtensionBundleDir "*") $ExtDest
+    }
+    if (-not [string]::IsNullOrWhiteSpace($IconPath) -and (Test-Path $IconPath)) {
+        Copy-Item -Force $IconPath (Join-Path $BundleDir "moltskin.ico")
+    }
 } finally {
     Pop-Location
 }

@@ -122,7 +122,18 @@ DMG_BG_PNG="$WORK_DIR/dmg-background.png"
 # 5. Build Moltskin.app icon & Info.plist
 ICONSET="$WORK_DIR/App.iconset"
 mkdir -p "$ICONSET"
-PANEL_LOGO="$ROOT/web/logo-panel.png"
+PANEL_LOGO="${MOLTSKIN_PANEL_LOGO:-}"
+if [[ -z "$PANEL_LOGO" && -n "${MOLTSKIN_EXTENSION_BUNDLE_DIR:-}" ]]; then
+  for cand in \
+    "$MOLTSKIN_EXTENSION_BUNDLE_DIR/assets/logo-panel-pro.png" \
+    "$MOLTSKIN_EXTENSION_BUNDLE_DIR"/*/assets/logo-panel-pro.png; do
+    if [[ -f "$cand" ]]; then
+      PANEL_LOGO="$cand"
+      break
+    fi
+  done
+fi
+[[ -n "$PANEL_LOGO" && -f "$PANEL_LOGO" ]] || PANEL_LOGO="$ROOT/web/logo-panel.png"
 [[ -f "$PANEL_LOGO" ]] || PANEL_LOGO="$ROOT/web/logo.png"
 for sz in 16 32 128 256 512; do
   /usr/bin/sips -z "$sz" "$sz" "$PANEL_LOGO" --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null 2>&1

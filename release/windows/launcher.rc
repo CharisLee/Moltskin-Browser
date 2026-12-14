@@ -1,6 +1,10 @@
 #include <winver.h>
 
-1 ICON "moltskin.ico"
+#ifndef MOLTSKIN_ICON_FILE
+#define MOLTSKIN_ICON_FILE "moltskin.ico"
+#endif
+
+1 ICON MOLTSKIN_ICON_FILE
 1 24 "launcher.manifest"
 
 VS_VERSION_INFO VERSIONINFO
