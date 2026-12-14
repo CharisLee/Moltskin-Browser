@@ -432,10 +432,21 @@ async function openModulePicker(ids) {
   if (!res) return;
   const chosen = Array.isArray(res.values) ? res.values : [];
   try {
-    await api("/profiles/batch", {
-      method: "POST",
-      body: JSON.stringify({ action: "module", ids, modules: chosen, module: chosen.join(",") }),
-    });
+    const groups = new Map();
+    for (const id of ids) {
+      const prof = state.profiles.find((p) => p.id === id);
+      const hidden = prof && typeof hiddenProfileModulesOf === "function" ? hiddenProfileModulesOf(prof) : [];
+      const merged = [...chosen, ...hidden.filter((k) => !chosen.includes(k))];
+      const key = merged.join(",");
+      if (!groups.has(key)) groups.set(key, { ids: [], modules: merged });
+      groups.get(key).ids.push(id);
+    }
+    for (const grp of groups.values()) {
+      await api("/profiles/batch", {
+        method: "POST",
+        body: JSON.stringify({ action: "module", ids: grp.ids, modules: grp.modules, module: grp.modules.join(",") }),
+      });
+    }
     toast(chosen.length ? `已设为「${moduleLabelsText(chosen)}」` : "已清除所属模块");
     await refresh({ silent: true });
   } catch (err) { toast(err.message, true); }

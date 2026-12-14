@@ -1037,6 +1037,11 @@ $("confirmProfile").onclick = async () => {
   }
   if (Array.from(name).length > 120) return reportNameError("窗口名称最多 120 个字符");
   const selectedModules = readModuleCheckboxes("fModule");
+  const editingProfile = state.editingId ? state.profiles.find((x) => x.id === state.editingId) : null;
+  const hiddenModules = editingProfile && typeof hiddenProfileModulesOf === "function"
+    ? hiddenProfileModulesOf(editingProfile)
+    : [];
+  const finalModules = [...selectedModules, ...hiddenModules.filter((k) => !selectedModules.includes(k))];
   if (!validateProxyChoice("f") || !validatePrivacyChoices("f") || !updatePlatformPreviewActions("f", true) || !validateUserAgent("f", true)) return;
   flushActiveSocialCredDraft();
   const selPlats = getSelectedSocialPlatformList();
@@ -1047,8 +1052,8 @@ $("confirmProfile").onclick = async () => {
     startup_page: $("fStartupPage").value,
     startup_urls: $("fStartupPage").value === "custom" ? parseStartupUrlsInput("f") : [],
     block_images: $("fBlockImages").checked,
-    module: selectedModules.join(","),
-    modules: selectedModules,
+    module: finalModules.join(","),
+    modules: finalModules,
     headless: $("fHeadless").value === "1",
     badge_text: ($("fBadgeText")?.value || "").trim(),
     badge_color: $("fBadgeColor")?.value || "",

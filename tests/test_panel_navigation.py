@@ -1427,3 +1427,33 @@ def test_live_monitor_effect_is_separate_from_preview_and_input(panel):
     expect(panel.locator("#liveStage > .ai-fluid-aura-canvas")).to_have_css("pointer-events", "none")
     assert panel.evaluate("document.getElementById('liveViewCanvas').toDataURL() === originalPreview")
     assert panel.evaluate("sentEvents") == []
+
+
+def test_open_core_hides_extension_modules_in_table_import_and_preserves_them_on_edit(panel):
+    panel.wait_for_function("!state.loading && !dashboardLoading")
+    created_id = panel.evaluate("""async () => {
+      const res = await api("/profiles", {
+        method: "POST",
+        body: JSON.stringify({ name: "SharedDB-Window", modules: ["social", "sales"], headless: true }),
+      });
+      await refresh({ silent: true });
+      return res.id;
+    }""")
+
+    # Table Import dropdown must not show unloaded extension modules like 'sales'
+    panel.evaluate("() => window.openTableImportModal()")
+    ti_values = panel.eval_on_selector_all("#tiDefaultModule option", "els => els.map(e => e.value)")
+    assert "sales" not in ti_values
+    assert set(ti_values) == {"", "social", "ai_web", "ecommerce", "scraper"}
+    panel.keyboard.press("Escape")
+
+    # Editing a shared-DB profile in Open-Core must preserve its hidden extension module tags
+    panel.evaluate("(id) => openProfileModal(id)", created_id)
+    expect(panel.locator("#profileMask")).to_be_visible()
+    panel.fill("#fRemark", "edited in open-core")
+    panel.click("#confirmProfile")
+    expect(panel.locator("#profileMask")).not_to_be_visible()
+
+    updated = panel.evaluate("(id) => api('/profiles/' + id)", created_id)
+    assert updated["remark"] == "edited in open-core"
+    assert set(updated["modules"]) == {"social", "sales"}

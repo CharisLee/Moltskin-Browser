@@ -79,6 +79,7 @@ from .agent_tools_schema import (  # noqa: F401
     _MAX_SNAPSHOT_WINDOWS,
     _SNAPSHOT_READ_PARAMETERS,
     AGENT_TOOLS,
+    get_active_agent_tools,
     READ_ONLY_TOOLS,
 )
 from .agent_usage import (  # noqa: F401
@@ -479,7 +480,7 @@ def _build_anthropic_request_payload(messages: list[dict[str, Any]], model: str)
                 conv.append({"role": "user", "content": [tr_block]})
 
     anth_tools = []
-    for t in AGENT_TOOLS:
+    for t in get_active_agent_tools():
         fn = t.get("function") or {}
         anth_tools.append(
             {
@@ -636,7 +637,7 @@ def stream_deepseek_completion(
     payload: dict[str, Any] = {
         "model": eff_model,
         "messages": messages,
-        "tools": AGENT_TOOLS,
+        "tools": get_active_agent_tools(),
         "stream": True,
     }
     if target["provider"] in ("deepseek", "openai", "openrouter", "qwen", "moonshot", "gemini"):

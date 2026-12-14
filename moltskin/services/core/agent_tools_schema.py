@@ -195,7 +195,7 @@ AGENT_TOOLS: list[dict[str, Any]] = [
                     "name": {"type": "string", "description": "新窗口名称，例如 亚马逊采集-新窗"},
                     "module": {
                         "type": "string",
-                        "enum": ["scraper", "social", "ai_web", "ecommerce", "sales"],
+                        "enum": ["scraper", "social", "ai_web", "ecommerce"],
                         "description": "所属模块，默认 scraper（数据采集）",
                     },
                     "startup_url": {"type": "string", "description": "可选：窗口启动页网址"},
@@ -733,4 +733,34 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         },
     },
 ]
+
+
+def get_active_agent_tools() -> list[dict[str, Any]]:
+    """Return AGENT_TOOLS with any loaded extension profile module keys merged into create_profile."""
+    from . import extensions_loader
+
+    extra_mods: list[str] = []
+    for ext in extensions_loader.discover_extensions():
+        for mod in ext.profile_modules:
+            key = str(mod.get("key") or "").strip().lower()
+            if key and key not in extra_mods:
+                extra_mods.append(key)
+    if not extra_mods:
+        return AGENT_TOOLS
+
+    tools: list[dict[str, Any]] = []
+    for item in AGENT_TOOLS:
+        fn = item.get("function") or {}
+        if fn.get("name") == "create_profile":
+            params = dict(fn.get("parameters") or {})
+            props = dict(params.get("properties") or {})
+            mod_prop = dict(props.get("module") or {})
+            base_enum = list(mod_prop.get("enum") or [])
+            mod_prop["enum"] = base_enum + [k for k in extra_mods if k not in base_enum]
+            props["module"] = mod_prop
+            params["properties"] = props
+            tools.append({**item, "function": {**fn, "parameters": params}})
+        else:
+            tools.append(item)
+    return tools
 

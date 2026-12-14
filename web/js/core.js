@@ -112,6 +112,21 @@ function profileModulesOf(p) {
   const set = new Set(raw.map((x) => String(x || "").trim().toLowerCase()).filter(Boolean));
   return MODULES.map((m) => m.key).filter((k) => set.has(k));
 }
+function hiddenProfileModulesOf(p) {
+  if (!p) return [];
+  const raw = Array.isArray(p.modules) ? p.modules : String(p.module || "").split(",");
+  const known = new Set(MODULES.map((m) => m.key));
+  const seen = new Set();
+  const hidden = [];
+  for (const item of raw) {
+    const key = String(item || "").trim().toLowerCase();
+    if (key && !known.has(key) && !seen.has(key)) {
+      seen.add(key);
+      hidden.push(key);
+    }
+  }
+  return hidden;
+}
 function moduleLabelsText(input) {
   const keys = Array.isArray(input)
     ? input

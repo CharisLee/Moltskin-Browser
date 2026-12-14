@@ -61,6 +61,16 @@
     return payload?.data ?? payload;
   }
 
+  function _populateModuleSelect() {
+    const sel = $("tiDefaultModule");
+    if (!sel) return;
+    const prev = sel.value;
+    const mods = Array.isArray(typeof MODULES !== "undefined" ? MODULES : null) ? MODULES : [];
+    sel.innerHTML = `<option value="">不指定（按表格列）</option>` +
+      mods.map((m) => `<option value="${esc(m.key)}">${esc(m.label || m.key)}</option>`).join("");
+    if (prev && mods.some((m) => m.key === prev)) sel.value = prev;
+  }
+
   function _populateGroupSelect() {
     const sel = $("tiDefaultGroup");
     if (!sel) return;
@@ -491,6 +501,7 @@
     if ($("tiReuseProxy")) $("tiReuseProxy").checked = true;
     if ($("tiSyncVault")) $("tiSyncVault").checked = true;
     if ($("tiRandFp")) $("tiRandFp").checked = true;
+    _populateModuleSelect();
     if ($("tiDefaultModule")) {
       const defMod = typeof defaultNewWindowModule === "function" ? defaultNewWindowModule() : "";
       $("tiDefaultModule").value = defMod || "";

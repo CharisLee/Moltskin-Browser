@@ -9,7 +9,7 @@ import re
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
 
-from moltskin.services.core import extensions_loader, web_templates
+from moltskin.services.core import agent_tools_schema, extensions_loader, web_templates
 from moltskin.services.core.main import app
 
 
@@ -24,8 +24,12 @@ def test_core_runs_cleanly_with_extensions_disabled(data_dir: Path, monkeypatch)
         assert "@extensions" not in html
         assert 'data-ws-group="sales"' not in html
         assert 'id="page-sales-outreach"' not in html
+        assert '<option value="sales">' not in html
         assert "/ext/sales_pro/" not in html
         assert client.get("/ext/sales_pro/styles/sales.css").status_code == 404
+
+    cp_tool = next(t for t in agent_tools_schema.get_active_agent_tools() if t["function"]["name"] == "create_profile")
+    assert "sales" not in cp_tool["function"]["parameters"]["properties"]["module"]["enum"]
 
 
 def test_directory_extension_discovery_slots_and_static_routes(data_dir: Path, tmp_path: Path, monkeypatch):
@@ -99,6 +103,9 @@ def register():
         manifest = json.loads(meta_match.group(1).replace("&quot;", '"'))
         assert manifest[0]["id"] == "demo_ext"
         assert manifest[0]["workspace_modes"][0]["key"] == "demo"
+
+        cp_tool = next(t for t in agent_tools_schema.get_active_agent_tools() if t["function"]["name"] == "create_profile")
+        assert "demo" in cp_tool["function"]["parameters"]["properties"]["module"]["enum"]
 
         with TestClient(app) as client:
             css = client.get("/ext/demo_ext/styles/demo.css")
