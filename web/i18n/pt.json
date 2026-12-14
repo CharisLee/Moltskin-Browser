@@ -4436,7 +4436,6 @@
     "设置分区快速定位": "Settings section quick navigation",
     "鉴权兼容接口（推荐 · 始终可用）": "Authenticated Compat Endpoint (Recommended · Always On)",
     "支持 Excel (.xlsx)、CSV、JSON 及 AdsPower 文本导出 (.txt) 一键迁移": "Suporta migração em 1 clique de Excel (.xlsx), CSV, JSON e texto AdsPower (.txt)",
-    "单次最多 500 行；自动识别比特浏览器 / AdsPower 导出的表格、JSON 与 key=value 文本、代理、2FA、系统指纹与大体积 Cookie": "Até 500 linhas por lote; detecta automaticamente planilhas, JSON e texto key=value do BitBrowser / AdsPower, proxies, 2FA, SO e cookies grandes",
     "点击或拖拽上传 Excel、CSV、TXT 或 JSON 文件": "Clique ou arraste para enviar arquivo Excel, CSV, TXT ou JSON",
     "点击选择或将 .xlsx / .csv / .txt / .json 文件拖到此处": "Clique para selecionar ou arraste um arquivo .xlsx / .csv / .txt / .json aqui",
     "兼容比特浏览器 / AdsPower 导出的 Excel、CSV、JSON 与 AdsPower 文本 (.txt)，自动识别编码与字段，最大 20 MB": "Compatível com Excel, CSV, JSON do BitBrowser / AdsPower e texto AdsPower (.txt), com detecção automática de codificação e campos (máx. 20 MB)",
@@ -5278,7 +5277,8 @@
     "极速操控：AI 毫秒级直达点击与输入，无拟人延迟，速度最快": "IA Rápida: cliques e digitação diretos em milissegundos, sem atrasos simulados",
     "生物特征：全程强制拟人贝塞尔轨迹与真人击键节奏，更稳更抗风控": "Biométrico: sempre usa curvas de Bézier no mouse e ritmo humano de digitação para máxima estabilidade",
     "直连模式自动探测出口 IP": "Detectar IP de saída automaticamente no modo direto",
-    "关闭后直连窗口跳过外网出口探测并停止面板定时查询，秒开窗口且不向 ipinfo 暴露出口 IP": "Quando desativado, perfis diretos pulam a sondagem externa de IP ao iniciar e interrompem consultas periódicas ao ipinfo"
+    "关闭后直连窗口跳过外网出口探测并停止面板定时查询，秒开窗口且不向 ipinfo 暴露出口 IP": "Quando desativado, perfis diretos pulam a sondagem externa de IP ao iniciar e interrompem consultas periódicas ao ipinfo",
+    "单次最多 2000 行；自动识别比特浏览器 / AdsPower 导出的表格、JSON 与 key=value 文本、代理、2FA、系统指纹与大体积 Cookie": "Até 2000 linhas por lote; detecta automaticamente planilhas, JSON e texto key=value do BitBrowser / AdsPower, proxies, 2FA, SO e cookies grandes"
   },
   "tpl": [
     [

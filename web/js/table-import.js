@@ -166,6 +166,7 @@
         `<span class="ti-pill">共 ${s.total_rows || 0} 行</span>`,
         `<span class="ti-pill ok">可导入 ${s.valid_rows || 0} 行</span>`,
       );
+      if (s.duplicate_rows) pills.push(`<span class="ti-pill warn">幂等跳过 ${s.duplicate_rows} 行</span>`);
       if (s.warning_rows) pills.push(`<span class="ti-pill warn">提示 ${s.warning_rows} 行</span>`);
       if (s.direct_proxy_warning_rows) pills.push(`<span class="ti-pill warn">将变直连 ${s.direct_proxy_warning_rows} 行</span>`);
       if (s.error_rows) pills.push(`<span class="ti-pill err">异常 ${s.error_rows} 行（自动跳过）</span>`);
@@ -245,11 +246,14 @@
         const checked = !isErr && !tiState.excluded.has(r.row_num);
         const stBadge = isErr
           ? `<span class="ti-badge err">错误</span>`
-          : r.status === "warning"
-            ? `<span class="ti-badge warn">提示</span>`
-            : `<span class="ti-badge ok">就绪</span>`;
+          : r.duplicate_external_id
+            ? `<span class="ti-badge neutral">已存在</span>`
+            : r.status === "warning"
+              ? `<span class="ti-badge warn">提示</span>`
+              : `<span class="ti-badge ok">就绪</span>`;
 
         const metaParts = [];
+        if (r.external_id) metaParts.push(`外部ID: ${r.external_id}`);
         if (r.group_name) metaParts.push(`分组: ${r.group_name}`);
         if (r.modules?.length) metaParts.push(`模块: ${moduleLabelsText(r.modules)}`);
         if (r.tags?.length) metaParts.push(`标签: ${r.tags.slice(0, 3).join(", ")}`);
@@ -350,7 +354,13 @@
       tiState.result = res;
       _renderStep3(res);
       _setStep(3);
-      toast(`已批量导入 ${res.created || 0} 个浏览器窗口`);
+      let importMsg = `已批量导入 ${res.created || 0} 个浏览器窗口`;
+      if (res.skipped_duplicates) importMsg += `，幂等跳过 ${res.skipped_duplicates} 个已存在环境`;
+      if (typeof res.hardware_collision_pairs === "number" && (res.created || 0) > 0) {
+        importMsg += `，本批硬件画像碰撞 ${res.hardware_collision_pairs} 对`;
+        if (res.hardware_pool_exhausted) importMsg += "（组合池已用尽）";
+      }
+      toast(importMsg);
       await Promise.all([
         typeof refresh === "function" ? refresh({ silent: true }) : Promise.resolve(),
         typeof refreshProxies === "function" ? refreshProxies() : Promise.resolve(),
@@ -366,11 +376,19 @@
   function _renderStep3(res) {
     const cards = [
       { label: "成功创建窗口", val: res.created || 0, cls: "ok" },
+      ...(res.skipped_duplicates ? [{ label: "幂等跳过重复", val: res.skipped_duplicates, cls: "" }] : []),
       { label: "新建代理 IP", val: res.proxies_created || 0, cls: "" },
       { label: "复用已有代理", val: res.proxies_reused || 0, cls: "" },
       { label: "自动新建分组", val: res.groups_created || 0, cls: "" },
       { label: "同步密码保险箱", val: res.vault_synced || 0, cls: "" },
       { label: "写入 Cookie 窗口", val: res.cookies_imported || 0, cls: "" },
+      ...(typeof res.hardware_collision_pairs === "number"
+        ? [{
+            label: res.hardware_pool_exhausted ? "硬件画像碰撞（池已用尽）" : "本批硬件画像碰撞",
+            val: `${res.hardware_collision_pairs} 对`,
+            cls: (res.hardware_collision_pairs > 0 || res.hardware_pool_exhausted) ? "warn" : "ok",
+          }]
+        : []),
       { label: "失败 / 异常行", val: res.failed_count || 0, cls: (res.failed_count || 0) > 0 ? "err" : "" },
     ];
     if ($("tiResultGrid")) {
@@ -447,8 +465,8 @@
       return `"${s.replace(/"/g, '""')}"`;
     };
     const lines = [
-      ["行号", "窗口名称", "失败原因"].map(escCsv).join(","),
-      ...failed.map((f) => [f.row_num, f.name, f.reason].map(escCsv).join(",")),
+      ["行号", "外部编号", "窗口名称", "失败原因"].map(escCsv).join(","),
+      ...failed.map((f) => [f.row_num, f.external_id || "", f.name, f.reason].map(escCsv).join(",")),
     ];
     const blob = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);

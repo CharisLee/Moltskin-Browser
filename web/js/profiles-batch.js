@@ -1,22 +1,52 @@
 /* Profiles batch & detail: batch creation, JSON export/import, fingerprint detail & module picker. */
 /* ---------------- 批量创建 ---------------- */
-function openBatchModal() {
+async function openBatchModal() {
   fillBatchSelects();
+  if (typeof settingsCache === "undefined" || !settingsCache) {
+    try {
+      const fetched = await api("/settings");
+      if (typeof settingsCache !== "undefined") settingsCache = fetched;
+    } catch (_) {}
+  }
+  const pd = (typeof settingsCache !== "undefined" && settingsCache?.profile_defaults) || {};
+  const templateDraft = {
+    browser_language: pd.language_mode === "fixed" ? (pd.browser_language || "") : "",
+    browser_timezone: pd.browser_timezone || "",
+    startup_page: pd.startup_page || "default",
+    startup_urls: Array.isArray(pd.startup_urls) ? pd.startup_urls : [],
+    chromium_platform: pd.chromium_platform || "",
+    chromium_user_agent: pd.chromium_user_agent || "",
+    browser_window_size: pd.browser_window_size || "",
+    chromium_screen: pd.chromium_screen || "",
+    chromium_webgl: pd.chromium_webgl || "",
+    webrtc_policy: pd.webrtc_policy || "standard",
+    geolocation: pd.geolocation || "standard",
+    local_fonts: pd.local_fonts || "standard",
+    media_capture: pd.media_capture || "standard",
+    block_images: Boolean(pd.block_images),
+    chromium_mute_audio: Boolean(pd.chromium_mute_audio),
+    chromium_canvas_noise: Boolean(pd.chromium_canvas_noise),
+    chromium_audio_noise: Boolean(pd.chromium_audio_noise),
+  };
   $("bCount").value = 5;
   $("bPrefix").value = "";
   $("bStart").value = 1;
   $("bEngine").value = "chromium";
   $("bEngine").disabled = true;
-  $("bLocalFonts").value = "standard";
-  $("bMediaCapture").value = "standard";
-  $("bGeolocation").value = "standard";
-  $("bWebrtcPolicy").value = "standard";
+  $("bLocalFonts").value = templateDraft.local_fonts;
+  $("bMediaCapture").value = templateDraft.media_capture;
+  $("bGeolocation").value = templateDraft.geolocation;
+  $("bWebrtcPolicy").value = templateDraft.webrtc_policy;
   $("bAutoChromiumPreset").checked = true;
-  $("bStartupPage").value = "default";
-  $("bStartupUrls").value = "";
+  $("bStartupPage").value = templateDraft.startup_page;
+  $("bStartupUrls").value = (templateDraft.startup_urls || []).join("\n");
   renderStartupHint("b");
-  $("bBlockImages").value = "0";
-  setEngineFields("b", {});
+  $("bBlockImages").value = templateDraft.block_images ? "1" : "0";
+  setEngineFields("b", templateDraft);
+  if (templateDraft.chromium_user_agent) {
+    $("bUserAgent").value = templateDraft.chromium_user_agent;
+    validateUserAgent("b");
+  }
   if ($("bTags")) $("bTags").value = "";
   const check = $("batchPreview");
   check.textContent = "";
@@ -24,7 +54,7 @@ function openBatchModal() {
   updateBatchPreview();
 }
 function updateBatchPreview() {
-  const count = Math.max(1, Math.min(200, Number($("bCount").value) || 1));
+  const count = Math.max(1, Math.min(1000, Number($("bCount").value) || 1));
   const prefix = $("bPrefix").value.trim() || "环境";
   const start = Math.max(1, Number($("bStart").value) || 1);
   const pad = (n) => String(n).padStart(String(start + count - 1).length, "0");
@@ -44,7 +74,7 @@ function fillBatchSelects() {
 $("confirmBatch").onclick = async () => {
   const batchModules = readModuleCheckboxes("bModule");
   if (!validateProxyChoice("b") || !validatePrivacyChoices("b") || !updatePlatformPreviewActions("b", true) || !validateUserAgent("b", true)) return;
-  const count = Math.max(1, Math.min(200, Number($("bCount").value) || 1));
+  const count = Math.max(1, Math.min(1000, Number($("bCount").value) || 1));
   const prefix = $("bPrefix").value.trim() || "环境";
   const start = Math.max(1, Number($("bStart").value) || 1);
   const pad = (n) => String(n).padStart(String(start + count - 1).length, "0");
@@ -64,9 +94,16 @@ $("confirmBatch").onclick = async () => {
   btn.disabled = true;
   btn.textContent = `创建中 0/${count}`;
   let ok = 0, failed = 0, firstError = "";
+  const batchUsedSignatures = [];
+  const batchSigCounts = new Map();
+  let hwPoolExhausted = false;
+  let hwExistingCollisions = 0;
   for (let i = 0; i < count; i++) {
     try {
       let rowPayload = { ...base, name: `${prefix}-${pad(start + i)}` };
+      let rowHwSig = "";
+      let rowHwExhausted = false;
+      let rowHwCollision = false;
       if (autoChromium) {
         const preset = await api("/chromium/fingerprint-preset", {
           method: "POST",
@@ -74,8 +111,13 @@ $("confirmBatch").onclick = async () => {
             os_family: "auto",
             chromium_version: base.chromium_version || "",
             proxy_id: base.proxy_id || null,
+            exclude_signatures: batchUsedSignatures,
+            avoid_existing: true,
           }),
         });
+        rowHwSig = preset.hardware_signature || "";
+        rowHwExhausted = Boolean(preset.hardware_pool_exhausted);
+        rowHwCollision = Boolean(preset.hardware_collision);
         const canGeoAuto = !$("bGeolocation").disabled && !$("bGeolocation").querySelector('[value="auto"]')?.disabled;
         const canWebrtcProxy = !$("bWebrtcPolicy").disabled && !$("bWebrtcPolicy").querySelector('[value="proxy"]')?.disabled;
         rowPayload = {
@@ -99,6 +141,12 @@ $("confirmBatch").onclick = async () => {
         method: "POST",
         body: JSON.stringify(rowPayload),
       });
+      if (rowHwSig) {
+        batchUsedSignatures.push(rowHwSig);
+        batchSigCounts.set(rowHwSig, (batchSigCounts.get(rowHwSig) || 0) + 1);
+      }
+      if (rowHwExhausted) hwPoolExhausted = true;
+      if (rowHwCollision) hwExistingCollisions++;
       ok++;
     } catch (err) {
       if (!failed) firstError = err.message;
@@ -109,7 +157,21 @@ $("confirmBatch").onclick = async () => {
   btn.disabled = false;
   btn.textContent = "开始创建";
   closeModal("batchMask");
-  toast(`创建 ${ok} 个${failed ? `，失败 ${failed} 个。首条错误：${firstError}` : ""}`, failed > 0);
+  let batchCollisionPairs = 0;
+  for (const c of batchSigCounts.values()) {
+    if (c > 1) batchCollisionPairs += (c * (c - 1)) / 2;
+  }
+  let summaryMsg = `创建 ${ok} 个`;
+  if (autoChromium && ok > 0) {
+    summaryMsg += `，本批硬件画像碰撞 ${batchCollisionPairs} 对`;
+    if (hwPoolExhausted) {
+      summaryMsg += hwExistingCollisions > 0 && batchCollisionPairs === 0
+        ? `（画像组合池已用尽，与存量复用 ${hwExistingCollisions} 个）`
+        : "（画像组合池已用尽，存在复用）";
+    }
+  }
+  if (failed > 0) summaryMsg += `，失败 ${failed} 个。首条错误：${firstError}`;
+  toast(summaryMsg, failed > 0);
   await refresh();
 };
 

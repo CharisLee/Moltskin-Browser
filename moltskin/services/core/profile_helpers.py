@@ -212,6 +212,7 @@ def serialize_profile(
         "hibernated_tabs": json.loads(row["hibernated_tabs"] or "[]") if "hibernated_tabs" in row.keys() else [],
         "store_guard_enabled": bool(row["store_guard_enabled"]) if "store_guard_enabled" in row.keys() else False,
         "bound_exit_ip": row["bound_exit_ip"] if "bound_exit_ip" in row.keys() else "",
+        "external_id": (row["external_id"] if "external_id" in row.keys() else "") or "",
         "sort_order": int(row["sort_order"] or 0) if "sort_order" in row.keys() else 0,
         "group": {"id": row["group_id"], "name": row["group_name"]} if row["group_id"] else None,
         "module": db.format_profile_modules(row["module_key"]) if "module_key" in row.keys() else "",

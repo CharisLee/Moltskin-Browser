@@ -4436,7 +4436,6 @@
     "设置分区快速定位": "設定分區快速定位",
     "鉴权兼容接口（推荐 · 始终可用）": "驗證相容介面（推薦 · 始終可用）",
     "支持 Excel (.xlsx)、CSV、JSON 及 AdsPower 文本导出 (.txt) 一键迁移": "支援 Excel (.xlsx)、CSV、JSON 及 AdsPower 文字匯出 (.txt) 一鍵遷移",
-    "单次最多 500 行；自动识别比特浏览器 / AdsPower 导出的表格、JSON 与 key=value 文本、代理、2FA、系统指纹与大体积 Cookie": "單次最多 500 筆；自動辨識 BitBrowser / AdsPower 匯出的表格、JSON 與 key=value 文字、代理、2FA、系統指紋與大容量 Cookie",
     "点击或拖拽上传 Excel、CSV、TXT 或 JSON 文件": "點擊或拖曳上傳 Excel、CSV、TXT 或 JSON 檔案",
     "点击选择或将 .xlsx / .csv / .txt / .json 文件拖到此处": "點擊選擇或將 .xlsx / .csv / .txt / .json 檔案拖到此處",
     "兼容比特浏览器 / AdsPower 导出的 Excel、CSV、JSON 与 AdsPower 文本 (.txt)，自动识别编码与字段，最大 20 MB": "相容 BitBrowser / AdsPower 匯出的 Excel、CSV、JSON 與 AdsPower 文字 (.txt)，自動辨識編碼與欄位，最大 20 MB",
@@ -5278,7 +5277,8 @@
     "极速操控：AI 毫秒级直达点击与输入，无拟人延迟，速度最快": "極速操控：AI 毫秒級直達點擊與輸入，無擬人延遲，速度最快",
     "生物特征：全程强制拟人贝塞尔轨迹与真人击键节奏，更稳更抗风控": "生物特徵：全程強制擬人貝塞爾軌跡與真人擊鍵節奏，更穩更抗風控",
     "直连模式自动探测出口 IP": "直連模式自動探測出口 IP",
-    "关闭后直连窗口跳过外网出口探测并停止面板定时查询，秒开窗口且不向 ipinfo 暴露出口 IP": "關閉後直連視窗跳過外網出口探測並停止面板定時查詢，秒開視窗且不向 ipinfo 暴露出口 IP"
+    "关闭后直连窗口跳过外网出口探测并停止面板定时查询，秒开窗口且不向 ipinfo 暴露出口 IP": "關閉後直連視窗跳過外網出口探測並停止面板定時查詢，秒開視窗且不向 ipinfo 暴露出口 IP",
+    "单次最多 2000 行；自动识别比特浏览器 / AdsPower 导出的表格、JSON 与 key=value 文本、代理、2FA、系统指纹与大体积 Cookie": "單次最多 2000 筆；自動辨識 BitBrowser / AdsPower 匯出的表格、JSON 與 key=value 文字、代理、2FA、系統指紋與大容量 Cookie"
   },
   "tpl": [
     [

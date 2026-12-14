@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Iterable, Mapping
 import os
 import random
 from typing import Any
@@ -55,13 +57,21 @@ APPLE_SILICON_VALID_CORES: dict[str, tuple[int, ...]] = {
 # Weighted real-world OS version pools so batch-generated profiles reflect
 # modern population distributions instead of clustering on one outdated release.
 _MACOS_ARM64_VERSION_POOL: tuple[tuple[str, int], ...] = (
-    ("macos:14.6.0:arm64", 6),
+    ("macos:14.5.0:arm64", 3),
+    ("macos:14.6.0:arm64", 5),
+    ("macos:14.7.1:arm64", 6),
+    ("macos:15.1.1:arm64", 7),
+    ("macos:15.2.0:arm64", 9),
     ("macos:15.3.2:arm64", 12),
-    ("macos:15.5.0:arm64", 18),
-    ("macos:26.2.0:arm64", 16),
-    ("macos:26.4.0:arm64", 20),
-    ("macos:27.1.0:arm64", 14),
-    ("macos:27.2.1:arm64", 14),
+    ("macos:15.4.1:arm64", 14),
+    ("macos:15.5.0:arm64", 16),
+    ("macos:26.1.0:arm64", 8),
+    ("macos:26.2.0:arm64", 11),
+    ("macos:26.3.0:arm64", 13),
+    ("macos:26.4.0:arm64", 15),
+    ("macos:27.0.1:arm64", 7),
+    ("macos:27.1.0:arm64", 10),
+    ("macos:27.2.1:arm64", 12),
 )
 
 _WINDOWS_X64_VERSION_POOL: tuple[tuple[str, int], ...] = (
@@ -190,234 +200,314 @@ def infer_os_family(raw: str) -> str:
     return ""
 
 
+def _expand_variants(
+    cores: tuple[int, ...],
+    screen_windows: tuple[tuple[str, tuple[str, ...]], ...],
+) -> tuple[tuple[tuple[str, str], ...], tuple[tuple[int, str, str], ...]]:
+    pairs: list[tuple[str, str]] = []
+    seen_pairs: set[tuple[str, str]] = set()
+    variants: list[tuple[int, str, str]] = []
+    for scr, wins in screen_windows:
+        for win in wins:
+            if (scr, win) not in seen_pairs:
+                seen_pairs.add((scr, win))
+                pairs.append((scr, win))
+            for core in cores:
+                variants.append((core, scr, win))
+    return tuple(pairs), tuple(variants)
+
+
+def _macos_template(
+    *,
+    label: str,
+    chip: str,
+    default_platform: str,
+    weight: float,
+    concurrency_choices: tuple[int, ...],
+    memory_choices: tuple[int, ...],
+    chassis_specs: tuple[tuple[tuple[int, ...], tuple[tuple[str, tuple[str, ...]], ...]], ...],
+) -> dict[str, Any]:
+    all_pairs: list[tuple[str, str]] = []
+    seen_pairs: set[tuple[str, str]] = set()
+    all_variants: list[tuple[int, str, str]] = []
+    seen_variants: set[tuple[int, str, str]] = set()
+    for cores, sw_specs in chassis_specs:
+        pairs, variants = _expand_variants(cores, sw_specs)
+        for p in pairs:
+            if p not in seen_pairs:
+                seen_pairs.add(p)
+                all_pairs.append(p)
+        for v in variants:
+            if v not in seen_variants:
+                seen_variants.add(v)
+                all_variants.append(v)
+    return {
+        "label": label,
+        "weight": weight,
+        "chromium_platform": default_platform,
+        "platform_choices": compatible_macos_platforms(chip),
+        "chromium_webgl": (
+            f"{chip}|Google Inc. (Apple)|"
+            f"ANGLE (Apple, ANGLE Metal Renderer: {chip}, Unspecified Version)"
+        ),
+        "concurrency_choices": concurrency_choices,
+        "memory_choices": memory_choices,
+        "screen_window_pairs": tuple(all_pairs),
+        "hardware_variants": tuple(all_variants),
+    }
+
+
+# Real-world chassis-bound display/window profiles (all strictly <= macOS avail work area).
+_MBA_13_SCREENS = (
+    ("1280x800x24@2", ("1152x720", "1280x720")),
+    ("1440x900x24@2", ("1200x760", "1240x780", "1280x760", "1280x800", "1320x820")),
+    ("1680x1050x24@2", ("1360x840", "1440x900", "1520x900")),
+    ("1920x1080x24@1", ("1360x840", "1440x900", "1600x920")),
+    ("1920x1080x24@2", ("1440x900", "1600x920", "1680x960")),
+    ("2560x1440x24@1", ("1440x900", "1680x960")),
+)
+_MBA_136_15_SCREENS = (
+    ("1280x832x24@2", ("1152x720", "1280x720")),
+    ("1440x900x24@2", ("1200x760", "1280x760", "1280x800")),
+    ("1470x956x24@2", ("1240x780", "1280x800", "1320x820", "1360x840", "1400x860")),
+    ("1680x1050x24@2", ("1360x840", "1440x840", "1440x900", "1520x900")),
+    ("1710x1112x24@2", ("1440x900", "1520x900", "1600x920")),
+    ("1920x1080x24@2", ("1440x900", "1600x920")),
+    ("2560x1440x24@2", ("1440x900", "1680x960", "1920x1080")),
+)
+_MBP_14_SCREENS = (
+    ("1352x878x24@2", ("1200x760", "1240x780", "1280x760")),
+    ("1512x982x24@2", ("1240x780", "1280x800", "1320x820", "1360x840", "1400x860", "1440x900")),
+    ("1800x1169x24@2", ("1440x900", "1520x900", "1600x920", "1680x960")),
+    ("1920x1080x24@2", ("1440x900", "1600x920")),
+    ("2304x1296x24@2", ("1600x920", "1680x960", "1920x1080")),
+    ("2560x1440x24@2", ("1600x920", "1680x960", "1720x1000", "1920x1080")),
+)
+_MBP_16_SCREENS = (
+    ("1496x967x24@2", ("1280x800", "1360x840", "1400x860")),
+    ("1728x1117x24@2", ("1360x840", "1440x900", "1520x900", "1600x920", "1680x960")),
+    ("2048x1280x24@2", ("1520x900", "1680x960", "1720x1000", "1920x1080")),
+    ("2560x1440x24@2", ("1680x960", "1720x1000", "1920x1080")),
+    ("3008x1692x24@2", ("1680x960", "1720x1000", "1920x1080")),
+)
+_MAC_DESKTOP_SCREENS = (
+    ("1920x1080x24@1", ("1360x840", "1440x900", "1600x920")),
+    ("1920x1080x24@2", ("1440x900", "1600x920", "1680x960")),
+    ("2304x1296x24@2", ("1520x900", "1680x960", "1920x1080")),
+    ("2560x1440x24@1", ("1440x900", "1680x960", "1920x1080")),
+    ("2560x1440x24@2", ("1600x920", "1680x960", "1720x1000", "1920x1080")),
+    ("3008x1692x24@2", ("1680x960", "1720x1000", "1920x1080")),
+)
+
 # Curated real-world hardware templates verified against official vendor spec
-# sheets. Each macOS template binds (cores, screen, window) per physical chassis
-# form factor (e.g. 14" vs 16" MacBook Pro) and samples OS versions strictly at
-# or above the chip's shipping macOS floor.
+# sheets, weighted by approximate real-world Apple Silicon installed-base share
+# so mainstream M1/M2/M3/M4 Air & Pro dominate over niche flagship M5 Pro/Max.
 _MACOS_TEMPLATES: tuple[dict[str, Any], ...] = (
-    {
-        "label": 'MacBook Air 13" (Apple M1 · 8核 / 8GB)',
-        "chromium_platform": "macos:15.5.0:arm64",
-        "platform_choices": compatible_macos_platforms("Apple M1"),
-        "chromium_webgl": "Apple M1|Google Inc. (Apple)|ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)",
-        "concurrency_choices": (8,),
-        "memory_choices": (8,),
-        "screen_window_pairs": (
-            ("1440x900x24@2", "1280x800"),
-            ("1920x1080x24@2", "1440x900"),
-            ("2560x1440x24@1", "1440x900"),
+    _macos_template(
+        label='MacBook Air 13" (Apple M1 · 8核 / 8-16GB)',
+        chip="Apple M1",
+        default_platform="macos:15.5.0:arm64",
+        weight=18.0,
+        concurrency_choices=(8,),
+        memory_choices=(8,),
+        chassis_specs=(((8,), _MBA_13_SCREENS),),
+    ),
+    _macos_template(
+        label='MacBook Air 13.6"/15" (Apple M2 · 8核 / 8-16GB)',
+        chip="Apple M2",
+        default_platform="macos:15.5.0:arm64",
+        weight=20.0,
+        concurrency_choices=(8,),
+        memory_choices=(8,),
+        chassis_specs=(((8,), _MBA_136_15_SCREENS),),
+    ),
+    _macos_template(
+        label='MacBook Pro 14"/16" (Apple M1 Pro · 8/10核 / 16GB+)',
+        chip="Apple M1 Pro",
+        default_platform="macos:15.5.0:arm64",
+        weight=7.5,
+        concurrency_choices=(8, 10),
+        memory_choices=(8,),
+        chassis_specs=(
+            ((8, 10), _MBP_14_SCREENS),
+            ((10,), _MBP_16_SCREENS),
         ),
-        "hardware_variants": (
-            (8, "1440x900x24@2", "1280x800"),
-            (8, "1920x1080x24@2", "1440x900"),
-            (8, "2560x1440x24@1", "1440x900"),
+    ),
+    _macos_template(
+        label='MacBook Pro 14"/16" (Apple M2 Pro · 10/12核 / 16GB+)',
+        chip="Apple M2 Pro",
+        default_platform="macos:15.5.0:arm64",
+        weight=7.5,
+        concurrency_choices=(10, 12),
+        memory_choices=(8,),
+        chassis_specs=(
+            ((10,), _MBP_14_SCREENS),
+            ((12,), _MBP_16_SCREENS),
         ),
-    },
-    {
-        "label": 'MacBook Air 13.6" (Apple M2 · 8核 / 8-16GB)',
-        "chromium_platform": "macos:15.5.0:arm64",
-        "platform_choices": compatible_macos_platforms("Apple M2"),
-        "chromium_webgl": "Apple M2|Google Inc. (Apple)|ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)",
-        "concurrency_choices": (8,),
-        "memory_choices": (8,),
-        "screen_window_pairs": (
-            ("1470x956x24@2", "1280x800"),
-            ("1440x900x24@2", "1280x800"),
-            ("2560x1440x24@2", "1440x900"),
+    ),
+    _macos_template(
+        label='MacBook Air / Pro (Apple M3 · 8核 / 8-16GB)',
+        chip="Apple M3",
+        default_platform="macos:15.5.0:arm64",
+        weight=18.0,
+        concurrency_choices=(8,),
+        memory_choices=(8,),
+        chassis_specs=(
+            ((8,), _MBA_136_15_SCREENS),
+            ((8,), _MBP_14_SCREENS),
         ),
-        "hardware_variants": (
-            (8, "1470x956x24@2", "1280x800"),
-            (8, "1440x900x24@2", "1280x800"),
-            (8, "2560x1440x24@2", "1440x900"),
+    ),
+    _macos_template(
+        label='MacBook Pro 14"/16" (Apple M3 Pro · 11/12核 / 18GB+)',
+        chip="Apple M3 Pro",
+        default_platform="macos:15.5.0:arm64",
+        weight=6.5,
+        concurrency_choices=(11, 12),
+        memory_choices=(8,),
+        chassis_specs=(
+            ((11,), _MBP_14_SCREENS),
+            ((12,), _MBP_16_SCREENS),
         ),
-    },
-    {
-        "label": 'MacBook Pro 14"/16" (Apple M1 Pro · 8/10核 / 16GB+)',
-        "chromium_platform": "macos:15.5.0:arm64",
-        "platform_choices": compatible_macos_platforms("Apple M1 Pro"),
-        "chromium_webgl": "Apple M1 Pro|Google Inc. (Apple)|ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Pro, Unspecified Version)",
-        "concurrency_choices": (8, 10),
-        "memory_choices": (8,),
-        "screen_window_pairs": (
-            ("1512x982x24@2", "1280x800"),
-            ("1728x1117x24@2", "1440x900"),
-            ("2560x1440x24@2", "1920x1080"),
+    ),
+    _macos_template(
+        label='MacBook Air / Pro / Mac mini (Apple M4 · 8/10核 / 16GB+)',
+        chip="Apple M4",
+        default_platform="macos:15.5.0:arm64",
+        weight=14.0,
+        concurrency_choices=(8, 10),
+        memory_choices=(8,),
+        chassis_specs=(
+            ((10,), _MBA_136_15_SCREENS),
+            ((10,), _MBP_14_SCREENS),
+            ((8, 10), _MAC_DESKTOP_SCREENS),
         ),
-        "hardware_variants": (
-            (8, "1512x982x24@2", "1280x800"),
-            (10, "1512x982x24@2", "1280x800"),
-            (10, "1728x1117x24@2", "1440x900"),
-            (10, "2560x1440x24@2", "1920x1080"),
+    ),
+    _macos_template(
+        label='MacBook Pro 14"/16" / Mac mini (Apple M4 Pro · 12/14核 / 24GB+)',
+        chip="Apple M4 Pro",
+        default_platform="macos:26.4.0:arm64",
+        weight=4.5,
+        concurrency_choices=(12, 14),
+        memory_choices=(8,),
+        chassis_specs=(
+            ((12,), _MBP_14_SCREENS),
+            ((14,), _MBP_16_SCREENS),
+            ((12, 14), _MAC_DESKTOP_SCREENS),
         ),
-    },
-    {
-        "label": 'MacBook Pro 14"/16" (Apple M2 Pro · 10/12核 / 16GB+)',
-        "chromium_platform": "macos:15.5.0:arm64",
-        "platform_choices": compatible_macos_platforms("Apple M2 Pro"),
-        "chromium_webgl": "Apple M2 Pro|Google Inc. (Apple)|ANGLE (Apple, ANGLE Metal Renderer: Apple M2 Pro, Unspecified Version)",
-        "concurrency_choices": (10, 12),
-        "memory_choices": (8,),
-        "screen_window_pairs": (
-            ("1512x982x24@2", "1280x800"),
-            ("1728x1117x24@2", "1440x900"),
-            ("2560x1440x24@2", "1920x1080"),
+    ),
+    _macos_template(
+        label='MacBook Pro 14" / MacBook Air (Apple M5 · 10核 / 16GB+)',
+        chip="Apple M5",
+        default_platform="macos:27.2.1:arm64",
+        weight=2.2,
+        concurrency_choices=(10,),
+        memory_choices=(8,),
+        chassis_specs=(
+            ((10,), _MBA_136_15_SCREENS),
+            ((10,), _MBP_14_SCREENS),
         ),
-        # Bind 10-core predominantly to 14" (1512x982) and 12-core to 16" (1728x1117) or external displays.
-        "hardware_variants": (
-            (10, "1512x982x24@2", "1280x800"),
-            (10, "2560x1440x24@2", "1920x1080"),
-            (12, "1728x1117x24@2", "1440x900"),
-            (12, "2560x1440x24@2", "1920x1080"),
+    ),
+    _macos_template(
+        label='MacBook Pro 14"/16" (Apple M5 Pro · 14核 / 24GB+)',
+        chip="Apple M5 Pro",
+        default_platform="macos:27.2.1:arm64",
+        weight=1.1,
+        concurrency_choices=(14,),
+        memory_choices=(8,),
+        chassis_specs=(
+            ((14,), _MBP_14_SCREENS),
+            ((14,), _MBP_16_SCREENS),
         ),
-    },
-    {
-        "label": 'MacBook Air / Pro (Apple M3 · 8核 / 8-16GB)',
-        "chromium_platform": "macos:15.5.0:arm64",
-        "platform_choices": compatible_macos_platforms("Apple M3"),
-        "chromium_webgl": "Apple M3|Google Inc. (Apple)|ANGLE (Apple, ANGLE Metal Renderer: Apple M3, Unspecified Version)",
-        "concurrency_choices": (8,),
-        "memory_choices": (8,),
-        "screen_window_pairs": (
-            ("1470x956x24@2", "1280x800"),
-            ("1512x982x24@2", "1280x800"),
-            ("1920x1080x24@2", "1440x900"),
+    ),
+    _macos_template(
+        label='MacBook Pro 14"/16" / Mac Studio (Apple M5 Max · 16/18核 / 36GB+)',
+        chip="Apple M5 Max",
+        default_platform="macos:27.2.1:arm64",
+        weight=0.7,
+        concurrency_choices=(16, 18),
+        memory_choices=(8,),
+        chassis_specs=(
+            ((16,), _MBP_14_SCREENS),
+            ((16, 18), _MBP_16_SCREENS),
+            ((16, 18), _MAC_DESKTOP_SCREENS),
         ),
-        "hardware_variants": (
-            (8, "1470x956x24@2", "1280x800"),
-            (8, "1512x982x24@2", "1280x800"),
-            (8, "1920x1080x24@2", "1440x900"),
-        ),
-    },
-    {
-        "label": 'MacBook Pro 14"/16" (Apple M3 Pro · 11/12核 / 18GB+)',
-        "chromium_platform": "macos:15.5.0:arm64",
-        "platform_choices": compatible_macos_platforms("Apple M3 Pro"),
-        "chromium_webgl": "Apple M3 Pro|Google Inc. (Apple)|ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)",
-        "concurrency_choices": (11, 12),
-        "memory_choices": (8,),
-        "screen_window_pairs": (
-            ("1512x982x24@2", "1280x800"),
-            ("1728x1117x24@2", "1440x900"),
-            ("2560x1440x24@2", "1920x1080"),
-        ),
-        "hardware_variants": (
-            (11, "1512x982x24@2", "1280x800"),
-            (11, "2560x1440x24@2", "1920x1080"),
-            (12, "1728x1117x24@2", "1440x900"),
-            (12, "2560x1440x24@2", "1920x1080"),
-        ),
-    },
-    {
-        "label": 'MacBook Pro 14" / Mac mini (Apple M4 · 10核 / 16GB+)',
-        "chromium_platform": "macos:15.5.0:arm64",
-        "platform_choices": compatible_macos_platforms("Apple M4"),
-        "chromium_webgl": "Apple M4|Google Inc. (Apple)|ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)",
-        "concurrency_choices": (10,),
-        "memory_choices": (8,),
-        "screen_window_pairs": (
-            ("1512x982x24@2", "1280x800"),
-            ("1920x1080x24@2", "1440x900"),
-            ("2560x1440x24@2", "1920x1080"),
-        ),
-        "hardware_variants": (
-            (10, "1512x982x24@2", "1280x800"),
-            (10, "1920x1080x24@2", "1440x900"),
-            (10, "2560x1440x24@2", "1920x1080"),
-        ),
-    },
-    {
-        "label": 'MacBook Pro 14"/16" (Apple M4 Pro · 12/14核 / 24GB+)',
-        "chromium_platform": "macos:26.4.0:arm64",
-        "platform_choices": compatible_macos_platforms("Apple M4 Pro"),
-        "chromium_webgl": "Apple M4 Pro|Google Inc. (Apple)|ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Pro, Unspecified Version)",
-        "concurrency_choices": (12, 14),
-        "memory_choices": (8,),
-        "screen_window_pairs": (
-            ("1512x982x24@2", "1280x800"),
-            ("1728x1117x24@2", "1440x900"),
-            ("2560x1440x24@2", "1920x1080"),
-        ),
-        "hardware_variants": (
-            (12, "1512x982x24@2", "1280x800"),
-            (14, "1728x1117x24@2", "1440x900"),
-            (14, "2560x1440x24@2", "1920x1080"),
-        ),
-    },
-    {
-        "label": 'MacBook Pro 14" (Apple M5 · 10核 / 16GB+)',
-        "chromium_platform": "macos:27.2.1:arm64",
-        "platform_choices": compatible_macos_platforms("Apple M5"),
-        "chromium_webgl": "Apple M5|Google Inc. (Apple)|ANGLE (Apple, ANGLE Metal Renderer: Apple M5, Unspecified Version)",
-        "concurrency_choices": (10,),
-        "memory_choices": (8,),
-        "screen_window_pairs": (
-            ("1512x982x24@2", "1280x800"),
-            ("1920x1080x24@2", "1440x900"),
-            ("2560x1440x24@2", "1920x1080"),
-        ),
-        "hardware_variants": (
-            (10, "1512x982x24@2", "1280x800"),
-            (10, "1920x1080x24@2", "1440x900"),
-            (10, "2560x1440x24@2", "1920x1080"),
-        ),
-    },
-    {
-        "label": 'MacBook Pro 14"/16" (Apple M5 Pro · 14核 / 24GB+)',
-        "chromium_platform": "macos:27.2.1:arm64",
-        "platform_choices": compatible_macos_platforms("Apple M5 Pro"),
-        "chromium_webgl": "Apple M5 Pro|Google Inc. (Apple)|ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)",
-        "concurrency_choices": (14,),
-        "memory_choices": (8,),
-        "screen_window_pairs": (
-            ("1512x982x24@2", "1280x800"),
-            ("1728x1117x24@2", "1440x900"),
-            ("2560x1440x24@2", "1920x1080"),
-        ),
-        "hardware_variants": (
-            (14, "1512x982x24@2", "1280x800"),
-            (14, "1728x1117x24@2", "1440x900"),
-            (14, "2560x1440x24@2", "1920x1080"),
-        ),
-    },
+    ),
 )
 
 _WINDOWS_TEMPLATES: tuple[dict[str, Any], ...] = (
     {
-        "label": "Windows PC (Intel UHD 630 · 6-8核 / 8GB)",
+        "label": "Windows PC (Intel UHD 630 · 6-8核 / 4-8GB)",
         "chromium_platform": "windows:10.0.0:x86_64",
         "platform_choices": _WINDOWS_X64_VERSION_POOL,
+        "weight": 26.0,
         "chromium_webgl": "Intel UHD 630|Google Inc. (Intel)|ANGLE (Intel, Intel(R) UHD Graphics 630 (0x00003E9B) Direct3D11 vs_5_0 ps_5_0, D3D11)",
         "concurrency_choices": (6, 8),
-        "memory_choices": (8,),
+        "memory_choices": (4, 8),
         "screen_window_pairs": (
+            ("1920x1080x24@1", "1280x720"),
+            ("1920x1080x24@1", "1280x800"),
+            ("1920x1080x24@1", "1360x840"),
+            ("1920x1080x24@1", "1400x860"),
             ("1920x1080x24@1", "1440x900"),
+            ("1920x1080x24@1", "1520x900"),
+            ("1920x1080x24@1", "1600x920"),
+            ("1920x1080x24@1.25", "1280x760"),
             ("1920x1080x24@1.25", "1280x800"),
+            ("1920x1080x24@1.25", "1360x840"),
+            ("1920x1080x24@1.25", "1440x900"),
+            ("1536x864x24@1.25", "1240x780"),
+            ("1536x864x24@1.25", "1280x760"),
             ("1536x864x24@1.25", "1280x800"),
+            ("1366x768x24@1", "1280x720"),
         ),
     },
     {
-        "label": "Windows Laptop (Intel Iris Xe · 8/12核 / 16GB)",
+        "label": "Windows Laptop (Intel Iris Xe · 8/12核 / 8-16GB)",
         "chromium_platform": "windows:15.0.0:x86_64",
         "platform_choices": _WINDOWS_X64_VERSION_POOL,
+        "weight": 34.0,
         "chromium_webgl": "Intel Iris Xe|Google Inc. (Intel)|ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11)",
         "concurrency_choices": (8, 12),
         "memory_choices": (8,),
         "screen_window_pairs": (
+            ("1536x864x24@1.25", "1240x780"),
+            ("1536x864x24@1.25", "1280x760"),
             ("1536x864x24@1.25", "1280x800"),
+            ("1920x1080x24@1.25", "1280x800"),
+            ("1920x1080x24@1.25", "1360x840"),
+            ("1920x1080x24@1.25", "1400x860"),
             ("1920x1080x24@1.25", "1440x900"),
+            ("1920x1080x24@1.25", "1520x900"),
+            ("1920x1080x24@1", "1280x800"),
+            ("1920x1080x24@1", "1440x900"),
             ("2560x1440x24@1.25", "1440x900"),
+            ("2560x1440x24@1.25", "1600x920"),
+            ("2560x1440x24@1.25", "1680x960"),
+            ("2560x1440x24@1", "1440x900"),
+            ("2560x1440x24@1", "1600x920"),
         ),
     },
     {
         "label": "Windows Desktop (NVIDIA RTX 3060 · 12/16核 / 16GB+)",
         "chromium_platform": "windows:19.0.0:x86_64",
         "platform_choices": _WINDOWS_X64_VERSION_POOL,
+        "weight": 26.0,
         "chromium_webgl": "NVIDIA GeForce RTX 3060|Google Inc. (NVIDIA)|ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (0x00002503) Direct3D11 vs_5_0 ps_5_0, D3D11)",
         "concurrency_choices": (12, 16),
         "memory_choices": (8,),
         "screen_window_pairs": (
+            ("1920x1080x24@1", "1360x840"),
             ("1920x1080x24@1", "1440x900"),
+            ("1920x1080x24@1", "1520x900"),
+            ("1920x1080x24@1", "1600x920"),
+            ("1920x1080x24@1", "1680x960"),
+            ("2560x1440x24@1", "1440x900"),
+            ("2560x1440x24@1", "1600x920"),
+            ("2560x1440x24@1", "1680x960"),
+            ("2560x1440x24@1", "1720x1000"),
             ("2560x1440x24@1", "1920x1080"),
+            ("2560x1440x24@1.25", "1600x920"),
+            ("2560x1440x24@1.25", "1720x1000"),
             ("2560x1440x24@1.25", "1920x1080"),
         ),
     },
@@ -425,12 +515,20 @@ _WINDOWS_TEMPLATES: tuple[dict[str, Any], ...] = (
         "label": "Windows Desktop (AMD Radeon RX 6600 · 12/16核 / 16GB+)",
         "chromium_platform": "windows:19.0.0:x86_64",
         "platform_choices": _WINDOWS_X64_VERSION_POOL,
+        "weight": 14.0,
         "chromium_webgl": "AMD Radeon RX 6600|Google Inc. (AMD)|ANGLE (AMD, AMD Radeon RX 6600 (0x00000073) Direct3D11 vs_5_0 ps_5_0, D3D11)",
         "concurrency_choices": (12, 16),
         "memory_choices": (8,),
         "screen_window_pairs": (
+            ("1920x1080x24@1", "1360x840"),
             ("1920x1080x24@1", "1440x900"),
+            ("1920x1080x24@1", "1520x900"),
+            ("1920x1080x24@1", "1600x920"),
+            ("2560x1440x24@1", "1600x920"),
+            ("2560x1440x24@1", "1680x960"),
             ("2560x1440x24@1", "1920x1080"),
+            ("2560x1440x24@1.25", "1680x960"),
+            ("2560x1440x24@1.25", "1920x1080"),
         ),
     },
 )
@@ -614,6 +712,87 @@ def resolve_os_family(os_family: str = "auto") -> str:
     return normalized
 
 
+def hardware_signature(item: Mapping[str, Any]) -> str:
+    """Canonical clustering signature of the visible hardware/OS/display tuple."""
+    plat = str(item.get("chromium_platform") or "").strip()
+    webgl = str(item.get("chromium_webgl") or "").strip()
+    cores = int(item.get("chromium_hardware_concurrency") or 0)
+    mem = int(item.get("chromium_device_memory") or 0)
+    screen = str(item.get("chromium_screen") or "").strip()
+    win = str(item.get("browser_window_size") or "").strip()
+    if not any((plat, webgl, screen, win)) and not cores:
+        return ""
+    return f"{plat}|{webgl}|{cores}|{mem}|{screen}|{win}"
+
+
+def count_collision_pairs(signatures: Iterable[str]) -> int:
+    """Return total unordered colliding pairs sum(c*(c-1)//2) across non-empty signatures."""
+    counts = Counter(sig for sig in signatures if sig)
+    return sum(c * (c - 1) // 2 for c in counts.values() if c > 1)
+
+
+def load_existing_hardware_signatures(conn) -> dict[str, int]:
+    """Load usage counts of existing profiles' hardware signatures for sampling without replacement."""
+    counts: dict[str, int] = {}
+    try:
+        rows = conn.execute(
+            """SELECT chromium_platform, chromium_webgl, chromium_hardware_concurrency,
+                      chromium_device_memory, chromium_screen, browser_window_size
+               FROM profiles"""
+        ).fetchall()
+    except Exception:  # noqa: BLE001
+        return counts
+    for row in rows:
+        sig = hardware_signature(dict(row))
+        if sig:
+            counts[sig] = counts.get(sig, 0) + 1
+    return counts
+
+
+def enumerate_hardware_candidates(os_family: str = "auto") -> list[tuple[dict[str, Any], float]]:
+    """Expand every spec-verified hardware combination for ``os_family`` with its market weight."""
+    target_os = resolve_os_family(os_family)
+    by_sig: dict[str, tuple[dict[str, Any], float]] = {}
+    for tmpl in TEMPLATES[target_os]:
+        validate_template(target_os, tmpl)
+        tmpl_weight = float(tmpl.get("weight", 1.0))
+        plat_choices = tmpl.get("platform_choices") or ((tmpl["chromium_platform"], 1),)
+        total_plat_w = sum(float(w) for _, w in plat_choices) or 1.0
+        variants = tmpl.get("hardware_variants")
+        if variants:
+            hw_tuples = list(variants)
+        else:
+            hw_tuples = [
+                (c, s, w)
+                for c in tmpl["concurrency_choices"]
+                for s, w in tmpl["screen_window_pairs"]
+            ]
+        mem_choices = list(tmpl["memory_choices"])
+        denom = max(1, len(hw_tuples) * len(mem_choices))
+        for plat, plat_w in plat_choices:
+            p_share = (float(plat_w) / total_plat_w)
+            cand_w = (tmpl_weight * p_share) / denom
+            for cores, screen, win in hw_tuples:
+                for mem in mem_choices:
+                    cand = {
+                        "template_label": tmpl["label"],
+                        "chromium_platform": plat,
+                        "chromium_webgl": tmpl["chromium_webgl"],
+                        "chromium_hardware_concurrency": int(cores),
+                        "chromium_device_memory": int(mem),
+                        "chromium_screen": screen,
+                        "browser_window_size": win,
+                    }
+                    sig = hardware_signature(cand)
+                    cand["hardware_signature"] = sig
+                    if sig in by_sig:
+                        prev_cand, prev_w = by_sig[sig]
+                        by_sig[sig] = (prev_cand, prev_w + cand_w)
+                    else:
+                        by_sig[sig] = (cand, cand_w)
+    return list(by_sig.values())
+
+
 def generate_chromium_preset(
     os_family: str = "auto",
     *,
@@ -622,22 +801,50 @@ def generate_chromium_preset(
     proxy_country: str = "",
     proxy_timezone: str = "",
     proxy_exit_ip: str = "",
+    exclude_signatures: Iterable[str] | Mapping[str, int] | None = None,
 ) -> dict[str, Any]:
-    """Generate a complete, spec-verified Chromium fingerprint bundle."""
+    """Generate a complete, spec-verified Chromium fingerprint bundle.
+
+    When ``exclude_signatures`` is provided (a set/list of used signatures or a
+    ``{signature: count}`` mapping), draws **without replacement** weighted by
+    real-world market share until every unique hardware combination is exhausted,
+    then falls back to the least-used tier and sets ``hardware_pool_exhausted=True``.
+    """
     target_os = resolve_os_family(os_family)
     host_os = host_platform.family
     cross_os = bool(host_os in ("macos", "windows", "linux") and target_os != host_os)
     rng = random.Random(seed if seed is not None else int.from_bytes(os.urandom(8), "big"))
-    chosen = rng.choice(TEMPLATES[target_os])
-    validate_template(target_os, chosen)
-    chosen_platform = _pick_weighted_platform(rng, chosen)
-    variants = chosen.get("hardware_variants")
-    if variants:
-        concurrency, screen, window_size = rng.choice(variants)
+
+    candidates = enumerate_hardware_candidates(target_os)
+    pool_size = len(candidates)
+    used_counts: dict[str, int] = {}
+    if isinstance(exclude_signatures, Mapping):
+        for k, v in exclude_signatures.items():
+            if k and int(v or 0) > 0:
+                used_counts[str(k)] = int(v)
+    elif exclude_signatures is not None:
+        for k in exclude_signatures:
+            if k:
+                used_counts[str(k)] = used_counts.get(str(k), 0) + 1
+
+    if used_counts:
+        min_use = min(used_counts.get(cand["hardware_signature"], 0) for cand, _ in candidates)
+        eligible = [(cand, w) for cand, w in candidates if used_counts.get(cand["hardware_signature"], 0) == min_use]
+        pool_exhausted = min_use > 0
+        collision = min_use > 0
     else:
-        screen, window_size = rng.choice(chosen["screen_window_pairs"])
-        concurrency = rng.choice(chosen["concurrency_choices"])
-    memory = rng.choice(chosen["memory_choices"])
+        eligible = candidates
+        pool_exhausted = False
+        collision = False
+
+    picked_cand = rng.choices([c for c, _ in eligible], weights=[w for _, w in eligible], k=1)[0]
+    chosen_platform = picked_cand["chromium_platform"]
+    chosen_webgl = picked_cand["chromium_webgl"]
+    concurrency = picked_cand["chromium_hardware_concurrency"]
+    memory = picked_cand["chromium_device_memory"]
+    screen = picked_cand["chromium_screen"]
+    window_size = picked_cand["browser_window_size"]
+    hw_sig = picked_cand["hardware_signature"]
     major = _installed_major_version(chromium_version)
     ua = config.validate_chromium_user_agent(_reduced_user_agent(target_os, major, chosen_platform))
 
@@ -687,10 +894,14 @@ def generate_chromium_preset(
         "cross_os_simulated": cross_os,
         "tls_native_aligned": tls_native_aligned,
         "fidelity_note": fidelity_note,
-        "template_label": chosen["label"],
+        "template_label": picked_cand["template_label"],
+        "hardware_signature": hw_sig,
+        "hardware_pool_size": pool_size,
+        "hardware_pool_exhausted": pool_exhausted,
+        "hardware_collision": collision,
         "chromium_platform": chosen_platform,
         "chromium_user_agent": ua,
-        "chromium_webgl": chosen["chromium_webgl"],
+        "chromium_webgl": chosen_webgl,
         "chromium_screen": screen,
         "browser_window_size": window_size,
         "browser_language": browser_language,

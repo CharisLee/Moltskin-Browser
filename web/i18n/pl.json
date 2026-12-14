@@ -4436,7 +4436,6 @@
     "设置分区快速定位": "Settings section quick navigation",
     "鉴权兼容接口（推荐 · 始终可用）": "Authenticated Compat Endpoint (Recommended · Always On)",
     "支持 Excel (.xlsx)、CSV、JSON 及 AdsPower 文本导出 (.txt) 一键迁移": "Obsługuje migrację 1 kliknięciem z Excel (.xlsx), CSV, JSON i tekstu AdsPower (.txt)",
-    "单次最多 500 行；自动识别比特浏览器 / AdsPower 导出的表格、JSON 与 key=value 文本、代理、2FA、系统指纹与大体积 Cookie": "Do 500 wierszy naraz; automatycznie wykrywa tabele, JSON i tekst key=value BitBrowser / AdsPower, proxy, 2FA, odcisk OS i duże pliki cookie",
     "点击或拖拽上传 Excel、CSV、TXT 或 JSON 文件": "Kliknij lub przeciągnij, aby przesłać plik Excel, CSV, TXT lub JSON",
     "点击选择或将 .xlsx / .csv / .txt / .json 文件拖到此处": "Kliknij, aby wybrać lub przeciągnij plik .xlsx / .csv / .txt / .json tutaj",
     "兼容比特浏览器 / AdsPower 导出的 Excel、CSV、JSON 与 AdsPower 文本 (.txt)，自动识别编码与字段，最大 20 MB": "Obsługuje eksporty Excel, CSV, JSON z BitBrowser / AdsPower oraz tekst AdsPower (.txt), automatyczne wykrywanie kodowania i pól (maks. 20 MB)",
@@ -5278,7 +5277,8 @@
     "极速操控：AI 毫秒级直达点击与输入，无拟人延迟，速度最快": "Szybkie AI: natychmiastowe kliknięcia i wpisywanie bez opóźnień",
     "生物特征：全程强制拟人贝塞尔轨迹与真人击键节奏，更稳更抗风控": "Biometryczny: zawsze używa krzywych Béziera i ludzkiego tempa pisania dla maksymalnej stabilności",
     "直连模式自动探测出口 IP": "Automatycznie wykrywaj IP wyjściowe w trybie bezpośrednim",
-    "关闭后直连窗口跳过外网出口探测并停止面板定时查询，秒开窗口且不向 ipinfo 暴露出口 IP": "Po wyłączeniu profile bezpośrednie pomijają sprawdzanie zewnętrznego IP przy starcie i zatrzymują okresowe zapytania do ipinfo"
+    "关闭后直连窗口跳过外网出口探测并停止面板定时查询，秒开窗口且不向 ipinfo 暴露出口 IP": "Po wyłączeniu profile bezpośrednie pomijają sprawdzanie zewnętrznego IP przy starcie i zatrzymują okresowe zapytania do ipinfo",
+    "单次最多 2000 行；自动识别比特浏览器 / AdsPower 导出的表格、JSON 与 key=value 文本、代理、2FA、系统指纹与大体积 Cookie": "Do 2000 wierszy naraz; automatycznie wykrywa tabele, JSON i tekst key=value BitBrowser / AdsPower, proxy, 2FA, odcisk OS i duże pliki cookie"
   },
   "tpl": [
     [

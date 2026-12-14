@@ -129,6 +129,8 @@ class ChromiumPresetRequest(BaseModel):
     chromium_version: str = Field(default="", pattern=rf"^(?:{chromium_native.VERSION_PATTERN})?$")
     seed: int | None = None
     proxy_id: str | None = None
+    exclude_signatures: list[str] = Field(default_factory=list, max_length=5000)
+    avoid_existing: bool = True
 
 
 class ProxyCreate(BaseModel):

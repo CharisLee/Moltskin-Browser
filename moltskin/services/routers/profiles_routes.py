@@ -193,8 +193,11 @@ def preview_profile_preset(payload: PresetPreviewRequest):
         # The requested build is part of the snapshot. Old drafts without a
         # recorded version are regenerated when the user explicitly previews.
         if preset.get("chromium_version") != payload.chromium_version:
+            existing_hw = chromium_presets.load_existing_hardware_signatures(conn)
             preset = chromium_presets.generate_chromium_preset(
-                resolved_os, chromium_version=payload.chromium_version
+                resolved_os,
+                chromium_version=payload.chromium_version,
+                exclude_signatures=existing_hw or None,
             )
             preset["chromium_version"] = payload.chromium_version
             conn.execute(
@@ -224,13 +227,19 @@ def create_chromium_fingerprint_preset(payload: ChromiumPresetRequest = Body(def
     px_country = ""
     px_timezone = ""
     px_exit_ip = ""
-    if payload.proxy_id:
-        with db.session() as conn:
+    exclude_counts: dict[str, int] = {}
+    with db.session() as conn:
+        if payload.proxy_id:
             p_geo = conn.execute("SELECT country, timezone, exit_ip FROM proxies WHERE id=?", (payload.proxy_id,)).fetchone()
-        if p_geo is not None:
-            px_country = p_geo["country"] or ""
-            px_timezone = p_geo["timezone"] or ""
-            px_exit_ip = p_geo["exit_ip"] or ""
+            if p_geo is not None:
+                px_country = p_geo["country"] or ""
+                px_timezone = p_geo["timezone"] or ""
+                px_exit_ip = p_geo["exit_ip"] or ""
+        if payload.avoid_existing:
+            exclude_counts = chromium_presets.load_existing_hardware_signatures(conn)
+    for sig in payload.exclude_signatures:
+        if sig:
+            exclude_counts[sig] = exclude_counts.get(sig, 0) + 1
     try:
         preset = chromium_presets.generate_chromium_preset(
             payload.os_family,
@@ -239,6 +248,7 @@ def create_chromium_fingerprint_preset(payload: ChromiumPresetRequest = Body(def
             proxy_country=px_country,
             proxy_timezone=px_timezone,
             proxy_exit_ip=px_exit_ip,
+            exclude_signatures=exclude_counts or None,
         )
     except ValueError as exc:
         raise HTTPException(422, detail={"code": "INVALID_PRESET_REQUEST", "message": str(exc)}) from exc

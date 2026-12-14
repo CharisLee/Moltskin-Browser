@@ -653,3 +653,179 @@ def test_adspower_txt_detection_has_no_false_positives_on_csv_and_handles_single
     assert err is None
     assert len(kept) == 1 and kept[0]["name"] == "sid"
     assert any("分区" in w for w in warns)
+
+
+def test_table_import_inherits_global_profile_defaults(api):
+    # Configure non-default global template (local_fonts=restricted, privacy, startup, fixed locale)
+    upd = api.put(
+        "/api/v1/settings",
+        json={
+            "profile_defaults": {
+                "language_mode": "fixed",
+                "browser_language": "en-US",
+                "browser_timezone": "America/New_York",
+                "startup_page": "custom",
+                "startup_urls": ["https://template.example.com"],
+                "local_fonts": "restricted",
+                "webrtc_policy": "disabled",
+                "geolocation": "blocked",
+                "block_images": True,
+                "chromium_mute_audio": True,
+                "chromium_canvas_noise": True,
+                "chromium_audio_noise": True,
+            }
+        },
+    )
+    assert upd.status_code == 200, upd.text
+
+    csv_text = (
+        "acc_id,name,os,startup_urls\n"
+        "tpl_01,Template-Row-DefaultUrl,macOS,\n"
+        "tpl_02,Template-Row-CustomUrl,macOS,https://row-specific.example.com\n"
+    )
+    res = api.post(
+        "/api/v1/import/table/commit",
+        json={"pasted_text": csv_text, "randomize_fingerprint": True},
+    ).raise_for_status().json()["data"]
+    assert res["created"] == 2
+    assert res["failed_count"] == 0
+
+    profiles = [
+        api.get(f"/api/v1/profiles/{item['id']}").raise_for_status().json()["data"]
+        for item in res["created_profiles"]
+    ]
+    for p in profiles:
+        assert p["local_fonts"] == "restricted"
+        assert p["webrtc_policy"] == "disabled"
+        assert p["geolocation"] == "blocked"
+        assert p["block_images"] is True
+        assert p["chromium_mute_audio"] is True
+        assert p["chromium_canvas_noise"] is True
+        assert p["chromium_audio_noise"] is True
+        assert p["browser_language"] == "en-US"
+        assert p["browser_timezone"] == "America/New_York"
+
+    assert profiles[0]["startup_page"] == "custom"
+    assert profiles[0]["startup_urls"] == ["https://template.example.com"]
+    assert profiles[1]["startup_page"] == "custom"
+    assert profiles[1]["startup_urls"] == ["https://row-specific.example.com"]
+
+    # Also test randomize_fingerprint=False inherits template hardware & noise
+    csv_no_rand = "acc_id,name\ntpl_03,Template-NoRand\n"
+    res2 = api.post(
+        "/api/v1/import/table/commit",
+        json={"pasted_text": csv_no_rand, "randomize_fingerprint": False},
+    ).raise_for_status().json()["data"]
+    assert res2["created"] == 1
+    p3 = api.get(f"/api/v1/profiles/{res2['created_profiles'][0]['id']}").raise_for_status().json()["data"]
+    assert p3["local_fonts"] == "restricted"
+    assert p3["chromium_canvas_noise"] is True
+    assert p3["chromium_audio_noise"] is True
+
+
+def test_table_import_external_id_idempotent_retry_and_per_row_transaction(api):
+    # Limit to 3 profiles so row 5 fails with profile_limit while row 4 fails with invalid 2FA;
+    # rows 1-3 MUST commit independently without being rolled back.
+    api.put("/api/v1/settings", json={"profile_limit": 3}).raise_for_status()
+
+    csv_round1 = (
+        "acc_id,name,totp_secret\n"
+        "ads_id_01,Shop-01,JBSWY3DPEHPK3PXP\n"
+        "ads_id_02,Shop-02,JBSWY3DPEHPK3PXP\n"
+        "ads_id_03,Shop-03,JBSWY3DPEHPK3PXP\n"
+        "ads_id_04,Shop-04,NOT_VALID_BASE32!!!\n"
+        "ads_id_05,Shop-05,JBSWY3DPEHPK3PXP\n"
+    )
+    r1 = api.post("/api/v1/import/table/commit", json={"pasted_text": csv_round1}).raise_for_status().json()["data"]
+    assert r1["created"] == 3
+    assert r1["failed_count"] == 2
+    assert r1["skipped_duplicates"] == 0
+    failed_ext_ids = {f["external_id"] for f in r1["failed"]}
+    assert failed_ext_ids == {"ads_id_04", "ads_id_05"}
+
+    # Previewing the fixed full CSV flags rows 1-3 as already imported (duplicate_external_id)
+    api.put("/api/v1/settings", json={"profile_limit": 20}).raise_for_status()
+    csv_round2 = csv_round1.replace("NOT_VALID_BASE32!!!", "JBSWY3DPEHPK3PXP")
+    prev = api.post("/api/v1/import/table/preview", json={"pasted_text": csv_round2}).raise_for_status().json()["data"]
+    assert prev["summary"]["duplicate_rows"] == 3
+    assert prev["summary"]["new_rows"] == 2
+    assert [r["duplicate_external_id"] for r in prev["rows"]] == [True, True, True, False, False]
+
+    # Re-committing the FULL 5-row file is 100% idempotent: skips 1-3, creates ONLY 4 & 5!
+    r2 = api.post("/api/v1/import/table/commit", json={"pasted_text": csv_round2}).raise_for_status().json()["data"]
+    assert r2["created"] == 2
+    assert r2["skipped_duplicates"] == 3
+    assert r2["failed_count"] == 0
+    assert {p["external_id"] for p in r2["created_profiles"]} == {"ads_id_04", "ads_id_05"}
+
+    # Third commit of the exact same file creates 0 new profiles
+    r3 = api.post("/api/v1/import/table/commit", json={"pasted_text": csv_round2}).raise_for_status().json()["data"]
+    assert r3["created"] == 0
+    assert r3["skipped_duplicates"] == 5
+
+    with db.session() as conn:
+        total = conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0]
+        ext_ids = {
+            row["external_id"]
+            for row in conn.execute("SELECT external_id FROM profiles WHERE external_id != ''").fetchall()
+        }
+    assert total == 5
+    assert ext_ids == {"ads_id_01", "ads_id_02", "ads_id_03", "ads_id_04", "ads_id_05"}
+
+
+def test_table_import_567_macos_rows_single_batch_zero_collisions_and_idempotent(api):
+    api.put(
+        "/api/v1/settings",
+        json={
+            "profile_limit": 1000,
+            "profile_defaults": {"local_fonts": "restricted"},
+        },
+    ).raise_for_status()
+
+    lines = ["acc_id,name,os"]
+    for i in range(1, 568):
+        lines.append(f"ads_{i:04d},MacEnv-{i:04d},macOS")
+    csv_567 = "\n".join(lines) + "\n"
+
+    # Single-batch commit of all 567 environments (previously blocked at MAX_ROWS=500)
+    res = api.post(
+        "/api/v1/import/table/commit",
+        files={"file": ("migrate-567.csv", csv_567.encode("utf-8"), "text/csv")},
+    ).raise_for_status().json()["data"]
+    assert res["created"] == 567
+    assert res["failed_count"] == 0
+    assert res["skipped_duplicates"] == 0
+    assert res["hardware_collision_pairs"] == 0
+    assert res["hardware_pool_exhausted"] is False
+    assert res["hardware_pool_size"] >= 1500
+
+    sigs = [p["hardware_signature"] for p in res["created_profiles"]]
+    assert len(set(sigs)) == 567
+
+    with db.session() as conn:
+        restricted_cnt = conn.execute("SELECT COUNT(*) FROM profiles WHERE local_fonts='restricted'").fetchone()[0]
+        total_cnt = conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0]
+    assert total_cnt == 567
+    assert restricted_cnt == 567
+
+    # Re-running the identical 567-row file must create 0 duplicates
+    retry = api.post(
+        "/api/v1/import/table/commit",
+        files={"file": ("migrate-567.csv", csv_567.encode("utf-8"), "text/csv")},
+    ).raise_for_status().json()["data"]
+    assert retry["created"] == 0
+    assert retry["skipped_duplicates"] == 567
+
+
+def test_table_import_max_rows_env_configurable(api, monkeypatch):
+    monkeypatch.setenv("MOLTSKIN_TABLE_IMPORT_MAX_ROWS", "120")
+    rows_121 = "acc_id,name\n" + "\n".join(f"id_{i},Env-{i}" for i in range(121)) + "\n"
+    err = api.post("/api/v1/import/table/preview", json={"pasted_text": rows_121})
+    assert err.status_code == 422, err.text
+    assert "120" in err.json()["error"]["message"]
+
+    rows_120 = "acc_id,name\n" + "\n".join(f"id_{i},Env-{i}" for i in range(120)) + "\n"
+    ok = api.post("/api/v1/import/table/preview", json={"pasted_text": rows_120})
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["data"]["summary"]["total_rows"] == 120
+    assert ok.json()["data"]["summary"]["max_rows"] == 120

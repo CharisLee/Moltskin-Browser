@@ -4436,7 +4436,6 @@
     "设置分区快速定位": "Settings section quick navigation",
     "鉴权兼容接口（推荐 · 始终可用）": "Authenticated Compat Endpoint (Recommended · Always On)",
     "支持 Excel (.xlsx)、CSV、JSON 及 AdsPower 文本导出 (.txt) 一键迁移": "Prend en charge la migration en 1 clic depuis Excel (.xlsx), CSV, JSON et texte AdsPower (.txt)",
-    "单次最多 500 行；自动识别比特浏览器 / AdsPower 导出的表格、JSON 与 key=value 文本、代理、2FA、系统指纹与大体积 Cookie": "Jusqu'à 500 lignes par lot ; détecte automatiquement tableaux, JSON et texte key=value BitBrowser / AdsPower, proxys, 2FA, empreintes OS et gros cookies",
     "点击或拖拽上传 Excel、CSV、TXT 或 JSON 文件": "Cliquez ou glissez pour importer un fichier Excel, CSV, TXT ou JSON",
     "点击选择或将 .xlsx / .csv / .txt / .json 文件拖到此处": "Cliquez pour choisir ou déposez un fichier .xlsx / .csv / .txt / .json ici",
     "兼容比特浏览器 / AdsPower 导出的 Excel、CSV、JSON 与 AdsPower 文本 (.txt)，自动识别编码与字段，最大 20 MB": "Compatible avec les exports Excel, CSV, JSON BitBrowser / AdsPower et texte AdsPower (.txt), détection automatique de l'encodage et des champs (max 20 Mo)",
@@ -5278,7 +5277,8 @@
     "极速操控：AI 毫秒级直达点击与输入，无拟人延迟，速度最快": "IA Rapide : clics et saisie directs en millisecondes, sans délai simulé",
     "生物特征：全程强制拟人贝塞尔轨迹与真人击键节奏，更稳更抗风控": "Biométrique : utilise toujours des trajectoires de Bézier et une frappe humaine pour une stabilité maximale",
     "直连模式自动探测出口 IP": "Détecter automatiquement l'IP de sortie en mode direct",
-    "关闭后直连窗口跳过外网出口探测并停止面板定时查询，秒开窗口且不向 ipinfo 暴露出口 IP": "Une fois désactivé, les profils directs ignorent la détection IP externe au lancement et arrêtent les requêtes ipinfo périodiques"
+    "关闭后直连窗口跳过外网出口探测并停止面板定时查询，秒开窗口且不向 ipinfo 暴露出口 IP": "Une fois désactivé, les profils directs ignorent la détection IP externe au lancement et arrêtent les requêtes ipinfo périodiques",
+    "单次最多 2000 行；自动识别比特浏览器 / AdsPower 导出的表格、JSON 与 key=value 文本、代理、2FA、系统指纹与大体积 Cookie": "Jusqu'à 2000 lignes par lot ; détecte automatiquement tableaux, JSON et texte key=value BitBrowser / AdsPower, proxys, 2FA, empreintes OS et gros cookies"
   },
   "tpl": [
     [

@@ -4436,7 +4436,6 @@
     "设置分区快速定位": "Settings section quick navigation",
     "鉴权兼容接口（推荐 · 始终可用）": "Authenticated Compat Endpoint (Recommended · Always On)",
     "支持 Excel (.xlsx)、CSV、JSON 及 AdsPower 文本导出 (.txt) 一键迁移": "Excel (.xlsx), CSV, JSON ve AdsPower metin (.txt) dosyalarından tek tıkla geçişi destekler",
-    "单次最多 500 行；自动识别比特浏览器 / AdsPower 导出的表格、JSON 与 key=value 文本、代理、2FA、系统指纹与大体积 Cookie": "Toplu işlem başına en fazla 500 satır; BitBrowser / AdsPower tablolarını, JSON ve key=value metnini, proxy, 2FA, OS parmak izi ve büyük çerezleri otomatik algılar",
     "点击或拖拽上传 Excel、CSV、TXT 或 JSON 文件": "Excel, CSV, TXT veya JSON dosyası yüklemek için tıklayın veya sürükleyin",
     "点击选择或将 .xlsx / .csv / .txt / .json 文件拖到此处": "Seçmek için tıklayın veya .xlsx / .csv / .txt / .json dosyasını buraya sürükleyin",
     "兼容比特浏览器 / AdsPower 导出的 Excel、CSV、JSON 与 AdsPower 文本 (.txt)，自动识别编码与字段，最大 20 MB": "BitBrowser / AdsPower Excel, CSV, JSON ve AdsPower metin (.txt) dışa aktarımlarıyla uyumlu, otomatik kodlama ve alan algılama (maks. 20 MB)",
@@ -5278,7 +5277,8 @@
     "极速操控：AI 毫秒级直达点击与输入，无拟人延迟，速度最快": "Hızlı AI: simülasyon gecikmesi olmadan milisaniyede doğrudan tıklama ve yazma",
     "生物特征：全程强制拟人贝塞尔轨迹与真人击键节奏，更稳更抗风控": "Biyometrik: maksimum kararlılık için her zaman Bezier fare yörüngesi ve insan yazım ritmi kullanır",
     "直连模式自动探测出口 IP": "Doğrudan modda çıkış IP adresini otomatik algıla",
-    "关闭后直连窗口跳过外网出口探测并停止面板定时查询，秒开窗口且不向 ipinfo 暴露出口 IP": "Kapatıldığında doğrudan profiller açılışta harici IP sorgusunu atlar ve panelin periyodik ipinfo isteklerini durdurur"
+    "关闭后直连窗口跳过外网出口探测并停止面板定时查询，秒开窗口且不向 ipinfo 暴露出口 IP": "Kapatıldığında doğrudan profiller açılışta harici IP sorgusunu atlar ve panelin periyodik ipinfo isteklerini durdurur",
+    "单次最多 2000 行；自动识别比特浏览器 / AdsPower 导出的表格、JSON 与 key=value 文本、代理、2FA、系统指纹与大体积 Cookie": "Toplu işlem başına en fazla 2000 satır; BitBrowser / AdsPower tablolarını, JSON ve key=value metnini, proxy, 2FA, OS parmak izi ve büyük çerezleri otomatik algılar"
   },
   "tpl": [
     [

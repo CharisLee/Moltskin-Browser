@@ -4436,7 +4436,6 @@
     "设置分区快速定位": "Settings section quick navigation",
     "鉴权兼容接口（推荐 · 始终可用）": "Authenticated Compat Endpoint (Recommended · Always On)",
     "支持 Excel (.xlsx)、CSV、JSON 及 AdsPower 文本导出 (.txt) 一键迁移": "Excel (.xlsx)・CSV・JSON・AdsPower テキスト (.txt) のワンクリック移行に対応",
-    "单次最多 500 行；自动识别比特浏览器 / AdsPower 导出的表格、JSON 与 key=value 文本、代理、2FA、系统指纹与大体积 Cookie": "1回最大500件。BitBrowser / AdsPower の表・JSON・key=value テキスト、プロキシ、2FA、OS指紋、大容量 Cookie を自動認識",
     "点击或拖拽上传 Excel、CSV、TXT 或 JSON 文件": "クリックまたはドラッグして Excel・CSV・TXT・JSON ファイルをアップロード",
     "点击选择或将 .xlsx / .csv / .txt / .json 文件拖到此处": "クリックして選択、または .xlsx / .csv / .txt / .json ファイルをここにドラッグ",
     "兼容比特浏览器 / AdsPower 导出的 Excel、CSV、JSON 与 AdsPower 文本 (.txt)，自动识别编码与字段，最大 20 MB": "BitBrowser / AdsPower の Excel・CSV・JSON・AdsPower テキスト (.txt) に対応。文字コードと項目を自動認識（最大 20 MB）",
@@ -5278,7 +5277,8 @@
     "极速操控：AI 毫秒级直达点击与输入，无拟人延迟，速度最快": "高速AI操作：擬人遅延なしでミリ秒単位の即時クリック・入力を実行",
     "生物特征：全程强制拟人贝塞尔轨迹与真人击键节奏，更稳更抗风控": "生体模倣：常にベジェ曲線マウス移動と自然な打鍵リズムを適用し、検知対策を最大化",
     "直连模式自动探测出口 IP": "直接接続時に出口 IP を自動検出",
-    "关闭后直连窗口跳过外网出口探测并停止面板定时查询，秒开窗口且不向 ipinfo 暴露出口 IP": "オフにすると直接接続ウィンドウは起動時の外部 IP 検出とパネルの定期 ipinfo 照会を停止し、即座に起動します"
+    "关闭后直连窗口跳过外网出口探测并停止面板定时查询，秒开窗口且不向 ipinfo 暴露出口 IP": "オフにすると直接接続ウィンドウは起動時の外部 IP 検出とパネルの定期 ipinfo 照会を停止し、即座に起動します",
+    "单次最多 2000 行；自动识别比特浏览器 / AdsPower 导出的表格、JSON 与 key=value 文本、代理、2FA、系统指纹与大体积 Cookie": "1回最大2000件。BitBrowser / AdsPower の表・JSON・key=value テキスト、プロキシ、2FA、OS指紋、大容量 Cookie を自動認識"
   },
   "tpl": [
     [

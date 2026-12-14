@@ -4436,7 +4436,6 @@
     "设置分区快速定位": "Settings section quick navigation",
     "鉴权兼容接口（推荐 · 始终可用）": "Authenticated Compat Endpoint (Recommended · Always On)",
     "支持 Excel (.xlsx)、CSV、JSON 及 AdsPower 文本导出 (.txt) 一键迁移": "Hỗ trợ di chuyển 1 chạm từ Excel (.xlsx), CSV, JSON và văn bản AdsPower (.txt)",
-    "单次最多 500 行；自动识别比特浏览器 / AdsPower 导出的表格、JSON 与 key=value 文本、代理、2FA、系统指纹与大体积 Cookie": "Tối đa 500 dòng mỗi lần; tự nhận diện bảng, JSON và văn bản key=value từ BitBrowser / AdsPower, proxy, 2FA, dấu vân tay OS và Cookie lớn",
     "点击或拖拽上传 Excel、CSV、TXT 或 JSON 文件": "Nhấp hoặc kéo để tải lên tệp Excel, CSV, TXT hoặc JSON",
     "点击选择或将 .xlsx / .csv / .txt / .json 文件拖到此处": "Nhấp để chọn hoặc kéo tệp .xlsx / .csv / .txt / .json vào đây",
     "兼容比特浏览器 / AdsPower 导出的 Excel、CSV、JSON 与 AdsPower 文本 (.txt)，自动识别编码与字段，最大 20 MB": "Tương thích xuất Excel, CSV, JSON từ BitBrowser / AdsPower và tệp văn bản AdsPower (.txt), tự nhận diện mã hóa và cột (tối đa 20 MB)",
@@ -5278,7 +5277,8 @@
     "极速操控：AI 毫秒级直达点击与输入，无拟人延迟，速度最快": "Siêu tốc AI: nhấp và nhập trực tiếp ở mức mili giây, không có độ trễ mô phỏng",
     "生物特征：全程强制拟人贝塞尔轨迹与真人击键节奏，更稳更抗风控": "Sinh trắc học: luôn dùng quỹ đạo chuột Bezier và nhịp gõ như người thật để chống phát hiện ổn định nhất",
     "直连模式自动探测出口 IP": "Tự động dò IP đầu ra ở chế độ trực tiếp",
-    "关闭后直连窗口跳过外网出口探测并停止面板定时查询，秒开窗口且不向 ipinfo 暴露出口 IP": "Khi tắt, hồ sơ trực tiếp bỏ qua kiểm tra IP bên ngoài khi mở và dừng truy vấn ipinfo định kỳ để khởi chạy tức thì"
+    "关闭后直连窗口跳过外网出口探测并停止面板定时查询，秒开窗口且不向 ipinfo 暴露出口 IP": "Khi tắt, hồ sơ trực tiếp bỏ qua kiểm tra IP bên ngoài khi mở và dừng truy vấn ipinfo định kỳ để khởi chạy tức thì",
+    "单次最多 2000 行；自动识别比特浏览器 / AdsPower 导出的表格、JSON 与 key=value 文本、代理、2FA、系统指纹与大体积 Cookie": "Tối đa 2000 dòng mỗi lần; tự nhận diện bảng, JSON và văn bản key=value từ BitBrowser / AdsPower, proxy, 2FA, dấu vân tay OS và Cookie lớn"
   },
   "tpl": [
     [

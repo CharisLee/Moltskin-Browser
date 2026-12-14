@@ -306,7 +306,7 @@
   <div class="modal" style="width:520px">
     <div class="head"><span id="batchTitle">批量创建窗口</span><button class="x" data-close="batchMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button></div>
     <div class="body">
-      <div class="field"><label for="bCount">数量</label><input class="input" id="bCount" type="number" min="1" max="200" value="5"></div>
+      <div class="field"><label for="bCount">数量</label><input class="input" id="bCount" type="number" min="1" max="1000" value="5"></div>
       <div class="field"><label for="bStart">起始序号</label><input class="input" id="bStart" type="number" min="1" value="1"></div>
       <div class="field full"><label for="bPrefix">名称前缀</label><input class="input" id="bPrefix" placeholder="环境">
         <div class="hint" id="batchPreview" style="margin-top:4px"></div>
@@ -735,7 +735,7 @@
         <div class="ti-tpl-bar">
           <div>
             <strong>支持 Excel (.xlsx)、CSV、JSON 及 AdsPower 文本导出 (.txt) 一键迁移</strong>
-            <div class="hint">单次最多 500 行；自动识别比特浏览器 / AdsPower 导出的表格、JSON 与 key=value 文本、代理、2FA、系统指纹与大体积 Cookie</div>
+            <div class="hint">单次最多 2000 行；自动识别比特浏览器 / AdsPower 导出的表格、JSON 与 key=value 文本、代理、2FA、系统指纹与大体积 Cookie</div>
           </div>
           <div class="ti-tpl-actions">
             <button class="btn small" type="button" id="tiTplXlsxBtn">下载 Excel 模板 (.xlsx)</button>

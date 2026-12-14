@@ -5,7 +5,10 @@ from __future__ import annotations
 import csv
 import io
 import json
+import os
 import re
+import shutil
+import sqlite3
 import sys
 import uuid
 import zipfile
@@ -22,8 +25,10 @@ from . import (
     cookies as cookie_store,
     db,
     geoip,
+    profile_defaults,
     proxy_parser,
     proxy_settings,
+    schemas,
     social_accounts,
     vault as secret_vault,
 )
@@ -33,8 +38,29 @@ MAX_FILE_BYTES = 20 * 1024 * 1024  # 20 MiB (supports bulk multi-profile exports
 MAX_CSV_FIELD_BYTES = 4 * 1024 * 1024  # 4 MiB per CSV cell (exceeds Python default 128 KiB limit)
 MAX_XLSX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024  # 50 MiB zip-bomb guard
 MAX_XLSX_ENTRIES = 200
-MAX_ROWS = 500
+MAX_ROWS = 2000
+_MIN_CONFIGURABLE_ROWS = 100
+_MAX_CONFIGURABLE_ROWS = 10000
 MAX_COLS = 64
+
+
+def max_import_rows() -> int:
+    """Return effective single-batch table import row limit (default 2000, configurable via env or settings)."""
+    raw = os.getenv("MOLTSKIN_TABLE_IMPORT_MAX_ROWS", "").strip()
+    if not raw:
+        try:
+            setting_val = db.get_setting("table_import_max_rows", None)
+            if setting_val is not None:
+                raw = str(setting_val).strip()
+        except Exception:  # noqa: BLE001
+            raw = ""
+    if raw:
+        try:
+            val = int(raw)
+            return max(_MIN_CONFIGURABLE_ROWS, min(_MAX_CONFIGURABLE_ROWS, val))
+        except ValueError:
+            pass
+    return MAX_ROWS
 
 _XML_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 _CELL_REF_RE = re.compile(r"^([A-Za-z]+)(\d+)$")
@@ -51,6 +77,7 @@ _URL_LIKE_RE = re.compile(r"^https?://", re.I)
 # Canonical import fields shown in the UI column mapper
 FIELD_SPECS: tuple[dict[str, Any], ...] = (
     {"key": "name", "label": "窗口名称", "group": "basic", "secret": False},
+    {"key": "external_id", "label": "外部编号 / 幂等键 (acc_id / serial)", "group": "basic", "secret": False},
     {"key": "social_platform", "label": "平台", "group": "basic", "secret": False},
     {"key": "account_username", "label": "账号 / 邮箱", "group": "account", "secret": False},
     {"key": "account_password", "label": "账号密码", "group": "account", "secret": True},
@@ -82,6 +109,11 @@ _HEADER_ALIASES: dict[str, tuple[str, ...]] = {
         "名称", "店铺名称", "店铺名",
         "name", "profile", "profilename", "window", "windowname", "accountname", "title",
         "envname", "browsername", "accname", "shopname",
+    ),
+    "external_id": (
+        "acc_id", "accid", "user_id", "userid", "serial_number", "serialnumber", "serial",
+        "external_id", "externalid", "env_id", "envid", "browser_id", "browserid",
+        "外部id", "外部编号", "原平台id", "原平台编号", "环境id", "账号id", "序列号",
     ),
     "social_platform": (
         "平台", "账号平台", "打开平台", "社媒平台", "所属平台", "站点", "渠道",
@@ -361,7 +393,7 @@ def read_xlsx_bytes(data: bytes) -> list[list[str]]:
                 line = [row_cells.get(i, "").strip() for i in range(max_c + 1)]
                 if any(line):
                     rows.append(line)
-            if len(rows) > MAX_ROWS + 5:
+            if len(rows) > max_import_rows() + 5:
                 break
 
     return rows
@@ -404,12 +436,13 @@ def parse_delimited_text(text: str) -> list[list[str]]:
     _ensure_csv_field_size_limit()
     reader = csv.reader(io.StringIO(clean), delimiter=delimiter)
     rows: list[list[str]] = []
+    row_limit = max_import_rows()
     try:
         for raw_row in reader:
             trimmed = [str(cell or "").strip() for cell in raw_row[:MAX_COLS]]
             if any(trimmed):
                 rows.append(trimmed)
-            if len(rows) > MAX_ROWS + 5:
+            if len(rows) > row_limit + 5:
                 break
     except csv.Error as exc:
         raise TableImportError(f"CSV / 文本表格解析失败（如单元格过大或引号未闭合）：{exc}") from exc
@@ -508,8 +541,9 @@ def parse_adspower_kv_text(text: str) -> tuple[list[str], list[list[str]], str]:
 
     if not records:
         raise TableImportError("AdsPower 文本内容中未解析到有效的环境记录")
-    if len(records) > MAX_ROWS:
-        raise TableImportError(f"单次最多导入 {MAX_ROWS} 行，当前 AdsPower 文本共 {len(records)} 条，请分批导入")
+    row_limit = max_import_rows()
+    if len(records) > row_limit:
+        raise TableImportError(f"单次最多导入 {row_limit} 行，当前 AdsPower 文本共 {len(records)} 条，请分批导入")
 
     # Preserve canonical name fallback (acc_id / id) only when `name` is empty
     for rec in records:
@@ -911,6 +945,12 @@ def _flatten_json_profile_record(rec: dict[str, Any]) -> tuple[dict[str, str], s
             continue
         _put(k, raw_v, overwrite=True)
 
+    # Preserve BitBrowser native profile ID as external_id for idempotent re-imports
+    if hint == "bitbrowser" and rec.get("id") and not any(
+        flat.get(k) for k in ("external_id", "acc_id", "user_id", "serial_number", "env_id", "browser_id")
+    ):
+        _put("external_id", rec.get("id"))
+
     return flat, hint
 
 
@@ -953,8 +993,9 @@ def parse_json_table(text: str) -> tuple[list[str], list[list[str]], str]:
     dict_records = [r for r in records if isinstance(r, dict)]
     if not dict_records:
         raise TableImportError("JSON 窗口列表为空，没有可导入的记录")
-    if len(dict_records) > MAX_ROWS:
-        raise TableImportError(f"单次最多导入 {MAX_ROWS} 行，当前 JSON 共 {len(dict_records)} 条，请分批导入")
+    row_limit = max_import_rows()
+    if len(dict_records) > row_limit:
+        raise TableImportError(f"单次最多导入 {row_limit} 行，当前 JSON 共 {len(dict_records)} 条，请分批导入")
 
     flat_rows: list[dict[str, str]] = []
     headers: list[str] = []
@@ -1082,8 +1123,9 @@ def _parse_input_table_with_source(
     data_rows = [r for r in data_rows if any(c.strip() for c in r)]
     if not data_rows:
         raise TableImportError("表头下方没有可导入的数据行")
-    if len(data_rows) > MAX_ROWS:
-        raise TableImportError(f"单次最多导入 {MAX_ROWS} 行，当前表格共 {len(data_rows)} 行，请分批导入")
+    row_limit = max_import_rows()
+    if len(data_rows) > row_limit:
+        raise TableImportError(f"单次最多导入 {row_limit} 行，当前表格共 {len(data_rows)} 行，请分批导入")
 
     return headers, data_rows, had_header, source_hint
 
@@ -1461,6 +1503,8 @@ def _parse_resolution_cell(raw: str, os_family: str = "") -> tuple[str, str]:
 class ParsedImportRow:
     row_num: int
     name: str = ""
+    external_id: str = ""
+    duplicate_external_id: bool = False
     social_platform: str = ""
     account_username: str = ""
     account_password: str = ""
@@ -1547,6 +1591,10 @@ def _analyze_rows(
             str(r["name"]).strip().lower()
             for r in conn.execute("SELECT name FROM profiles").fetchall()
         }
+        existing_external_ids = {
+            str(r["external_id"]).strip()
+            for r in conn.execute("SELECT external_id FROM profiles WHERE external_id != ''").fetchall()
+        }
         group_rows = conn.execute("SELECT id, name FROM groups").fetchall()
         groups_by_exact = {str(r["name"]).strip(): r["id"] for r in group_rows}
         groups_by_lower = {str(r["name"]).strip().lower(): (r["id"], str(r["name"]).strip()) for r in group_rows}
@@ -1572,6 +1620,7 @@ def _analyze_rows(
         current_count = int(conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0])
 
     seen_names_in_batch: set[str] = set()
+    seen_external_ids_in_batch: set[str] = set()
     seen_proxies_in_batch: set[tuple[str, str, int, str]] = set()
     seen_new_groups: set[str] = set()
     parsed_rows: list[ParsedImportRow] = []
@@ -1582,6 +1631,7 @@ def _analyze_rows(
         item = ParsedImportRow(row_num=row_num)
 
         raw_name = _cell(row, mapping, "name")
+        raw_external_id = _cell(row, mapping, "external_id")[:128]
         raw_platform = _cell(row, mapping, "social_platform")
         raw_user = _cell(row, mapping, "account_username")
         raw_pass = _cell(row, mapping, "account_password")
@@ -1616,6 +1666,17 @@ def _analyze_rows(
             item.chromium_screen = scr
             item.browser_window_size = win
 
+        item.external_id = raw_external_id
+        if item.external_id:
+            if item.external_id in existing_external_ids:
+                item.duplicate_external_id = True
+                item.warnings.append(f"外部编号 {item.external_id} 已导入，提交时将幂等跳过（不会重复创建）")
+            elif item.external_id in seen_external_ids_in_batch:
+                item.duplicate_external_id = True
+                item.warnings.append(f"表格内外部编号 {item.external_id} 重复，仅保留首次出现的行")
+            else:
+                seen_external_ids_in_batch.add(item.external_id)
+
         # Name auto-generation when omitted
         if raw_name:
             item.name = raw_name[:120]
@@ -1623,13 +1684,16 @@ def _analyze_rows(
             item.name = f"{raw_platform.strip()} · {raw_user.strip()}"[:120]
         elif raw_user:
             item.name = raw_user.strip()[:120]
+        elif item.external_id:
+            item.name = item.external_id[:120]
         else:
             item.name = f"导入窗口-{row_num}"
 
         low_name = item.name.lower()
-        if low_name in existing_names or low_name in seen_names_in_batch:
+        if not item.duplicate_external_id and (low_name in existing_names or low_name in seen_names_in_batch):
             item.warnings.append("窗口重名，导入时将自动追加编号后缀")
-        seen_names_in_batch.add(low_name)
+        if not item.duplicate_external_id:
+            seen_names_in_batch.add(low_name)
 
         # TOTP validation
         if raw_totp:
@@ -1716,21 +1780,26 @@ def _analyze_rows(
         parsed_rows.append(item)
 
     valid_count = sum(1 for r in parsed_rows if not r.errors)
+    duplicate_count = sum(1 for r in parsed_rows if not r.errors and r.duplicate_external_id)
+    new_valid_count = max(0, valid_count - duplicate_count)
     remaining_capacity = max(0, profile_limit - current_count) if profile_limit > 0 else None
     meta = {
         "total_rows": len(parsed_rows),
         "valid_rows": valid_count,
+        "new_rows": new_valid_count,
+        "duplicate_rows": duplicate_count,
         "warning_rows": sum(1 for r in parsed_rows if r.status == "warning"),
         "error_rows": sum(1 for r in parsed_rows if r.status == "error"),
-        "proxies_to_create": sum(1 for r in parsed_rows if not r.errors and r.proxy_action == "create"),
-        "proxies_to_reuse": sum(1 for r in parsed_rows if not r.errors and r.proxy_action == "reuse"),
-        "direct_proxy_warning_rows": sum(1 for r in parsed_rows if not r.errors and r.direct_ip_warning),
+        "proxies_to_create": sum(1 for r in parsed_rows if not r.errors and not r.duplicate_external_id and r.proxy_action == "create"),
+        "proxies_to_reuse": sum(1 for r in parsed_rows if not r.errors and not r.duplicate_external_id and r.proxy_action == "reuse"),
+        "direct_proxy_warning_rows": sum(1 for r in parsed_rows if not r.errors and not r.duplicate_external_id and r.direct_ip_warning),
         "groups_to_create": len(seen_new_groups),
-        "cookies_rows": sum(1 for r in parsed_rows if not r.errors and r.cookies),
+        "cookies_rows": sum(1 for r in parsed_rows if not r.errors and not r.duplicate_external_id and r.cookies),
         "profile_limit": profile_limit,
         "current_profiles": current_count,
         "remaining_capacity": remaining_capacity,
-        "exceeds_limit": remaining_capacity is not None and valid_count > remaining_capacity,
+        "exceeds_limit": remaining_capacity is not None and new_valid_count > remaining_capacity,
+        "max_rows": max_import_rows(),
     }
     return parsed_rows, meta
 
@@ -1794,6 +1863,8 @@ def preview_table(
                 "warnings": item.warnings,
                 "errors": item.errors,
                 "name": item.name,
+                "external_id": item.external_id,
+                "duplicate_external_id": item.duplicate_external_id,
                 "social_platform": item.social_platform,
                 "account_username": item.account_username,
                 "has_password": bool(item.account_password),
@@ -1875,10 +1946,16 @@ def commit_table(
     cookie_imported_profiles = 0
     vault_synced = 0
     failed: list[dict[str, Any]] = []
+    skipped_duplicates: list[dict[str, Any]] = []
     skipped_excluded = 0
+    batch_hw_sigs: list[str] = []
+    hw_existing_collisions = 0
+    hw_pool_exhausted = False
+    hw_pool_size = 0
 
     can_auto_webrtc = _can_auto_webrtc_proxy()
     profile_limit = int(db.get_setting("profile_limit", 200) or 0)
+    saved_defaults = profile_defaults.get_profile_defaults()
 
     with db.session() as conn:
         existing_groups_lower = {
@@ -1894,121 +1971,258 @@ def commit_table(
                 str(pr["username"] or "").strip(),
             )
             existing_proxies[key] = pr["id"]
+        existing_external_ids: dict[str, str] = {
+            str(r["external_id"]).strip(): r["id"]
+            for r in conn.execute("SELECT id, external_id FROM profiles WHERE external_id != ''").fetchall()
+        }
+        used_hw_sigs = chromium_presets.load_existing_hardware_signatures(conn)
 
-        for item in parsed_rows:
-            if item.row_num in excluded:
-                skipped_excluded += 1
-                continue
-            if item.errors:
-                failed.append(
-                    {
-                        "row_num": item.row_num,
-                        "name": item.name,
-                        "reason": "；".join(item.errors),
-                    }
-                )
-                continue
+    for item in parsed_rows:
+        if item.row_num in excluded:
+            skipped_excluded += 1
+            continue
+        if item.errors:
+            failed.append(
+                {
+                    "row_num": item.row_num,
+                    "name": item.name,
+                    "external_id": item.external_id,
+                    "reason": "；".join(item.errors),
+                }
+            )
+            continue
 
-            current_total = int(conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0])
-            if profile_limit > 0 and current_total >= profile_limit:
-                failed.append(
-                    {
-                        "row_num": item.row_num,
-                        "name": item.name,
-                        "reason": f"已达环境数量上限（{profile_limit}），可在设置中调高上限后继续导入",
-                    }
-                )
-                continue
+        if item.external_id and item.external_id in existing_external_ids:
+            skipped_duplicates.append(
+                {
+                    "row_num": item.row_num,
+                    "name": item.name,
+                    "external_id": item.external_id,
+                    "existing_profile_id": existing_external_ids[item.external_id],
+                    "reason": f"外部编号 {item.external_id} 已存在，已幂等跳过",
+                }
+            )
+            continue
 
-            ts = db.now()
+        ts = db.now()
+        pkey = _proxy_dedup_key(item.proxy) if item.proxy is not None else None
+        profile_id = f"pf_{uuid.uuid4().hex[:12]}"
+        user_data_dir = config.PROFILES_DIR / profile_id
+        created_dir = False
+        row_group_created: tuple[str, str, str] | None = None  # (gkey, group_id, group_name)
+        row_proxy_created: tuple[tuple[str, str, int, str], str] | None = None
+        row_proxy_reused = False
+        row_vault_synced = False
+        row_hw_sig = ""
+        row_hw_collision = False
+        row_hw_exhausted = False
+        row_hw_pool_size = 0
+        final_name = item.name
+        proxy_id: str | None = None
+        group_id: str | None = item.group_id
 
-            # Validate before making groups, proxies or directories. A requested
-            # preset must never turn into an empty profile on a generation error.
-            pkey = _proxy_dedup_key(item.proxy) if item.proxy is not None else None
-            proxy_id = existing_proxies.get(pkey) if reuse_proxy and pkey else None
-            px_country = px_tz = ""
-            if proxy_id:
-                p_geo = conn.execute("SELECT country, timezone FROM proxies WHERE id=?", (proxy_id,)).fetchone()
-                if p_geo is not None:
-                    px_country, px_tz = p_geo["country"] or "", p_geo["timezone"] or ""
-            preset: dict[str, Any] = {}
-            if randomize_fingerprint:
-                try:
-                    preset = chromium_presets.generate_chromium_preset(
-                        item.os_family or os_family or "auto",
-                        proxy_country=px_country,
-                        proxy_timezone=px_tz,
+        try:
+            with db.session() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+
+                if item.external_id:
+                    dup_row = conn.execute(
+                        "SELECT id FROM profiles WHERE external_id = ?",
+                        (item.external_id,),
+                    ).fetchone()
+                    if dup_row is not None:
+                        existing_external_ids[item.external_id] = dup_row["id"]
+                        skipped_duplicates.append(
+                            {
+                                "row_num": item.row_num,
+                                "name": item.name,
+                                "external_id": item.external_id,
+                                "existing_profile_id": dup_row["id"],
+                                "reason": f"外部编号 {item.external_id} 已存在，已幂等跳过",
+                            }
+                        )
+                        continue
+
+                current_total = int(conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0])
+                if profile_limit > 0 and current_total >= profile_limit:
+                    failed.append(
+                        {
+                            "row_num": item.row_num,
+                            "name": item.name,
+                            "external_id": item.external_id,
+                            "reason": f"已达环境数量上限（{profile_limit}），可在设置中调高上限后继续导入",
+                        }
                     )
-                except ValueError as exc:
-                    failed.append({"row_num": item.row_num, "name": item.name, "reason": str(exc)})
                     continue
 
-            # 1. Resolve or create group
-            group_id = item.group_id
-            if not group_id and item.group_name:
-                gkey = item.group_name.strip().lower()
-                if gkey in existing_groups_lower:
-                    group_id = existing_groups_lower[gkey]
-                else:
-                    group_id = f"gp_{uuid.uuid4().hex[:12]}"
-                    conn.execute(
-                        "INSERT INTO groups(id, name, created_at, updated_at) VALUES (?, ?, ?, ?)",
-                        (group_id, item.group_name.strip(), ts, ts),
-                    )
-                    existing_groups_lower[gkey] = group_id
-                    created_groups.append(item.group_name.strip())
-
-            # 2. Resolve or create proxy
-            if item.proxy is not None:
+                # Validate before making groups, proxies or directories. A requested
+                # preset must never turn into an empty profile on a generation error.
+                proxy_id = existing_proxies.get(pkey) if reuse_proxy and pkey else None
+                px_country = px_tz = px_exit_ip = ""
                 if proxy_id:
-                    reused_proxy_count += 1
-                else:
-                    proxy_id = f"px_{uuid.uuid4().hex[:12]}"
-                    enc_px_pass = encrypt(item.proxy["password"]) if item.proxy.get("password") else None
-                    conn.execute(
-                        "INSERT INTO proxies(id, name, protocol, host, port, username, password, created_at, updated_at) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (
-                            proxy_id,
-                            item.proxy["name"],
-                            item.proxy["protocol"],
-                            item.proxy["host"],
-                            int(item.proxy["port"]),
-                            item.proxy.get("username"),
-                            enc_px_pass,
-                            ts,
-                            ts,
-                        ),
+                    p_geo = conn.execute(
+                        "SELECT country, timezone, exit_ip FROM proxies WHERE id=?",
+                        (proxy_id,),
+                    ).fetchone()
+                    if p_geo is not None:
+                        px_country = p_geo["country"] or ""
+                        px_tz = p_geo["timezone"] or ""
+                        px_exit_ip = p_geo["exit_ip"] or ""
+
+                preset: dict[str, Any] = {}
+                if randomize_fingerprint:
+                    try:
+                        preset = chromium_presets.generate_chromium_preset(
+                            item.os_family or os_family or "auto",
+                            proxy_country=px_country,
+                            proxy_timezone=px_tz,
+                            proxy_exit_ip=px_exit_ip,
+                            exclude_signatures=used_hw_sigs or None,
+                        )
+                    except ValueError as exc:
+                        failed.append(
+                            {
+                                "row_num": item.row_num,
+                                "name": item.name,
+                                "external_id": item.external_id,
+                                "reason": str(exc),
+                            }
+                        )
+                        continue
+                    row_hw_pool_size = int(preset.get("hardware_pool_size") or 0)
+                    row_hw_exhausted = bool(preset.get("hardware_pool_exhausted"))
+                    row_hw_collision = bool(preset.get("hardware_collision"))
+
+                # 1. Resolve or create group
+                if not group_id and item.group_name:
+                    gkey = item.group_name.strip().lower()
+                    if gkey in existing_groups_lower:
+                        group_id = existing_groups_lower[gkey]
+                    else:
+                        group_id = f"gp_{uuid.uuid4().hex[:12]}"
+                        conn.execute(
+                            "INSERT INTO groups(id, name, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                            (group_id, item.group_name.strip(), ts, ts),
+                        )
+                        row_group_created = (gkey, group_id, item.group_name.strip())
+
+                # 2. Resolve or create proxy
+                if item.proxy is not None:
+                    if proxy_id:
+                        row_proxy_reused = True
+                    else:
+                        proxy_id = f"px_{uuid.uuid4().hex[:12]}"
+                        enc_px_pass = encrypt(item.proxy["password"]) if item.proxy.get("password") else None
+                        conn.execute(
+                            "INSERT INTO proxies(id, name, protocol, host, port, username, password, created_at, updated_at) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            (
+                                proxy_id,
+                                item.proxy["name"],
+                                item.proxy["protocol"],
+                                item.proxy["host"],
+                                int(item.proxy["port"]),
+                                item.proxy.get("username"),
+                                enc_px_pass,
+                                ts,
+                                ts,
+                            ),
+                        )
+                        if pkey is not None:
+                            row_proxy_created = (pkey, proxy_id)
+
+                # 3. Merge row values + generated preset + global profile_defaults template
+                final_name = db.available_profile_name(conn, item.name)
+                enc_acc_pwd = encrypt(item.account_password) or "" if item.account_password else ""
+                enc_totp = encrypt(item.totp_secret.strip()) or "" if item.totp_secret else ""
+
+                explicit_kwargs: dict[str, Any] = {"name": final_name}
+                if item.startup_urls:
+                    explicit_kwargs["startup_page"] = "custom"
+                    explicit_kwargs["startup_urls"] = list(item.startup_urls)
+                if randomize_fingerprint and preset:
+                    # A separately imported screen must not inherit another template's
+                    # unrelated window dimensions. Empty means the browser's default.
+                    window_size = item.browser_window_size or (
+                        "" if item.chromium_screen else preset.get("browser_window_size", "")
                     )
-                    existing_proxies[pkey] = proxy_id
-                    created_proxy_ids.append(proxy_id)
+                    explicit_kwargs.update(
+                        {
+                            "chromium_platform": preset.get("chromium_platform") or "",
+                            "chromium_webgl": preset.get("chromium_webgl") or "",
+                            "chromium_hardware_concurrency": int(preset.get("chromium_hardware_concurrency") or 0),
+                            "chromium_device_memory": int(preset.get("chromium_device_memory") or 0),
+                            "chromium_screen": item.chromium_screen or preset.get("chromium_screen") or "",
+                            "browser_window_size": window_size,
+                            "chromium_user_agent": item.user_agent or preset.get("chromium_user_agent") or "",
+                            "chromium_canvas_noise": bool(preset.get("chromium_canvas_noise", True)),
+                            "chromium_audio_noise": bool(preset.get("chromium_audio_noise", True)),
+                        }
+                    )
+                    # Let preset auto-enable geo/webrtc ONLY when global template left them at standard.
+                    if saved_defaults.get("geolocation", "standard") == "standard" and preset.get("geolocation"):
+                        explicit_kwargs["geolocation"] = preset["geolocation"]
+                    if saved_defaults.get("webrtc_policy", "standard") == "standard" and preset.get("webrtc_policy"):
+                        explicit_kwargs["webrtc_policy"] = preset["webrtc_policy"]
+                else:
+                    if item.chromium_screen:
+                        explicit_kwargs["chromium_screen"] = item.chromium_screen
+                    if item.browser_window_size:
+                        explicit_kwargs["browser_window_size"] = item.browser_window_size
+                    if item.user_agent:
+                        explicit_kwargs["chromium_user_agent"] = item.user_agent
 
-            # 3. Create profile row & directory
-            profile_id = f"pf_{uuid.uuid4().hex[:12]}"
-            final_name = db.available_profile_name(conn, item.name)
-            user_data_dir = config.PROFILES_DIR / profile_id
-            enc_acc_pwd = encrypt(item.account_password) or "" if item.account_password else ""
-            enc_totp = encrypt(item.totp_secret.strip()) or "" if item.totp_secret else ""
-            effective_webrtc = "proxy" if (proxy_id and can_auto_webrtc) else (preset.get("webrtc_policy") or "standard")
-            eff_lang = (geoip.locale_for_country(px_country) or "") if px_country else ""
-            eff_tz = px_tz
-            # A separately imported screen must not inherit another template's
-            # unrelated window dimensions. Empty means the browser's default.
-            window_size = item.browser_window_size or ("" if item.chromium_screen else preset.get("browser_window_size", ""))
+                draft_profile = schemas.ProfileCreate(**explicit_kwargs)
+                effective, global_defs = profile_defaults.apply_defaults_to_new_profile(draft_profile, saved_defaults)
 
-            try:
+                effective_webrtc = (
+                    "proxy"
+                    if (proxy_id and effective.webrtc_policy == "standard" and can_auto_webrtc)
+                    else effective.webrtc_policy
+                )
+                has_manual_locale = bool(
+                    (effective.browser_timezone or "").strip() or (effective.browser_language or "").strip()
+                )
+                locale_auto_val = 0 if (has_manual_locale or global_defs.get("language_mode") == "system") else 1
+                eff_lang = effective.browser_language
+                eff_tz = effective.browser_timezone
+                if proxy_id and (px_country or px_tz or px_exit_ip):
+                    px_lang, px_resolved_tz = profile_defaults.resolve_ip_locale(
+                        proxy_country=px_country,
+                        proxy_timezone=px_tz,
+                        proxy_exit_ip=px_exit_ip,
+                        allow_cached_direct_ip=False,
+                    )
+                    if locale_auto_val == 1:
+                        eff_lang = eff_lang or px_lang
+                        eff_tz = eff_tz or px_resolved_tz
+
+                row_hw_sig = chromium_presets.hardware_signature(
+                    {
+                        "chromium_platform": effective.chromium_platform,
+                        "chromium_webgl": effective.chromium_webgl,
+                        "chromium_hardware_concurrency": effective.chromium_hardware_concurrency,
+                        "chromium_device_memory": effective.chromium_device_memory,
+                        "chromium_screen": effective.chromium_screen,
+                        "browser_window_size": effective.browser_window_size,
+                    }
+                )
+
                 user_data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                created_dir = True
+
                 conn.execute(
                     "INSERT INTO profiles(id, name, group_id, proxy_id, tags, remark, os, "
                     "fingerprint, user_data_dir, headless, status, created_at, updated_at, "
                     "engine, local_fonts, media_capture, geolocation, webrtc_policy, "
-                    "startup_page, startup_urls, block_images, "
+                    "startup_page, startup_urls, block_images, chromium_mute_audio, "
                     "social_platform, account_username, account_password, totp_secret, sms_phone, "
                     "chromium_hardware_concurrency, chromium_device_memory, "
                     "browser_language, browser_timezone, locale_auto, browser_window_size, chromium_screen, "
-                    "chromium_platform, chromium_webgl, chromium_canvas_noise, chromium_audio_noise, chromium_user_agent) "
+                    "chromium_platform, chromium_webgl, chromium_canvas_noise, chromium_audio_noise, "
+                    "chromium_user_agent, external_id) "
                     "VALUES (?, ?, ?, ?, ?, ?, 'native', '{}', ?, 0, 'ready', ?, ?, 'chromium', "
-                    "'standard', 'standard', ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)",
+                    "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         profile_id,
                         final_name,
@@ -2019,26 +2233,32 @@ def commit_table(
                         str(user_data_dir),
                         ts,
                         ts,
-                        preset.get("geolocation") or "standard",
+                        effective.local_fonts,
+                        effective.media_capture,
+                        effective.geolocation,
                         effective_webrtc,
-                        "custom" if item.startup_urls else "default",
-                        json.dumps(item.startup_urls, ensure_ascii=False),
+                        effective.startup_page,
+                        json.dumps(effective.startup_urls, ensure_ascii=False),
+                        int(bool(effective.block_images)),
+                        int(bool(effective.chromium_mute_audio)),
                         item.social_platform,
                         item.account_username,
                         enc_acc_pwd,
                         enc_totp,
                         item.sms_phone,
-                        int(preset.get("chromium_hardware_concurrency") or 0),
-                        int(preset.get("chromium_device_memory") or 0),
+                        int(effective.chromium_hardware_concurrency or 0),
+                        int(effective.chromium_device_memory or 0),
                         eff_lang,
                         eff_tz,
-                        window_size,
-                        item.chromium_screen or preset.get("chromium_screen") or "",
-                        preset.get("chromium_platform") or "",
-                        preset.get("chromium_webgl") or "",
-                        int(preset.get("chromium_canvas_noise", 1)),
-                        int(preset.get("chromium_audio_noise", 1)),
-                        item.user_agent or preset.get("chromium_user_agent") or "",
+                        locale_auto_val,
+                        effective.browser_window_size,
+                        effective.chromium_screen,
+                        effective.chromium_platform,
+                        effective.chromium_webgl,
+                        int(bool(effective.chromium_canvas_noise)),
+                        int(bool(effective.chromium_audio_noise)),
+                        effective.chromium_user_agent,
+                        item.external_id,
                     ),
                 )
                 if item.modules:
@@ -2047,64 +2267,136 @@ def commit_table(
                         "ON CONFLICT(profile_id) DO UPDATE SET module=excluded.module",
                         (profile_id, item.modules),
                     )
-            except Exception as exc:  # noqa: BLE001
-                failed.append({"row_num": item.row_num, "name": item.name, "reason": f"写入失败：{exc}"})
-                continue
 
-            # 5. Optional Vault sync for this newly created profile
-            if sync_vault and (item.account_username or enc_acc_pwd or enc_totp):
-                secret_vault._ensure_table(conn)
-                vault_id = f"vt_{uuid.uuid4().hex[:12]}"
-                site_url = item.startup_urls[0] if item.startup_urls else ""
-                conn.execute(
-                    """
-                    INSERT INTO vault_items
-                        (id, title, platform, site_url, username, password_enc, totp_secret_enc,
-                         profile_id, notes, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        vault_id,
-                        final_name,
-                        item.social_platform,
-                        site_url,
-                        item.account_username,
-                        enc_acc_pwd,
-                        enc_totp,
-                        profile_id,
-                        item.remark,
-                        ts,
-                        ts,
-                    ),
-                )
-                vault_synced += 1
-
-            # 6. Optional Cookie write
-            cookie_written = 0
-            if item.cookies:
-                try:
-                    c_res = cookie_store.write_cookies(user_data_dir, item.cookies, mode="replace", engine="chromium")
-                    cookie_written = int(c_res.get("applied") or 0)
-                    if cookie_written > 0:
-                        cookie_imported_profiles += 1
-                except Exception as exc:  # noqa: BLE001
-                    failed.append(
-                        {
-                            "row_num": item.row_num,
-                            "name": final_name,
-                            "reason": f"窗口已创建，但 Cookie 写入失败：{exc}",
-                        }
+                # 4. Optional Vault sync inside the same per-row transaction
+                if sync_vault and (item.account_username or enc_acc_pwd or enc_totp):
+                    secret_vault._ensure_table(conn)
+                    vault_id = f"vt_{uuid.uuid4().hex[:12]}"
+                    site_url = effective.startup_urls[0] if effective.startup_urls else ""
+                    conn.execute(
+                        """
+                        INSERT INTO vault_items
+                            (id, title, platform, site_url, username, password_enc, totp_secret_enc,
+                             profile_id, notes, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            vault_id,
+                            final_name,
+                            item.social_platform,
+                            site_url,
+                            item.account_username,
+                            enc_acc_pwd,
+                            enc_totp,
+                            profile_id,
+                            item.remark,
+                            ts,
+                            ts,
+                        ),
                     )
-
-            created_profiles.append(
+                    row_vault_synced = True
+        except sqlite3.IntegrityError as exc:
+            if created_dir:
+                shutil.rmtree(user_data_dir, ignore_errors=True)
+            if item.external_id and "external_id" in str(exc).lower():
+                existing_id = ""
+                try:
+                    with db.session() as chk:
+                        r = chk.execute("SELECT id FROM profiles WHERE external_id=?", (item.external_id,)).fetchone()
+                        if r is not None:
+                            existing_id = r["id"]
+                except Exception:  # noqa: BLE001
+                    pass
+                if existing_id:
+                    existing_external_ids[item.external_id] = existing_id
+                skipped_duplicates.append(
+                    {
+                        "row_num": item.row_num,
+                        "name": item.name,
+                        "external_id": item.external_id,
+                        "existing_profile_id": existing_id,
+                        "reason": f"外部编号 {item.external_id} 已存在，已幂等跳过",
+                    }
+                )
+                continue
+            failed.append(
                 {
-                    "id": profile_id,
-                    "name": final_name,
-                    "proxy_id": proxy_id,
-                    "group_id": group_id,
-                    "cookies_applied": cookie_written,
+                    "row_num": item.row_num,
+                    "name": item.name,
+                    "external_id": item.external_id,
+                    "reason": f"写入失败：{exc}",
                 }
             )
+            continue
+        except Exception as exc:  # noqa: BLE001
+            if created_dir:
+                shutil.rmtree(user_data_dir, ignore_errors=True)
+            failed.append(
+                {
+                    "row_num": item.row_num,
+                    "name": item.name,
+                    "external_id": item.external_id,
+                    "reason": f"写入失败：{exc}",
+                }
+            )
+            continue
+
+        # Row transaction committed cleanly — update in-memory trackers
+        if row_group_created is not None:
+            gkey, gid_new, gname_new = row_group_created
+            existing_groups_lower[gkey] = gid_new
+            created_groups.append(gname_new)
+        if row_proxy_created is not None:
+            pkey_new, pid_new = row_proxy_created
+            existing_proxies[pkey_new] = pid_new
+            created_proxy_ids.append(pid_new)
+        elif row_proxy_reused:
+            reused_proxy_count += 1
+        if row_vault_synced:
+            vault_synced += 1
+        if item.external_id:
+            existing_external_ids[item.external_id] = profile_id
+        if row_hw_sig:
+            used_hw_sigs[row_hw_sig] = used_hw_sigs.get(row_hw_sig, 0) + 1
+            batch_hw_sigs.append(row_hw_sig)
+        if row_hw_pool_size > hw_pool_size:
+            hw_pool_size = row_hw_pool_size
+        if row_hw_exhausted:
+            hw_pool_exhausted = True
+        if row_hw_collision:
+            hw_existing_collisions += 1
+
+        # 5. Optional Cookie write (disk artifact after committed DB row)
+        cookie_written = 0
+        if item.cookies:
+            try:
+                c_res = cookie_store.write_cookies(user_data_dir, item.cookies, mode="replace", engine="chromium")
+                cookie_written = int(c_res.get("applied") or 0)
+                if cookie_written > 0:
+                    cookie_imported_profiles += 1
+            except Exception as exc:  # noqa: BLE001
+                failed.append(
+                    {
+                        "row_num": item.row_num,
+                        "name": final_name,
+                        "external_id": item.external_id,
+                        "reason": f"窗口已创建，但 Cookie 写入失败：{exc}",
+                    }
+                )
+
+        created_profiles.append(
+            {
+                "id": profile_id,
+                "name": final_name,
+                "external_id": item.external_id,
+                "proxy_id": proxy_id,
+                "group_id": group_id,
+                "cookies_applied": cookie_written,
+                "hardware_signature": row_hw_sig,
+            }
+        )
+
+    hw_collision_pairs = chromium_presets.count_collision_pairs(batch_hw_sigs)
 
     db.log(
         "profile.table_import",
@@ -2114,11 +2406,15 @@ def commit_table(
             "created": len(created_profiles),
             "failed": len(failed),
             "skipped": skipped_excluded,
+            "skipped_duplicates": len(skipped_duplicates),
             "proxies_created": len(created_proxy_ids),
             "proxies_reused": reused_proxy_count,
             "groups_created": len(created_groups),
             "vault_synced": vault_synced,
             "cookies_imported": cookie_imported_profiles,
+            "hardware_collision_pairs": hw_collision_pairs,
+            "hardware_existing_collisions": hw_existing_collisions,
+            "hardware_pool_exhausted": hw_pool_exhausted,
         },
     )
 
@@ -2127,11 +2423,18 @@ def commit_table(
         "created": len(created_profiles),
         "failed_count": len(failed),
         "skipped": skipped_excluded,
+        "skipped_duplicates": len(skipped_duplicates),
+        "skipped_duplicate_rows": skipped_duplicates,
         "proxies_created": len(created_proxy_ids),
         "proxies_reused": reused_proxy_count,
         "groups_created": len(created_groups),
         "vault_synced": vault_synced,
         "cookies_imported": cookie_imported_profiles,
+        "hardware_collision_pairs": hw_collision_pairs,
+        "hardware_existing_collisions": hw_existing_collisions,
+        "hardware_pool_exhausted": hw_pool_exhausted,
+        "hardware_pool_size": hw_pool_size,
+        "max_rows": max_import_rows(),
         "created_profiles": created_profiles,
         "created_proxy_ids": created_proxy_ids,
         "failed": failed,

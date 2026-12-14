@@ -120,6 +120,7 @@ CREATE TABLE IF NOT EXISTS profiles (
   hibernated_at    TEXT,
   store_guard_enabled INTEGER NOT NULL DEFAULT 0 CHECK (store_guard_enabled IN (0,1)),
   bound_exit_ip    TEXT NOT NULL DEFAULT '',
+  external_id      TEXT NOT NULL DEFAULT '',
   sort_order       INTEGER NOT NULL DEFAULT 0,
   browser_version  TEXT,
   fingerprint      TEXT NOT NULL DEFAULT '{}',
@@ -136,6 +137,7 @@ CREATE TABLE IF NOT EXISTS profiles (
 CREATE INDEX IF NOT EXISTS idx_profiles_status ON profiles(status);
 CREATE INDEX IF NOT EXISTS idx_profiles_group  ON profiles(group_id);
 CREATE INDEX IF NOT EXISTS idx_profiles_proxy  ON profiles(proxy_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_external_id ON profiles(external_id) WHERE external_id != '';
 
 CREATE TABLE IF NOT EXISTS trashed_profiles (
   id              TEXT PRIMARY KEY,
@@ -1708,6 +1710,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
         "hibernated_at": "TEXT",
         "store_guard_enabled": "INTEGER NOT NULL DEFAULT 0 CHECK (store_guard_enabled IN (0,1))",
         "bound_exit_ip": "TEXT NOT NULL DEFAULT ''",
+        "external_id": "TEXT NOT NULL DEFAULT ''",
         "sort_order": "INTEGER NOT NULL DEFAULT 0",
         "email_profile_id": "TEXT REFERENCES profiles(id) ON DELETE SET NULL",
         "sms_phone": "TEXT NOT NULL DEFAULT ''",
@@ -1717,6 +1720,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
     for name, ddl in additions.items():
         if name not in columns:
             conn.execute(f"ALTER TABLE profiles ADD COLUMN {name} {ddl}")
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_external_id "
+        "ON profiles(external_id) WHERE external_id != ''"
+    )
 
     scraper_cols = {row["name"] for row in conn.execute("PRAGMA table_info(scraper_jobs)")}
     if scraper_cols and "options_json" not in scraper_cols:
@@ -1799,6 +1806,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
                   hibernated_at    TEXT,
                   store_guard_enabled INTEGER NOT NULL DEFAULT 0 CHECK (store_guard_enabled IN (0,1)),
                   bound_exit_ip    TEXT NOT NULL DEFAULT '',
+                  external_id      TEXT NOT NULL DEFAULT '',
                   browser_version  TEXT,
                   fingerprint      TEXT NOT NULL DEFAULT '{}',
                   user_data_dir    TEXT NOT NULL,
@@ -1834,6 +1842,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_profiles_status ON profiles(status)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_profiles_group  ON profiles(group_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_profiles_proxy  ON profiles(proxy_id)")
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_external_id "
+                "ON profiles(external_id) WHERE external_id != ''"
+            )
             _migrate_trashed_profiles_to_chromium(conn)
             conn.commit()
         except Exception:
