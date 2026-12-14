@@ -1003,7 +1003,7 @@ def test_chromium_fingerprint_choices_saved_by_window_and_locked_while_running(p
         conn.execute("UPDATE profiles SET status='running' WHERE id=?", (profile_id,))
     panel.reload()
     panel.get_by_role("button", name="东京窗口", exact=True).click()
-    expect(detail).to_contain_text("浏览器默认")
+    expect(detail).to_contain_text("自动按 IP 匹配")
     expect(detail).to_contain_text("Asia/Tokyo")
     panel.get_by_role("button", name="查看指纹设置").click()
     expect(language).to_be_disabled()
