@@ -884,7 +884,12 @@ $("fAlignProxy").onclick = async () => {
   button.disabled = true;
   try {
     const data = await api(`/profiles/${state.editingId}/align-proxy`, { method: "POST" });
-    $("fBrowserTimezone").value = data.browser_timezone || "";
+    const tzControl = $("fBrowserTimezone");
+    const tzValue = data.browser_timezone || "";
+    if (tzValue && !Array.from(tzControl.options).some(o => o.value === tzValue)) {
+      tzControl.add(new Option(regionLabel(tzValue), tzValue));
+    }
+    tzControl.value = tzValue;
     $("fBrowserLanguage").value = data.browser_language || "";
     renderEditorSettings();
     const hint = $("fAlignProxyHint");

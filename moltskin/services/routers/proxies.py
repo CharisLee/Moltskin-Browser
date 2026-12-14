@@ -463,7 +463,7 @@ def align_profile_proxy(profile_id: str):
             "code": "PROXY_UNAVAILABLE",
             "message": result.get("error") or "代理不可用",
         })
-    timezone_val = result.get("timezone") or ""
+    timezone_val = result.get("timezone") or geoip.timezone_for_country(result.get("country"))
     language = geoip.locale_for_country(result.get("country"), result.get("locale"))
     if not timezone_val or not language:
         raise HTTPException(422, detail={

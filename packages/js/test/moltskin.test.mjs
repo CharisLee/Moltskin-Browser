@@ -91,6 +91,16 @@ test("fingerprint persists stably per profile and builds full stealth Chromium a
     const fp1 = loadOrCreateFingerprint(profileDir, { osFamily: "windows", chromiumVersion: "159.0.8154.59" });
     const fp2 = loadOrCreateFingerprint(profileDir, { osFamily: "windows", chromiumVersion: "159.0.8154.59" });
     assert.deepEqual(fp1, fp2);
+    assert.equal(fp1.browser_language, "");
+    assert.equal(fp1.browser_timezone, "");
+    const fpExplicit = loadOrCreateFingerprint(profileDir, {
+      osFamily: "windows",
+      chromiumVersion: "159.0.8154.59",
+      language: "ja-JP",
+      timezone: "Asia/Tokyo",
+    });
+    assert.equal(fpExplicit.browser_language, "ja-JP");
+    assert.equal(fpExplicit.browser_timezone, "Asia/Tokyo");
     assert.ok(fp1.canvas_noise_seed > 0);
     assert.ok(fp1.hardware_seed > 0);
 

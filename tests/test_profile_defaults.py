@@ -234,3 +234,152 @@ def test_preset_draft_plus_proxy_never_locks_random_locale(data_dir: Path):
         with db.session() as conn:
             row = conn.execute("SELECT locale_auto FROM profiles WHERE id=?", (prof["id"],)).fetchone()
         assert int(row["locale_auto"]) == 1
+
+
+def test_direct_ip_cache_max_age_and_check_and_save_exclude_and_no_fail_overwrite(data_dir: Path, monkeypatch):
+    """Issue #14 regressions: short launch cache TTL, exclude_profile_id prevents mid-launch race, save_on_failure=False preserves unchecked proxy."""
+    db.init_db()
+    hdr = {"Authorization": f"Bearer {security.get_token()}"}
+
+    # 1. Direct IP cache respects custom max_age (e.g. 15s on launch vs 90s default)
+    with proxy_checker._direct_cache_lock:
+        proxy_checker._direct_cache["ipinfo|age_test"] = (
+            time.monotonic() - 30.0,
+            {"status": "ok", "exit_ip": "198.51.100.44", "country": "JP", "timezone": "Asia/Tokyo"},
+        )
+    try:
+        assert proxy_checker.cached_direct_ip() is not None
+        assert proxy_checker.cached_direct_ip(max_age=15.0) is None
+    finally:
+        with proxy_checker._direct_cache_lock:
+            proxy_checker._direct_cache.pop("ipinfo|age_test", None)
+
+    with TestClient(app) as client:
+        px_id = client.post(
+            "/api/v1/proxies",
+            json={"name": "Unchecked-SG", "protocol": "http", "host": "198.51.100.33", "port": 8080},
+            headers=hdr,
+        ).json()["data"]["id"]
+        with db.session() as conn:
+            px = dict(conn.execute("SELECT * FROM proxies WHERE id=?", (px_id,)).fetchone())
+        p1 = client.post("/api/v1/profiles", json={"name": "P1-Launching", "proxy_id": px["id"]}, headers=hdr).json()["data"]
+        p2 = client.post("/api/v1/profiles", json={"name": "P2-Sibling", "proxy_id": px["id"]}, headers=hdr).json()["data"]
+
+        # 2. Failed best-effort probe with save_on_failure=False leaves proxy status untouched
+        monkeypatch.setattr(
+            proxy_checker,
+            "check_proxy",
+            lambda *_a, **_kw: {"status": "failed", "exit_ip": None, "country": None, "timezone": None, "locale": None, "latitude": None, "longitude": None, "latency_ms": None, "error": "timeout"},
+        )
+        res_fail = proxy_checker.check_and_save(px, exclude_profile_id=p1["id"], save_on_failure=False)
+        assert res_fail["status"] == "failed"
+        with db.session() as conn:
+            st = conn.execute("SELECT status FROM proxies WHERE id=?", (px["id"],)).fetchone()["status"]
+        assert st == "unchecked"
+
+        # 3. Successful probe with country-only (timezone=None) fills timezone via country fallback,
+        #    updates sibling p2, and leaves launching profile p1 untouched (no mid-launch PROFILE_CHANGED).
+        monkeypatch.setattr(
+            proxy_checker,
+            "check_proxy",
+            lambda *_a, **_kw: {"status": "ok", "exit_ip": "203.0.113.88", "country": "SG", "timezone": None, "locale": "en-GB", "latitude": 1.35, "longitude": 103.8, "latency_ms": 42, "error": None},
+        )
+        res_ok = proxy_checker.check_and_save(px, exclude_profile_id=p1["id"], save_on_failure=False)
+        assert res_ok["timezone"] == "Asia/Singapore"
+        p1_after = client.get(f"/api/v1/profiles/{p1['id']}", headers=hdr).json()["data"]
+        p2_after = client.get(f"/api/v1/profiles/{p2['id']}", headers=hdr).json()["data"]
+        assert p1_after["browser_language"] == ""
+        assert p1_after["browser_timezone"] == ""
+        assert p2_after["browser_language"] == "en-GB"
+        assert p2_after["browser_timezone"] == "Asia/Singapore"
+
+        # 4. align-proxy endpoint also falls back to country timezone when probe omits timezone
+        aligned = client.post(f"/api/v1/profiles/{p1['id']}/align-proxy", headers=hdr)
+        assert aligned.status_code == 200, aligned.text
+        assert aligned.json()["data"]["browser_timezone"] == "Asia/Singapore"
+        assert aligned.json()["data"]["browser_language"] == "en-GB"
+
+
+def test_launcher_partial_manual_locale_and_unchecked_proxy_launch(data_dir: Path, monkeypatch):
+    """Issue #14 regressions:
+    1) Unchecked proxy launch probes geo without triggering 409 PROFILE_CHANGED.
+    2) Partial manual language + empty auto timezone still resolves timezone from exit IP.
+    """
+    from moltskin.services.core import chromium, launcher
+
+    db.init_db()
+    hdr = {"Authorization": f"Bearer {security.get_token()}"}
+
+    captured: dict[str, str] = {}
+
+    class _FakeProc:
+        pid = 999999
+        def poll(self):
+            return None
+
+    def fake_prepare_launch(*_args, **kwargs):
+        captured["lang"] = kwargs.get("browser_language", "")
+        return ["/bin/true"], "159.0.8154.59"
+
+    def fake_launch_env(tz: str):
+        captured["tz"] = tz
+        return {"TZ": tz} if tz else None
+
+    with TestClient(app) as client:
+        # Case 1: Unchecked proxy launch succeeds without 409 PROFILE_CHANGED
+        px = client.post(
+            "/api/v1/proxies",
+            json={"name": "Live-Unchecked-JP", "protocol": "http", "host": "198.51.100.66", "port": 8080},
+            headers=hdr,
+        ).json()["data"]
+        p_px = client.post("/api/v1/profiles", json={"name": "Unchecked-Proxy-Launch", "proxy_id": px["id"]}, headers=hdr).json()["data"]
+
+        # Case 2 setup: Direct network with manual browser_language="en-GB" and empty browser_timezone=""
+        p_partial = client.post(
+            "/api/v1/profiles",
+            json={"name": "Partial-Manual-Direct", "browser_language": "en-GB", "browser_timezone": ""},
+            headers=hdr,
+        ).json()["data"]
+        assert p_partial["browser_language"] == "en-GB"
+        assert p_partial["browser_timezone"] == ""
+
+        monkeypatch.setattr(chromium, "prepare_launch", fake_prepare_launch)
+        monkeypatch.setattr(chromium, "launch_environment", fake_launch_env)
+        monkeypatch.setattr(chromium, "check_profile_version", lambda *_a, **_kw: None)
+        monkeypatch.setattr(chromium, "owns_lock", lambda *_a, **_kw: True)
+        monkeypatch.setattr(launcher.subprocess, "Popen", lambda *_a, **_kw: _FakeProc())
+        monkeypatch.setattr(launcher, "Thread", type("_NoOpThread", (), {"__init__": lambda self, *a, **kw: None, "start": lambda self: None}))
+        monkeypatch.setattr(
+            proxy_checker,
+            "check_proxy",
+            lambda *_a, **_kw: {"status": "ok", "exit_ip": "203.0.113.10", "country": "JP", "timezone": "Asia/Tokyo", "locale": "ja-JP", "latitude": 35.68, "longitude": 139.76, "latency_ms": 35, "error": None},
+        )
+        # Allow live probe path inside launcher.launch() just like production
+        monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+        captured.clear()
+        sess1 = launcher.launch(p_px["id"], background=True)
+        assert sess1["session_id"]
+        assert captured == {"lang": "ja-JP", "tz": "Asia/Tokyo"}
+        with db.session() as conn:
+            p_px_after = conn.execute("SELECT browser_language, browser_timezone FROM profiles WHERE id=?", (p_px["id"],)).fetchone()
+        assert p_px_after["browser_language"] == "ja-JP"
+        assert p_px_after["browser_timezone"] == "Asia/Tokyo"
+
+        monkeypatch.setattr(
+            proxy_checker,
+            "check_direct_ip",
+            lambda **_kw: {"status": "ok", "exit_ip": "23.146.40.10", "country": "US", "timezone": "America/Phoenix", "locale": "en-US"},
+        )
+        with proxy_checker._direct_cache_lock:
+            proxy_checker._direct_cache.clear()
+        captured.clear()
+        sess2 = launcher.launch(p_partial["id"], background=True)
+        assert sess2["session_id"]
+        assert captured == {"lang": "en-GB", "tz": "America/Phoenix"}
+        # DB preserves browser_timezone="" so future launches keep auto-matching IP
+        with db.session() as conn:
+            p_partial_after = conn.execute("SELECT browser_language, browser_timezone FROM profiles WHERE id=?", (p_partial["id"],)).fetchone()
+            conn.execute("UPDATE sessions SET state='stopped' WHERE id IN (?, ?)", (sess1["session_id"], sess2["session_id"]))
+            conn.execute("UPDATE profiles SET status='ready' WHERE id IN (?, ?)", (p_px["id"], p_partial["id"]))
+        assert p_partial_after["browser_language"] == "en-GB"
+        assert p_partial_after["browser_timezone"] == ""

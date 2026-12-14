@@ -465,29 +465,37 @@ def check_proxy(
     return _enrich_with_local_geo(parsed, latency_ms, allow_external_intel=(channel or "").strip().lower() != "ipify")
 
 
-def cached_direct_ip() -> dict[str, Any] | None:
+def cached_direct_ip(*, max_age: float | None = None) -> dict[str, Any] | None:
     """Return the freshest non-expired cached direct-IP probe result without any network I/O."""
+    ttl = _DIRECT_CACHE_TTL_SEC if max_age is None else max(0.0, float(max_age))
     now = time.monotonic()
     with _direct_cache_lock:
         best: tuple[float, dict[str, Any]] | None = None
         for ts, item in _direct_cache.values():
             is_ok = bool(item.get("ok")) or item.get("status") in ("ok", "slow")
-            if (now - ts) < _DIRECT_CACHE_TTL_SEC and is_ok:
+            if (now - ts) < ttl and is_ok:
                 if best is None or ts > best[0]:
                     best = (ts, item)
         return dict(best[1]) if best else None
 
 
-def check_direct_ip(*, channel: str = "ipinfo", force_refresh: bool = False, timeout: float = 4.5) -> dict[str, Any]:
+def check_direct_ip(
+    *,
+    channel: str = "ipinfo",
+    force_refresh: bool = False,
+    timeout: float = 4.5,
+    max_age: float | None = None,
+) -> dict[str, Any]:
     """Probe the host machine's system-network public exit IP & country (respecting OS system proxy)."""
     chan = (channel or "ipinfo").strip().lower() or "ipinfo"
     sys_proxy = _system_proxy_url()
     cache_key = f"{chan}|{sys_proxy or 'direct'}"
+    ttl = _DIRECT_CACHE_TTL_SEC if max_age is None else max(0.0, float(max_age))
     now = time.monotonic()
     if not force_refresh:
         with _direct_cache_lock:
             cached = _direct_cache.get(cache_key)
-            if cached and (now - cached[0]) < _DIRECT_CACHE_TTL_SEC:
+            if cached and (now - cached[0]) < ttl:
                 return dict(cached[1])
 
     probe_urls = _probe_urls_for_channel(chan)
@@ -544,7 +552,13 @@ def check_direct_ip(*, channel: str = "ipinfo", force_refresh: bool = False, tim
     return result
 
 
-def check_and_save(proxy: dict[str, Any], *, channel: str | None = None) -> dict[str, Any]:
+def check_and_save(
+    proxy: dict[str, Any],
+    *,
+    channel: str | None = None,
+    exclude_profile_id: str | None = None,
+    save_on_failure: bool = True,
+) -> dict[str, Any]:
     result = check_proxy(
         proxy["protocol"],
         proxy["host"],
@@ -553,46 +567,56 @@ def check_and_save(proxy: dict[str, Any], *, channel: str | None = None) -> dict
         proxy.get("password"),
         channel=channel,
     )
+    is_ok = result["status"] in ("ok", "slow")
+    if is_ok and not result.get("timezone") and result.get("country"):
+        result["timezone"] = geoip.timezone_for_country(result.get("country")) or None
     language = geoip.locale_for_country(result.get("country"), result.get("locale"))
-    with db.session() as conn:
-        conn.execute(
-            "UPDATE proxies SET status=?, exit_ip=?, country=?, timezone=?, latitude=?, longitude=?, "
-            "latency_ms=?, isp_org=?, ip_type=?, purity_score=?, usage_label=?, last_checked_at=?, updated_at=? WHERE id=?",
-            (
-                result["status"],
-                result["exit_ip"],
-                result["country"],
-                result["timezone"],
-                result["latitude"],
-                result["longitude"],
-                result["latency_ms"],
-                result.get("isp_org"),
-                result.get("ip_type"),
-                result.get("purity_score"),
-                result.get("usage_label"),
-                db.now(),
-                db.now(),
-                proxy["id"],
-            ),
-        )
-        # Keep auto-following profiles (`locale_auto = 1`) synchronized whenever the proxy's
-        # exit region changes (e.g. rotating residential or switched upstream node), while
-        # preserving explicit operator overrides (`locale_auto = 0`).
-        if result["status"] in ("ok", "slow") and (result.get("timezone") or language):
+    if is_ok or save_on_failure:
+        with db.session() as conn:
             conn.execute(
-                "UPDATE profiles SET "
-                "browser_timezone = CASE WHEN ? != '' THEN ? ELSE browser_timezone END, "
-                "browser_language = CASE WHEN ? != '' THEN ? ELSE browser_language END, "
-                "updated_at = ? "
-                "WHERE proxy_id = ? AND engine = 'chromium' AND COALESCE(locale_auto, 1) = 1",
+                "UPDATE proxies SET status=?, exit_ip=?, country=?, timezone=?, latitude=?, longitude=?, "
+                "latency_ms=?, isp_org=?, ip_type=?, purity_score=?, usage_label=?, last_checked_at=?, updated_at=? WHERE id=?",
                 (
+                    result["status"],
+                    result["exit_ip"],
+                    result["country"],
+                    result["timezone"],
+                    result["latitude"],
+                    result["longitude"],
+                    result["latency_ms"],
+                    result.get("isp_org"),
+                    result.get("ip_type"),
+                    result.get("purity_score"),
+                    result.get("usage_label"),
+                    db.now(),
+                    db.now(),
+                    proxy["id"],
+                ),
+            )
+            # Keep auto-following profiles (`locale_auto = 1`) synchronized whenever the proxy's
+            # exit region changes (e.g. rotating residential or switched upstream node), while
+            # preserving explicit operator overrides (`locale_auto = 0`) and avoiding mutating
+            # a profile mid-launch (`exclude_profile_id`).
+            if is_ok and (result.get("timezone") or language):
+                params: list[Any] = [
                     result.get("timezone") or "",
                     result.get("timezone") or "",
                     language or "",
                     language or "",
                     db.now(),
                     proxy["id"],
-                ),
-            )
+                ]
+                extra_where = ""
+                if exclude_profile_id:
+                    extra_where = " AND id != ?"
+                    params.append(exclude_profile_id)
+                conn.execute(
+                    "UPDATE profiles SET "
+                    "browser_timezone = CASE WHEN ? != '' THEN ? ELSE browser_timezone END, "
+                    "browser_language = CASE WHEN ? != '' THEN ? ELSE browser_language END, "
+                    "updated_at = ? "
+                    f"WHERE proxy_id = ? AND engine = 'chromium' AND COALESCE(locale_auto, 1) = 1{extra_where}",
+                    tuple(params),
+                )
     result["id"] = proxy["id"]
     return result

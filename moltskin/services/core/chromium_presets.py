@@ -552,19 +552,6 @@ def validate_template(family: str, template: dict[str, Any]) -> None:
             raise ValueError("模板中的硬件规格变体引用了未声明的核数或屏幕组合")
 
 
-# Coherent (website language, IANA timezone) pairs used when generating a
-# random profile without a checked proxy.
-_LOCALE_TIMEZONE_PAIRS: tuple[tuple[str, str], ...] = (
-    ("en-US", "America/New_York"),
-    ("en-US", "America/Los_Angeles"),
-    ("en-US", "America/Chicago"),
-    ("en-GB", "Europe/London"),
-    ("ja-JP", "Asia/Tokyo"),
-    ("de-DE", "Europe/Berlin"),
-    ("fr-FR", "Europe/Paris"),
-)
-
-
 def _installed_major_version(chromium_version: str = "") -> str:
     try:
         if chromium_version:

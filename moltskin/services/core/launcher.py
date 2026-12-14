@@ -794,24 +794,40 @@ def _launch_impl(
     locale_auto_flag = bool(profile["locale_auto"]) if "locale_auto" in profile.keys() else True
     resolved_auto_locale: tuple[str, str] | None = None
     if proxy:
-        if (
-            locale_auto_flag
-            and not (proxy.get("country") or proxy.get("timezone") or proxy.get("exit_ip"))
-            and not os.environ.get("PYTEST_CURRENT_TEST")
-        ):
-            try:
-                from . import proxy_checker as _proxy_checker
-                checked = _proxy_checker.check_and_save(dict(proxy))
-                if checked.get("status") in ("ok", "slow"):
-                    proxy = {**proxy, **{k: checked.get(k) for k in ("country", "timezone", "exit_ip", "latitude", "longitude") if checked.get(k) is not None}}
-            except Exception:  # noqa: BLE001 - best-effort geo lookup must never block launch
-                pass
         px_lang, px_tz = profile_defaults.resolve_ip_locale(
             proxy_country=str(proxy.get("country") or ""),
             proxy_timezone=str(proxy.get("timezone") or ""),
             proxy_exit_ip=str(proxy.get("exit_ip") or ""),
             allow_cached_direct_ip=False,
         )
+        needs_proxy_geo = (locale_auto_flag or not effective_language or not effective_timezone) and (
+            not px_lang or not px_tz
+        )
+        if needs_proxy_geo and not os.environ.get("PYTEST_CURRENT_TEST"):
+            try:
+                from . import proxy_checker as _proxy_checker
+                checked = _proxy_checker.check_and_save(
+                    dict(proxy),
+                    exclude_profile_id=profile_id,
+                    save_on_failure=False,
+                )
+                if checked.get("status") in ("ok", "slow"):
+                    proxy = {
+                        **proxy,
+                        **{
+                            k: checked.get(k)
+                            for k in ("country", "timezone", "exit_ip", "latitude", "longitude")
+                            if checked.get(k) is not None
+                        },
+                    }
+                    px_lang, px_tz = profile_defaults.resolve_ip_locale(
+                        proxy_country=str(proxy.get("country") or ""),
+                        proxy_timezone=str(proxy.get("timezone") or ""),
+                        proxy_exit_ip=str(proxy.get("exit_ip") or ""),
+                        allow_cached_direct_ip=False,
+                    )
+            except Exception:  # noqa: BLE001 - best-effort geo lookup must never block launch
+                pass
         if locale_auto_flag:
             effective_timezone = px_tz or effective_timezone
             effective_language = px_lang or effective_language
@@ -820,19 +836,33 @@ def _launch_impl(
         else:
             effective_timezone = effective_timezone or px_tz
             effective_language = effective_language or px_lang
-    elif locale_auto_flag:
+    elif locale_auto_flag or not effective_language or not effective_timezone:
         defs = profile_defaults.get_profile_defaults()
-        if defs.get("language_mode", "auto_ip") == "auto_ip":
+        lang_mode = defs.get("language_mode", "auto_ip")
+        if lang_mode == "auto_ip":
             ip_lang, ip_tz = profile_defaults.resolve_ip_locale(
                 allow_cached_direct_ip=True,
                 allow_live_direct_ip=not bool(os.environ.get("PYTEST_CURRENT_TEST")),
+                direct_cache_max_age=15.0,
             )
-            effective_language = ip_lang or effective_language
-            effective_timezone = ip_tz or effective_timezone
-            if ip_lang or ip_tz:
-                resolved_auto_locale = (effective_language, effective_timezone)
-        elif defs.get("language_mode") == "fixed" and defs.get("browser_language"):
-            effective_language = effective_language or str(defs["browser_language"])
+            if locale_auto_flag:
+                effective_language = ip_lang or effective_language
+                effective_timezone = ip_tz or effective_timezone
+                if ip_lang or ip_tz:
+                    resolved_auto_locale = (effective_language, effective_timezone)
+            else:
+                effective_language = effective_language or ip_lang
+                effective_timezone = effective_timezone or ip_tz
+        elif lang_mode == "fixed":
+            if defs.get("browser_language"):
+                effective_language = effective_language or str(defs["browser_language"])
+            if not effective_timezone:
+                _, ip_tz = profile_defaults.resolve_ip_locale(
+                    allow_cached_direct_ip=True,
+                    allow_live_direct_ip=not bool(os.environ.get("PYTEST_CURRENT_TEST")),
+                    direct_cache_max_age=15.0,
+                )
+                effective_timezone = ip_tz or effective_timezone
 
     geolocation_coords: tuple[float, float, float] | None = None
     if profile["geolocation"] == "custom":
@@ -978,7 +1008,22 @@ def _launch_impl(
             "chromium_webgl", "chromium_canvas_noise", "chromium_audio_noise",
             "chromium_hardware_concurrency", "chromium_device_memory",
         )
-        if any(current[k] != profile[k] for k in launch_fields):
+        def _launch_field_changed(key: str) -> bool:
+            if current[key] == profile[key]:
+                return False
+            # A background proxy check syncing an auto-following profile's locale/timezone
+            # to the same resolved IP locale must not falsely abort launch with PROFILE_CHANGED.
+            if (
+                key in ("browser_language", "browser_timezone")
+                and locale_auto_flag
+                and bool(current["locale_auto"] if "locale_auto" in current.keys() else 1)
+                and resolved_auto_locale is not None
+                and current[key] in ("", resolved_auto_locale[0 if key == "browser_language" else 1])
+            ):
+                return False
+            return True
+
+        if any(_launch_field_changed(k) for k in launch_fields):
             _close_bridge(session_id)
             raise LaunchError("PROFILE_CHANGED", "环境设置已更新，请重新启动")
         if proxy:

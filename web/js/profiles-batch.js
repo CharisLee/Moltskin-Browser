@@ -215,8 +215,8 @@ function openDetail(id, initialFocus = null) {
     <div class="kv"><div class="k">运行系统</div><div class="v">${esc([info?.host_os, info?.host_arch].filter(Boolean).join(" · ") || "未提供")}</div></div>
     <div class="kv full"><div class="k">本地兼容性预览设置</div><div class="v">${esc([p.preview_platform || "跟随本机系统", p.preview_architecture || "跟随本机架构", p.preview_platform_version && "系统版本 " + p.preview_platform_version].filter(Boolean).join(" · "))}</div></div>
     <div class="kv full"><div class="k">User-Agent</div><div class="v">${esc(p.chromium_user_agent || "跟随内核默认")}</div></div>
-    <div class="kv"><div class="k">网站首选语言</div><div class="v">${esc(regionLabel(p.browser_language) || "浏览器默认")}</div></div>
-    <div class="kv"><div class="k">时区</div><div class="v">${esc(regionLabel(p.browser_timezone) || "跟随系统")}</div></div>
+    <div class="kv"><div class="k">网站首选语言</div><div class="v">${esc(regionLabel(p.browser_language) || "自动按 IP 匹配")}</div></div>
+    <div class="kv"><div class="k">时区</div><div class="v">${esc(regionLabel(p.browser_timezone) || "自动按 IP 匹配")}</div></div>
     <div class="kv"><div class="k">启动窗口大小</div><div class="v">${esc(regionLabel(p.browser_window_size) || "浏览器默认")}</div></div>
     <div class="kv"><div class="k">屏幕分辨率与像素比</div><div class="v">${esc(regionLabel(p.chromium_screen) || "跟随系统")}</div></div>
     <div class="kv"><div class="k">运行平台与架构</div><div class="v">${esc(regionLabel(p.chromium_platform) || "跟随系统")}</div></div>

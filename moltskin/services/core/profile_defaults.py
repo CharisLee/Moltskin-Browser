@@ -156,6 +156,7 @@ def resolve_ip_locale(
     proxy_exit_ip: str = "",
     allow_cached_direct_ip: bool = True,
     allow_live_direct_ip: bool = False,
+    direct_cache_max_age: float | None = None,
 ) -> tuple[str, str]:
     """Resolve (browser_language, browser_timezone) from proxy geo/exit IP or host direct IP."""
     country = (proxy_country or "").strip().upper()
@@ -166,10 +167,14 @@ def resolve_ip_locale(
         tz = tz or ip_tz
 
     if not country and not proxy_exit_ip and (allow_cached_direct_ip or allow_live_direct_ip):
-        direct = proxy_checker.cached_direct_ip()
+        direct = proxy_checker.cached_direct_ip(max_age=direct_cache_max_age)
         if not direct and allow_live_direct_ip:
             try:
-                probed = proxy_checker.check_direct_ip(channel="ipinfo", timeout=2.5)
+                probed = proxy_checker.check_direct_ip(
+                    channel="ipinfo",
+                    timeout=2.5,
+                    max_age=direct_cache_max_age,
+                )
                 if probed.get("status") in ("ok", "slow") or probed.get("ok"):
                     direct = probed
             except Exception:  # noqa: BLE001 - offline launch must never fail

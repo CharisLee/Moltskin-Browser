@@ -177,14 +177,6 @@ const IOS_TEMPLATES = [
   },
 ];
 
-const LOCALE_TIMEZONE_PAIRS = [
-  ["en-US", "America/New_York"],
-  ["en-US", "America/Los_Angeles"],
-  ["en-US", "America/Chicago"],
-  ["en-GB", "Europe/London"],
-  ["ja-JP", "Asia/Tokyo"],
-];
-
 export function deterministicU32(seedText, salt) {
   const digest = crypto.createHash("sha256").update(`${seedText}:${salt}`).digest();
   const val = digest.readUInt32BE(0);
@@ -248,7 +240,6 @@ export function loadOrCreateFingerprint(profileDir, options = {}) {
     const tpl = pick(templates, "tpl");
     const chosenPlatform = pick(tpl.platforms, "plat");
     const [cores, screen, windowSize] = pick(tpl.variants, "var");
-    const [language, timezone] = pick(LOCALE_TIMEZONE_PAIRS, "loc");
     const major = String(options.chromiumVersion || "159.0.8154.59").split(".")[0] || "159";
 
     fp = {
@@ -262,8 +253,10 @@ export function loadOrCreateFingerprint(profileDir, options = {}) {
       browser_window_size: windowSize,
       chromium_hardware_concurrency: cores,
       chromium_device_memory: pick(tpl.memory, "mem"),
-      browser_language: language,
-      browser_timezone: timezone,
+      // Leave language & timezone empty by default instead of rolling a random
+      // unrelated region (Issue #14); callers can pass explicit options.language / options.timezone.
+      browser_language: "",
+      browser_timezone: "",
       canvas_noise_seed: deterministicU32(seedStr, "canvas"),
       client_rects_noise_seed: deterministicU32(seedStr, "rects"),
       audio_noise_seed: deterministicU32(seedStr, "audio"),
