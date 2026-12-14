@@ -1,3 +1,104 @@
+diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controller_mac.mm
+index 0513dec6f9..bc87e60f17 100644
+--- a/chrome/browser/app_controller_mac.mm
++++ b/chrome/browser/app_controller_mac.mm
+@@ -78,6 +78,7 @@
+ #include "chrome/browser/ui/browser_commands.h"
+ #include "chrome/browser/ui/browser_live_tab_context.h"
+ #include "chrome/browser/ui/browser_mac.h"
++#include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+@@ -678,6 +679,46 @@ static bool ObserveRegularProfiles() {
+   AppController* const app_controller_;  // Weak; owns us.
+ };
+ 
++namespace {
++
++bool ShouldMoltskinQuitOnLastWindowClose() {
++  const auto* cmd = base::CommandLine::ForCurrentProcess();
++  return cmd && cmd->HasSwitch("moltskin-quit-on-last-window-close");
++}
++
++// Mirrors Windows/Linux lifetime on macOS when requested via
++// --moltskin-quit-on-last-window-close: keeps the startup ScopedKeepAlive
++// intact while launching and while any browser window exists (including
++// minimized/hidden windows), and releases it the instant the last Browser
++// closes so Chromium terminates cleanly instead of idling in the Dock.
++class MoltskinQuitOnLastWindowObserver : public BrowserCollectionObserver {
++ public:
++  MoltskinQuitOnLastWindowObserver() {
++    if (auto* collection = GlobalBrowserCollection::GetInstance()) {
++      observation_.Observe(collection);
++    }
++  }
++  ~MoltskinQuitOnLastWindowObserver() override = default;
++
++  void OnBrowserClosed(BrowserWindowInterface* browser) override {
++    if (!ShouldMoltskinQuitOnLastWindowClose()) {
++      return;
++    }
++    auto* collection = GlobalBrowserCollection::GetInstance();
++    if (!collection || !collection->IsEmpty()) {
++      return;
++    }
++    app_controller_mac::AllowApplicationToTerminate();
++    browser_shutdown::SetTryingToQuit(true);
++  }
++
++ private:
++  base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
++      observation_{this};
++};
++
++}  // namespace
++
+ @implementation AppController {
+   // Manages the state of the command menu items.
+   std::unique_ptr<CommandUpdater> _menuState;
+@@ -735,6 +776,9 @@ @implementation AppController {
+   // Observes changes to the active web contents.
+   std::unique_ptr<HandoffObserver> _handoffObserver;
+ 
++  // Releases macOS Dock keep-alive when the last Browser window closes.
++  std::unique_ptr<MoltskinQuitOnLastWindowObserver> _moltskinQuitObserver;
++
+   // This will be true after receiving a NSWorkspaceWillPowerOffNotification.
+   BOOL _isPoweringOff;
+ 
+@@ -1082,6 +1126,7 @@ - (void)applicationWillTerminate:(NSNotification*)aNotification {
+   [self setLastProfile:nullptr];
+ 
+   _profileAttributesStorageObserver.reset();
++  _moltskinQuitObserver.reset();
+   [self unregisterEventHandlers];
+   _profileBookmarkMenuBridgeMap.clear();
+ }
+@@ -1359,6 +1404,10 @@ - (void)applicationDidFinishLaunching:(NSNotification*)notify {
+   }
+ 
+   _handoffObserver = std::make_unique<HandoffObserver>(self);
++  if (ShouldMoltskinQuitOnLastWindowClose()) {
++    _moltskinQuitObserver =
++        std::make_unique<MoltskinQuitOnLastWindowObserver>();
++  }
+ 
+   ASWebAuthenticationSessionWebBrowserSessionManager.sharedManager
+       .sessionHandler = self;
+@@ -1383,8 +1432,10 @@ - (void)observeValueForKeyPath:(NSString*)keyPath
+                              forKeyPath:@"activationPolicy"
+                                 context:nullptr];
+     _runningApplication = nil;
+-    _keepAlive = std::make_unique<ScopedKeepAlive>(
+-        KeepAliveOrigin::APP_CONTROLLER, KeepAliveRestartOption::DISABLED);
++    if (!ShouldMoltskinQuitOnLastWindowClose()) {
++      _keepAlive = std::make_unique<ScopedKeepAlive>(
++          KeepAliveOrigin::APP_CONTROLLER, KeepAliveRestartOption::DISABLED);
++    }
+   }
+ }
+ 
 diff --git a/chrome/browser/taskbar/taskbar_decorator_win.cc b/chrome/browser/taskbar/taskbar_decorator_win.cc
 index 75904415b2..0a1dd3a410 100644
 --- a/chrome/browser/taskbar/taskbar_decorator_win.cc
@@ -385,7 +486,7 @@ index 211453abc0..defd94d25a 100644
      "//chrome/browser/ui/tabs:tab_strip",
      "//chrome/browser/ui/tabs:tab_strip_model_observer",
 diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
-index 92f0a46aa4..d1a795e350 100644
+index 92f0a46aa4..dc0f783e95 100644
 --- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
 +++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
 @@ -20,6 +20,7 @@
@@ -426,7 +527,7 @@ index 92f0a46aa4..d1a795e350 100644
  #include "ui/views/cascading_property.h"
  #include "ui/views/controls/button/label_button.h"
  #include "ui/views/controls/separator.h"
-@@ -189,6 +196,208 @@ DEFINE_UI_CLASS_PROPERTY_KEY(ActionItemEngagedIndicatorStyle,
+@@ -189,6 +196,230 @@ DEFINE_UI_CLASS_PROPERTY_KEY(ActionItemEngagedIndicatorStyle,
  
  namespace {
  
@@ -573,16 +674,20 @@ index 92f0a46aa4..d1a795e350 100644
 +      : ToolbarButton(std::move(callback)),
 +        pill_color_(pill_color),
 +        plain_text_only_(plain_text_only) {
++    SetImageLabelSpacing(0);
++    SetHorizontalAlignment(gfx::ALIGN_CENTER);
 +    SetElideBehavior(gfx::ELIDE_TAIL);
-+    SetMaxSize(gfx::Size(176, 0));
++    SetMaxSize(gfx::Size(196, 0));
 +    if (plain_text_only_) {
 +      SetInternalPadding(gfx::Insets::VH(2, 2));
-+      SetLayoutInsets(gfx::Insets::TLBR(4, 8, 4, 2));
++      SetLayoutInsets(gfx::Insets::TLBR(4, 8, 5, 8));
 +    } else {
-+      SetInternalPadding(gfx::Insets::VH(2, 3));
-+      SetLayoutInsets(gfx::Insets::TLBR(4, 11, 4, 4));
++      SetInternalPadding(gfx::Insets::VH(2, 2));
++      SetLayoutInsets(gfx::Insets::TLBR(4, 12, 5, 12));
 +    }
 +    label()->SetAutoColorReadabilityEnabled(false);
++    label()->SetHorizontalAlignment(gfx::ALIGN_CENTER);
++    label()->SetVerticalAlignment(gfx::ALIGN_MIDDLE);
 +    label()->SetFontList(label()->font_list().DeriveWithWeight(
 +        gfx::Font::Weight::SEMIBOLD));
 +    SetHighlight(text, pill_color_);
@@ -608,22 +713,40 @@ index 92f0a46aa4..d1a795e350 100644
 +    return std::nullopt;
 +  }
 +
++  void OnThemeChanged() override {
++    ToolbarButton::OnThemeChanged();
++    ApplyMoltskinChipColors();
++  }
++
 +  void UpdateColorsAndInsets() override {
 +    ToolbarButton::UpdateColorsAndInsets();
++    // ToolbarButton::UpdateColorsAndInsets() calls SetLabelSideSpacing(), which
++    // adds padding to only ONE side of the label assuming a toolbar icon sits on
++    // the other side. Clear it so this text-only pill stays strictly centered.
++    if (label()->GetBorder()) {
++      label()->SetBorder(nullptr);
++      PreferredSizeChanged();
++    }
++    ApplyMoltskinChipColors();
++  }
++
++ private:
++  void ApplyMoltskinChipColors() {
 +    if (plain_text_only_) {
 +      SetBackground(nullptr);
 +      if (const auto* cp = GetColorProvider()) {
 +        label()->SetBackgroundColor(cp->GetColor(kColorToolbar));
-+        SetEnabledTextColors(cp->GetColor(kColorToolbarButtonIcon));
++        const SkColor fg = cp->GetColor(kColorToolbarButtonIcon);
++        SetEnabledTextColors(fg);
++        label()->SetEnabledColor(fg);
 +      }
 +    } else if (pill_color_.has_value()) {
 +      label()->SetAutoColorReadabilityEnabled(false);
 +      label()->SetBackgroundColor(*pill_color_);
 +      SetEnabledTextColors(SK_ColorWHITE);
++      label()->SetEnabledColor(SK_ColorWHITE);
 +    }
 +  }
-+
-+ private:
 +  std::optional<SkColor> pill_color_;
 +  bool plain_text_only_ = false;
 +};
@@ -635,7 +758,7 @@ index 92f0a46aa4..d1a795e350 100644
  // Gets the display mode for a given browser.
  ToolbarView::DisplayMode GetDisplayMode(BrowserWindowInterface* browser) {
    // Checked in this order because even tabbed PWAs use the CUSTOM_TAB
-@@ -470,6 +679,31 @@ void ToolbarView::Init() {
+@@ -470,6 +701,31 @@ void ToolbarView::Init() {
          AddChildView(std::make_unique<SplitTabsToolbarButton>(browser_));
    }
  
@@ -667,7 +790,7 @@ index 92f0a46aa4..d1a795e350 100644
    if (location_bar_view) {
      location_bar_view_ = AddChildView(std::move(location_bar_view));
      location_bar_ = location_bar_view_;
-@@ -597,6 +831,14 @@ void ToolbarView::Init() {
+@@ -597,6 +853,14 @@ void ToolbarView::Init() {
      UpdateGlicButtonVisibility();
    }
  

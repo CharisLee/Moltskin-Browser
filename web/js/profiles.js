@@ -1,7 +1,7 @@
 /* Profiles module: Chromium field definitions, profile editor, fingerprint presets & creation menu. */
 const chromiumProfileFields = [
   {control: "BrowserLanguage", key: "browser_language", options: "browser_languages", fallback: "自动按 IP 匹配"},
-  {control: "BrowserTimezone", key: "browser_timezone", options: "browser_timezones", fallback: "跟随系统"},
+  {control: "BrowserTimezone", key: "browser_timezone", options: "browser_timezones", fallback: "自动按 IP 匹配"},
   {control: "BrowserWindowSize", key: "browser_window_size", options: "browser_window_sizes", fallback: "浏览器默认"},
   {control: "ChromiumScreen", key: "chromium_screen", options: "chromium_screen_presets", fallback: "跟随系统"},
   {control: "ChromiumPlatform", key: "chromium_platform", options: "chromium_platform_presets", fallback: "跟随系统"},
@@ -696,6 +696,16 @@ for (const field of ["ChromiumPlatform", "ChromiumWebgl", "WebglDebugInfo"]) {
   $("b" + field).addEventListener("change", () => renderPresetHints("b"));
 }
 $("fStartupPage").onchange = () => renderStartupHint("f");
+$("fProxy").addEventListener("change", () => {
+  const form = profileForm;
+  if (!form || !form.generatedBundle || form.generatedProxy === $("fProxy").value) return;
+  const genLang = form.generatedBundle.browser_language || "";
+  const genTz = form.generatedBundle.browser_timezone || "";
+  if (genLang && $("fBrowserLanguage").value === genLang) $("fBrowserLanguage").value = "";
+  if (genTz && $("fBrowserTimezone").value === genTz) $("fBrowserTimezone").value = "";
+  form.generatedProxy = $("fProxy").value;
+  renderEditorSettings();
+});
 $("fGenerateChromiumPreset").onclick = () => applyGeneratedChromiumPreset();
 $("bEngine").onchange = () => { setEngineFields("b"); toggleGeoCustomFields("b"); renderStartupHint("b"); };
 $("bHeadless").onchange = $("bStartupPage").onchange = () => renderStartupHint("b");

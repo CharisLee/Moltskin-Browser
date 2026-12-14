@@ -772,6 +772,7 @@ def _launch_impl(
     launch_settings = db.get_settings({
         "headless": False, "open_manager_on_launch": True,
         "port_scan_protection": True, "port_scan_allowlist": "",
+        "quit_on_last_window_close": True,
     })
     headless = config.FORCE_HEADLESS or bool(profile["headless"]) or bool(launch_settings["headless"])
 
@@ -791,21 +792,45 @@ def _launch_impl(
     effective_timezone = profile["browser_timezone"]
     effective_language = profile["browser_language"]
     locale_auto_flag = bool(profile["locale_auto"]) if "locale_auto" in profile.keys() else True
+    resolved_auto_locale: tuple[str, str] | None = None
     if proxy:
+        if (
+            locale_auto_flag
+            and not (proxy.get("country") or proxy.get("timezone") or proxy.get("exit_ip"))
+            and not os.environ.get("PYTEST_CURRENT_TEST")
+        ):
+            try:
+                from . import proxy_checker as _proxy_checker
+                checked = _proxy_checker.check_and_save(dict(proxy))
+                if checked.get("status") in ("ok", "slow"):
+                    proxy = {**proxy, **{k: checked.get(k) for k in ("country", "timezone", "exit_ip", "latitude", "longitude") if checked.get(k) is not None}}
+            except Exception:  # noqa: BLE001 - best-effort geo lookup must never block launch
+                pass
         px_lang, px_tz = profile_defaults.resolve_ip_locale(
             proxy_country=str(proxy.get("country") or ""),
             proxy_timezone=str(proxy.get("timezone") or ""),
             proxy_exit_ip=str(proxy.get("exit_ip") or ""),
             allow_cached_direct_ip=False,
         )
-        effective_timezone = effective_timezone or px_tz
-        effective_language = effective_language or px_lang
-    elif locale_auto_flag and (not effective_language or not effective_timezone):
+        if locale_auto_flag:
+            effective_timezone = px_tz or effective_timezone
+            effective_language = px_lang or effective_language
+            if px_lang or px_tz:
+                resolved_auto_locale = (effective_language, effective_timezone)
+        else:
+            effective_timezone = effective_timezone or px_tz
+            effective_language = effective_language or px_lang
+    elif locale_auto_flag:
         defs = profile_defaults.get_profile_defaults()
         if defs.get("language_mode", "auto_ip") == "auto_ip":
-            ip_lang, ip_tz = profile_defaults.resolve_ip_locale(allow_cached_direct_ip=True)
-            effective_language = effective_language or ip_lang
-            effective_timezone = effective_timezone or ip_tz
+            ip_lang, ip_tz = profile_defaults.resolve_ip_locale(
+                allow_cached_direct_ip=True,
+                allow_live_direct_ip=not bool(os.environ.get("PYTEST_CURRENT_TEST")),
+            )
+            effective_language = ip_lang or effective_language
+            effective_timezone = ip_tz or effective_timezone
+            if ip_lang or ip_tz:
+                resolved_auto_locale = (effective_language, effective_timezone)
         elif defs.get("language_mode") == "fixed" and defs.get("browser_language"):
             effective_language = effective_language or str(defs["browser_language"])
 
@@ -917,6 +942,7 @@ def _launch_impl(
             badge_color=eff_badge_color,
             port_scan_protection=bool(launch_settings["port_scan_protection"]),
             port_scan_allowlist=str(launch_settings["port_scan_allowlist"] or ""),
+            quit_on_last_window_close=bool(launch_settings["quit_on_last_window_close"]),
         )
     except BlockingIOError as exc:
         _close_bridge(session_id)
@@ -1107,6 +1133,14 @@ def _launch_impl(
             conn.execute(
                 "UPDATE profiles SET browser_version=?, hibernated_at=NULL, hibernated_tabs='[]' WHERE id=? AND last_session_id=?",
                 (browser_version, profile_id, session_id),
+            )
+        if started and resolved_auto_locale is not None and (
+            resolved_auto_locale[0] != (profile["browser_language"] or "")
+            or resolved_auto_locale[1] != (profile["browser_timezone"] or "")
+        ):
+            conn.execute(
+                "UPDATE profiles SET browser_language=?, browser_timezone=? WHERE id=? AND locale_auto=1",
+                (resolved_auto_locale[0], resolved_auto_locale[1], profile_id),
             )
     memory_governor.touch_activity(profile_id)
 

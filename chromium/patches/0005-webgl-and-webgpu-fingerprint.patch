@@ -7,10 +7,10 @@ Rebased to Chromium 159.0.8154.59 (feb46ee808abee961e9321277b70b55697d3f8ad).
 ---
 diff --git a/third_party/blink/renderer/modules/webgl/moltskin_webgl_params.h b/third_party/blink/renderer/modules/webgl/moltskin_webgl_params.h
 new file mode 100644
-index 0000000000..3394af6d92
+index 0000000000..2daead431c
 --- /dev/null
 +++ b/third_party/blink/renderer/modules/webgl/moltskin_webgl_params.h
-@@ -0,0 +1,385 @@
+@@ -0,0 +1,406 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -169,7 +169,11 @@ index 0000000000..3394af6d92
 +  }
 +}
 +
-+inline std::optional<int> GetMoltskinWebglIntParameter(GLenum pname) {
++inline std::optional<int> GetMoltskinWebglIntParameter(
++    GLenum pname,
++    bool is_webgl2 = true,
++    bool aniso_enabled = true,
++    bool draw_buffers_enabled = true) {
 +  const MoltskinWebglFamily family = GetMoltskinWebglFamily();
 +  if (family == MoltskinWebglFamily::kDisabled) {
 +    return std::nullopt;
@@ -197,37 +201,54 @@ index 0000000000..3394af6d92
 +    case GL_MAX_FRAGMENT_UNIFORM_VECTORS:
 +      return p.max_fragment_uniform_vectors;
 +    case GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT:
-+      return p.max_texture_max_anisotropy;
-+    case GL_MAX_3D_TEXTURE_SIZE:
-+      return p.max_3d_texture_size;
-+    case GL_MAX_ARRAY_TEXTURE_LAYERS:
-+      return p.max_array_texture_layers;
++      return aniso_enabled ? std::optional<int>(p.max_texture_max_anisotropy)
++                           : std::nullopt;
 +    case GL_MAX_COLOR_ATTACHMENTS:
-+      return p.max_color_attachments;
++      return (is_webgl2 || draw_buffers_enabled)
++                 ? std::optional<int>(p.max_color_attachments)
++                 : std::nullopt;
 +    case GL_MAX_DRAW_BUFFERS:
-+      return p.max_draw_buffers;
++      return (is_webgl2 || draw_buffers_enabled)
++                 ? std::optional<int>(p.max_draw_buffers)
++                 : std::nullopt;
++    case GL_MAX_3D_TEXTURE_SIZE:
++      return is_webgl2 ? std::optional<int>(p.max_3d_texture_size)
++                       : std::nullopt;
++    case GL_MAX_ARRAY_TEXTURE_LAYERS:
++      return is_webgl2 ? std::optional<int>(p.max_array_texture_layers)
++                       : std::nullopt;
 +    case GL_MAX_SAMPLES:
-+      return p.max_samples;
++      return is_webgl2 ? std::optional<int>(p.max_samples) : std::nullopt;
 +    case GL_MAX_UNIFORM_BUFFER_BINDINGS:
-+      return p.max_uniform_buffer_bindings;
++      return is_webgl2 ? std::optional<int>(p.max_uniform_buffer_bindings)
++                       : std::nullopt;
 +    case GL_MAX_VERTEX_UNIFORM_BLOCKS:
-+      return p.max_vertex_uniform_blocks;
++      return is_webgl2 ? std::optional<int>(p.max_vertex_uniform_blocks)
++                       : std::nullopt;
 +    case GL_MAX_FRAGMENT_UNIFORM_BLOCKS:
-+      return p.max_fragment_uniform_blocks;
++      return is_webgl2 ? std::optional<int>(p.max_fragment_uniform_blocks)
++                       : std::nullopt;
 +    case GL_MAX_COMBINED_UNIFORM_BLOCKS:
-+      return p.max_combined_uniform_blocks;
++      return is_webgl2 ? std::optional<int>(p.max_combined_uniform_blocks)
++                       : std::nullopt;
 +    case GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT:
-+      return p.uniform_buffer_offset_alignment;
++      return is_webgl2 ? std::optional<int>(p.uniform_buffer_offset_alignment)
++                       : std::nullopt;
 +    case GL_MAX_VERTEX_UNIFORM_COMPONENTS:
-+      return p.max_vertex_uniform_components;
++      return is_webgl2 ? std::optional<int>(p.max_vertex_uniform_components)
++                       : std::nullopt;
 +    case GL_MAX_FRAGMENT_UNIFORM_COMPONENTS:
-+      return p.max_fragment_uniform_components;
++      return is_webgl2 ? std::optional<int>(p.max_fragment_uniform_components)
++                       : std::nullopt;
 +    case GL_MAX_VARYING_COMPONENTS:
-+      return p.max_varying_components;
++      return is_webgl2 ? std::optional<int>(p.max_varying_components)
++                       : std::nullopt;
 +    case GL_MAX_VERTEX_OUTPUT_COMPONENTS:
-+      return p.max_vertex_output_components;
++      return is_webgl2 ? std::optional<int>(p.max_vertex_output_components)
++                       : std::nullopt;
 +    case GL_MAX_FRAGMENT_INPUT_COMPONENTS:
-+      return p.max_fragment_input_components;
++      return is_webgl2 ? std::optional<int>(p.max_fragment_input_components)
++                       : std::nullopt;
 +    default:
 +      return std::nullopt;
 +  }
@@ -251,15 +272,15 @@ index 0000000000..3394af6d92
 +  }
 +}
 +
-+inline std::optional<std::array<int, 2>> GetMoltskinWebglInt2Parameter(
++inline std::optional<std::array<int32_t, 2>> GetMoltskinWebglInt2Parameter(
 +    GLenum pname) {
 +  const MoltskinWebglFamily family = GetMoltskinWebglFamily();
 +  if (family == MoltskinWebglFamily::kDisabled) {
 +    return std::nullopt;
 +  }
 +  if (pname == GL_MAX_VIEWPORT_DIMS) {
-+    const int d = GetMoltskinWebglHardwareProfile(family).max_viewport_dim;
-+    return std::array<int, 2>{d, d};
++    const int32_t d = GetMoltskinWebglHardwareProfile(family).max_viewport_dim;
++    return std::array<int32_t, 2>{d, d};
 +  }
 +  return std::nullopt;
 +}
@@ -397,7 +418,7 @@ index 0000000000..3394af6d92
 +
 +#endif  // THIRD_PARTY_BLINK_RENDERER_MODULES_WEBGL_MOLTSKIN_WEBGL_PARAMS_H_
 diff --git a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
-index 9eb36fe26c..b4c8303d08 100644
+index 9eb36fe26c..a0b1336a91 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
 @@ -3,6 +3,7 @@
@@ -408,20 +429,23 @@ index 9eb36fe26c..b4c8303d08 100644
  
  #include <memory>
  
-@@ -4838,6 +4839,21 @@ ScriptValue WebGL2RenderingContextBase::getParameter(ScriptState* script_state,
+@@ -4838,6 +4839,24 @@ ScriptValue WebGL2RenderingContextBase::getParameter(ScriptState* script_state,
                                                       GLenum pname) {
    if (isContextLost())
      return ScriptValue::CreateNull(script_state->GetIsolate());
-+  if (const std::optional<int> value = GetMoltskinWebglIntParameter(pname)) {
++  if (const std::optional<int> value = GetMoltskinWebglIntParameter(
++          pname, true,
++          ExtensionEnabled(kEXTTextureFilterAnisotropicName),
++          true)) {
 +    return WebGLAny(script_state, *value);
 +  }
 +  if (const std::optional<int64_t> value =
 +          GetMoltskinWebglInt64Parameter(pname)) {
 +    return WebGLAny(script_state, *value);
 +  }
-+  if (const std::optional<std::array<int, 2>> value =
++  if (const std::optional<std::array<int32_t, 2>> value =
 +          GetMoltskinWebglInt2Parameter(pname)) {
-+    return WebGLAny(script_state, base::span<const int>(*value));
++    return WebGLAny(script_state, DOMInt32Array::Create(*value));
 +  }
 +  if (const std::optional<std::array<float, 2>> value =
 +          GetMoltskinWebglFloat2Parameter(pname)) {
@@ -710,7 +734,7 @@ index 0bd94e997d..976f1d2d37 100644
  
  bool WebGLDebugShaders::Supported(WebGLRenderingContextBase* context) {
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
-index 44aa417551..698ea1d2c7 100644
+index 44aa417551..e50da76999 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 @@ -64,7 +64,10 @@
@@ -749,16 +773,19 @@ index 44aa417551..698ea1d2c7 100644
    if (name == WebGLDebugRendererInfo::ExtensionName()) {
      UseCounter::Count(context, WebFeature::kWebGLDebugRendererInfo);
    }
-@@ -4149,6 +4163,17 @@ ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
+@@ -4149,6 +4163,20 @@ ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
                                                      GLenum pname) {
    if (isContextLost())
      return ScriptValue::CreateNull(script_state->GetIsolate());
-+  if (const std::optional<int> value = GetMoltskinWebglIntParameter(pname)) {
++  if (const std::optional<int> value = GetMoltskinWebglIntParameter(
++          pname, IsWebGL2(),
++          ExtensionEnabled(kEXTTextureFilterAnisotropicName),
++          ExtensionEnabled(kWebGLDrawBuffersName))) {
 +    return WebGLAny(script_state, *value);
 +  }
-+  if (const std::optional<std::array<int, 2>> value =
++  if (const std::optional<std::array<int32_t, 2>> value =
 +          GetMoltskinWebglInt2Parameter(pname)) {
-+    return WebGLAny(script_state, base::span<const int>(*value));
++    return WebGLAny(script_state, DOMInt32Array::Create(*value));
 +  }
 +  if (const std::optional<std::array<float, 2>> value =
 +          GetMoltskinWebglFloat2Parameter(pname)) {
@@ -767,29 +794,39 @@ index 44aa417551..698ea1d2c7 100644
    const int kIntZero = 0;
    switch (pname) {
      case GL_ACTIVE_TEXTURE:
-@@ -4358,6 +4383,10 @@ ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
+@@ -4358,8 +4386,14 @@ ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
        return ScriptValue::CreateNull(script_state->GetIsolate());
      case WebGLDebugRendererInfo::kUnmaskedRendererWebgl:
        if (ExtensionEnabled(kWebGLDebugRendererInfoName)) {
+-        return WebGLAny(script_state,
+-                        String(ContextGL()->GetString(GL_RENDERER)));
++        // Query the GPU process first so IPC latency and GL error behavior
++        // match native Chromium rather than returning instantaneously from RAM.
++        const String native_renderer(ContextGL()->GetString(GL_RENDERER));
 +        if (const std::optional<std::string> renderer =
 +                GetMoltskinWebglRenderer()) {
 +          return WebGLAny(script_state, String::FromUtf8(*renderer));
 +        }
-         return WebGLAny(script_state,
-                         String(ContextGL()->GetString(GL_RENDERER)));
++        return WebGLAny(script_state, native_renderer);
        }
-@@ -4367,6 +4396,10 @@ ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
+       SynthesizeGLError(
+           GL_INVALID_ENUM, "getParameter",
+@@ -4367,8 +4401,12 @@ ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
        return ScriptValue::CreateNull(script_state->GetIsolate());
      case WebGLDebugRendererInfo::kUnmaskedVendorWebgl:
        if (ExtensionEnabled(kWebGLDebugRendererInfoName)) {
+-        return WebGLAny(script_state,
+-                        String(ContextGL()->GetString(GL_VENDOR)));
++        const String native_vendor(ContextGL()->GetString(GL_VENDOR));
 +        if (const std::optional<std::string> vendor =
 +                GetMoltskinWebglVendor()) {
 +          return WebGLAny(script_state, String::FromUtf8(*vendor));
 +        }
-         return WebGLAny(script_state,
-                         String(ContextGL()->GetString(GL_VENDOR)));
++        return WebGLAny(script_state, native_vendor);
        }
-@@ -4664,12 +4697,17 @@ WebGLShaderPrecisionFormat* WebGLRenderingContextBase::getShaderPrecisionFormat(
+       SynthesizeGLError(
+           GL_INVALID_ENUM, "getParameter",
+@@ -4664,12 +4702,17 @@ WebGLShaderPrecisionFormat* WebGLRenderingContextBase::getShaderPrecisionFormat(
        return nullptr;
    }
  
@@ -811,7 +848,7 @@ index 44aa417551..698ea1d2c7 100644
  }
  
  String WebGLRenderingContextBase::getShaderSource(WebGLShader* shader) {
-@@ -4687,7 +4725,8 @@ WebGLRenderingContextBase::getSupportedExtensions() {
+@@ -4687,7 +4730,8 @@ WebGLRenderingContextBase::getSupportedExtensions() {
    Vector<String> result;
  
    for (ExtensionTracker* tracker : extensions_) {
@@ -821,7 +858,7 @@ index 44aa417551..698ea1d2c7 100644
        result.push_back(tracker->ExtensionName());
      }
    }
-@@ -5516,6 +5555,26 @@ void WebGLRenderingContextBase::ReadPixelsHelper(GLint x,
+@@ -5516,6 +5560,26 @@ void WebGLRenderingContextBase::ReadPixelsHelper(GLint x,
      }
      ContextGL()->ReadPixels(x, y, width, height, format, type, data);
    }

@@ -471,13 +471,14 @@ def cached_direct_ip() -> dict[str, Any] | None:
     with _direct_cache_lock:
         best: tuple[float, dict[str, Any]] | None = None
         for ts, item in _direct_cache.values():
-            if (now - ts) < _DIRECT_CACHE_TTL_SEC and item.get("ok"):
+            is_ok = bool(item.get("ok")) or item.get("status") in ("ok", "slow")
+            if (now - ts) < _DIRECT_CACHE_TTL_SEC and is_ok:
                 if best is None or ts > best[0]:
                     best = (ts, item)
         return dict(best[1]) if best else None
 
 
-def check_direct_ip(*, channel: str = "ipinfo", force_refresh: bool = False) -> dict[str, Any]:
+def check_direct_ip(*, channel: str = "ipinfo", force_refresh: bool = False, timeout: float = 4.5) -> dict[str, Any]:
     """Probe the host machine's system-network public exit IP & country (respecting OS system proxy)."""
     chan = (channel or "ipinfo").strip().lower() or "ipinfo"
     sys_proxy = _system_proxy_url()
@@ -500,7 +501,7 @@ def check_direct_ip(*, channel: str = "ipinfo", force_refresh: bool = False) -> 
             break
         try:
             client_kwargs: dict[str, Any] = {
-                "timeout": 4.5,
+                "timeout": max(1.0, float(timeout)),
                 "trust_env": False,
                 "follow_redirects": True,
                 "headers": {"Accept": "application/json", "User-Agent": "curl/8.7.1"},

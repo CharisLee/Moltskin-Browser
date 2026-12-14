@@ -223,12 +223,14 @@ def preview_profile_preset(payload: PresetPreviewRequest):
 def create_chromium_fingerprint_preset(payload: ChromiumPresetRequest = Body(default_factory=ChromiumPresetRequest)):
     px_country = ""
     px_timezone = ""
+    px_exit_ip = ""
     if payload.proxy_id:
         with db.session() as conn:
-            p_geo = conn.execute("SELECT country, timezone FROM proxies WHERE id=?", (payload.proxy_id,)).fetchone()
+            p_geo = conn.execute("SELECT country, timezone, exit_ip FROM proxies WHERE id=?", (payload.proxy_id,)).fetchone()
         if p_geo is not None:
             px_country = p_geo["country"] or ""
             px_timezone = p_geo["timezone"] or ""
+            px_exit_ip = p_geo["exit_ip"] or ""
     try:
         preset = chromium_presets.generate_chromium_preset(
             payload.os_family,
@@ -236,6 +238,7 @@ def create_chromium_fingerprint_preset(payload: ChromiumPresetRequest = Body(def
             seed=payload.seed,
             proxy_country=px_country,
             proxy_timezone=px_timezone,
+            proxy_exit_ip=px_exit_ip,
         )
     except ValueError as exc:
         raise HTTPException(422, detail={"code": "INVALID_PRESET_REQUEST", "message": str(exc)}) from exc
@@ -584,13 +587,15 @@ def randomize_chromium_profile(
     row = get_profile_row(profile_id)
     px_country = ""
     px_timezone = ""
+    px_exit_ip = ""
     bound_proxy_id = payload.proxy_id or row["proxy_id"]
     if bound_proxy_id:
         with db.session() as conn:
-            p_geo = conn.execute("SELECT country, timezone FROM proxies WHERE id=?", (bound_proxy_id,)).fetchone()
+            p_geo = conn.execute("SELECT country, timezone, exit_ip FROM proxies WHERE id=?", (bound_proxy_id,)).fetchone()
         if p_geo is not None:
             px_country = p_geo["country"] or ""
             px_timezone = p_geo["timezone"] or ""
+            px_exit_ip = p_geo["exit_ip"] or ""
     try:
         preset = chromium_presets.generate_chromium_preset(
             payload.os_family,
@@ -598,6 +603,7 @@ def randomize_chromium_profile(
             seed=payload.seed,
             proxy_country=px_country,
             proxy_timezone=px_timezone,
+            proxy_exit_ip=px_exit_ip,
         )
     except ValueError as exc:
         raise HTTPException(422, detail={"code": "INVALID_PRESET_REQUEST", "message": str(exc)}) from exc
@@ -607,7 +613,7 @@ def randomize_chromium_profile(
         conn.execute("BEGIN IMMEDIATE")
         if row["status"] == "running" or launcher._active_session(conn, profile_id):
             raise HTTPException(409, detail={"code": "PROFILE_RUNNING", "message": "请先关闭环境再重新生成画像"})
-        changes.update(locale_auto=int(bool(px_country or px_timezone)), updated_at=db.now())
+        changes.update(locale_auto=1, updated_at=db.now())
         assignments = ", ".join(f"{key}=?" for key in changes)
         if conn.execute(
             f"UPDATE profiles SET {assignments} WHERE id=? AND updated_at=?",

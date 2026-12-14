@@ -163,3 +163,74 @@ def test_auto_ip_language_resolves_proxy_country_exit_ip_and_cached_direct_ip(da
             with proxy_checker._direct_cache_lock:
                 proxy_checker._direct_cache.pop("test|direct", None)
             assert profile_defaults.resolve_ip_locale(allow_cached_direct_ip=True) == ("", "")
+
+
+def test_direct_ip_cache_accepts_status_ok_and_country_timezone_fallback(data_dir: Path):
+    """Issue #14 regression: real check_direct_ip() stores status='ok' (no 'ok' key) and country->TZ fallback."""
+    assert geoip.timezone_for_country("SG") == "Asia/Singapore"
+    assert geoip.timezone_for_country("JP") == "Asia/Tokyo"
+    assert geoip.timezone_for_country("DE") == "Europe/Berlin"
+
+    # Country-only proxy geo (timezone empty) must still derive the country's timezone, never random NY/London.
+    assert profile_defaults.resolve_ip_locale(proxy_country="SG", proxy_timezone="", allow_cached_direct_ip=False) == (
+        "en-GB",
+        "Asia/Singapore",
+    )
+
+    # Real proxy_checker._enrich_with_local_geo() records status='ok' without an 'ok' boolean key.
+    with proxy_checker._direct_cache_lock:
+        proxy_checker._direct_cache["ipinfo|direct_real"] = (
+            time.monotonic(),
+            {"status": "ok", "exit_ip": "198.51.100.88", "country": "SG", "timezone": "Asia/Singapore"},
+        )
+    try:
+        cached = proxy_checker.cached_direct_ip()
+        assert cached is not None
+        assert cached["country"] == "SG"
+        assert profile_defaults.resolve_ip_locale(allow_cached_direct_ip=True) == ("en-GB", "Asia/Singapore")
+    finally:
+        with proxy_checker._direct_cache_lock:
+            proxy_checker._direct_cache.pop("ipinfo|direct_real", None)
+
+
+def test_preset_draft_plus_proxy_never_locks_random_locale(data_dir: Path):
+    """Issue #14 regression: previewing a preset draft before picking a proxy must still auto-align to the proxy IP."""
+    db.init_db()
+    hdr = {"Authorization": f"Bearer {security.get_token()}"}
+    with TestClient(app) as client:
+        draft_id = "11111111-1111-4111-8111-111111111111"
+        prev = client.post(
+            "/api/v1/profile-preset-preview",
+            json={"draft_id": draft_id, "os": "macos"},
+            headers=hdr,
+        )
+        assert prev.status_code == 200, prev.text
+        preset = prev.json()["data"]["preset"]
+        assert preset["browser_language"] == ""
+        assert preset["browser_timezone"] == ""
+
+        px_sg = client.post(
+            "/api/v1/proxies",
+            json={"name": "SG-Node", "protocol": "http", "host": "198.51.100.77", "port": 8080},
+            headers=hdr,
+        ).json()["data"]["id"]
+        with db.session() as conn:
+            conn.execute("UPDATE proxies SET country='SG', timezone='Asia/Singapore' WHERE id=?", (px_sg,))
+
+        created = client.post(
+            "/api/v1/profiles",
+            json={
+                "name": "SG-From-Draft",
+                "proxy_id": px_sg,
+                "preset_draft_id": draft_id,
+                "preset_selection_id": preset["preset_selection_id"],
+            },
+            headers=hdr,
+        )
+        assert created.status_code == 201, created.text
+        prof = created.json()["data"]
+        assert prof["browser_language"] == "en-GB"
+        assert prof["browser_timezone"] == "Asia/Singapore"
+        with db.session() as conn:
+            row = conn.execute("SELECT locale_auto FROM profiles WHERE id=?", (prof["id"],)).fetchone()
+        assert int(row["locale_auto"]) == 1

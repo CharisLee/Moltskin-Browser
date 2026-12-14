@@ -133,6 +133,46 @@ def test_macos_window_close_watcher_respects_disabled_setting_and_runtime_headle
             launcher._headless_sessions.discard("sess_mac_off")
 
 
+def test_prepare_launch_emits_native_macos_quit_on_last_window_close_switch(tmp_path: Path, monkeypatch):
+    from moltskin.services.core import chromium
+
+    caps = chromium_native.DESKTOP_CAPABILITIES | {chromium_native.QUIT_ON_LAST_WINDOW_CLOSE_CAPABILITY}
+    monkeypatch.setattr(
+        chromium,
+        "resolve_build",
+        lambda _ver: chromium_native.InstalledBuild(Path("/bin/echo"), "159.0.8154.59", caps),
+    )
+    monkeypatch.setattr(chromium, "chromium_owns_directory", lambda _d: False)
+    monkeypatch.setattr(chromium, "_host_platform_family", lambda: "macos")
+    monkeypatch.setattr(chromium.macos_bundle, "ensure_browser_app_branded", lambda _b: None)
+
+    args_on, _ = chromium.prepare_launch(tmp_path / "p_on", "standard", False, quit_on_last_window_close=True)
+    assert "--moltskin-quit-on-last-window-close" in args_on
+
+    args_off, _ = chromium.prepare_launch(tmp_path / "p_off", "standard", False, quit_on_last_window_close=False)
+    assert "--moltskin-quit-on-last-window-close" not in args_off
+
+    args_hl, _ = chromium.prepare_launch(tmp_path / "p_hl", "standard", True, quit_on_last_window_close=True)
+    assert "--moltskin-quit-on-last-window-close" not in args_hl
+
+
+def test_open_panel_detects_closed_macos_panel_window(tmp_path: Path, monkeypatch):
+    from chromium import open_panel
+    import socket
+
+    prof = tmp_path / "manager-desktop"
+    prof.mkdir(parents=True)
+    (prof / "SingletonLock").symlink_to(f"{socket.gethostname()}-42424")
+    monkeypatch.setattr(open_panel.sys, "platform", "darwin")
+    monkeypatch.setattr(open_panel.native, "chromium_owns_directory", lambda p: p == prof)
+
+    monkeypatch.setattr(open_panel, "_has_visible_macos_window", lambda pid: False)
+    assert open_panel._is_manager_panel_open(tmp_path) is False
+
+    monkeypatch.setattr(open_panel, "_has_visible_macos_window", lambda pid: True)
+    assert open_panel._is_manager_panel_open(tmp_path) is True
+
+
 @pytest.mark.skipif(
     sys.platform != "darwin" or os.environ.get("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1",
     reason="Native macOS Chromium window-close verification",
@@ -173,20 +213,38 @@ def test_native_macos_last_window_close_auto_quits_chromium(data_dir: Path, disp
                     if info.get("type") == "page":
                         sess.call("Target.closeTarget", {"targetId": info["targetId"]})
 
-            # Wait until zero pages are visible, then run 2 debounce ticks
-            deadline = time.monotonic() + 5.0
-            while time.monotonic() < deadline:
-                if cdp.count_open_pages(pdir, timeout=1.5) == 0:
-                    break
-                time.sleep(0.15)
-            assert cdp.count_open_pages(pdir, timeout=1.5) == 0
+            has_native_quit = (
+                chromium_native.QUIT_ON_LAST_WINDOW_CLOSE_CAPABILITY in builds[ver].capabilities
+            )
+            if has_native_quit:
+                # Native C++ --moltskin-quit-on-last-window-close exits immediately (<500ms)
+                # without needing Python polling ticks, and leaves zero SNAPSHOT_UNCONFIRMED error.
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline:
+                    st = client.get(f"/api/v1/profiles/{pid}/status", headers=hdr).json()["data"]
+                    if st["status"] == "ready":
+                        break
+                    time.sleep(0.1)
+                assert st["status"] == "ready"
+                with db.session() as conn:
+                    srow = conn.execute("SELECT state, error_code FROM sessions WHERE id=?", (sid,)).fetchone()
+                assert srow["state"] == "stopped"
+                assert srow["error_code"] is None
+            else:
+                # Legacy kernel fallback: wait until zero pages are visible, then run 2 debounce ticks
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline:
+                    if cdp.count_open_pages(pdir, timeout=1.5) == 0:
+                        break
+                    time.sleep(0.15)
+                assert cdp.count_open_pages(pdir, timeout=1.5) == 0
 
-            assert launcher.check_closed_macos_windows() == []
-            closed = launcher.check_closed_macos_windows()
-            assert closed == [sid]
+                assert launcher.check_closed_macos_windows() == []
+                closed = launcher.check_closed_macos_windows()
+                assert closed == [sid]
 
-            st = client.get(f"/api/v1/profiles/{pid}/status", headers=hdr).json()["data"]
-            assert st["status"] == "ready"
+                st = client.get(f"/api/v1/profiles/{pid}/status", headers=hdr).json()["data"]
+                assert st["status"] == "ready"
         finally:
             try:
                 client.post(f"/api/v1/profiles/{pid}/stop", headers=hdr)

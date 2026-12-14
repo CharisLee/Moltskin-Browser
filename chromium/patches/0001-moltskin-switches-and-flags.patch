@@ -1,8 +1,8 @@
 diff --git a/chrome/app/chrome_main_delegate.cc b/chrome/app/chrome_main_delegate.cc
-index 2a95c14be1..a968cc28b0 100644
+index 2a95c14be1..5c5c110a48 100644
 --- a/chrome/app/chrome_main_delegate.cc
 +++ b/chrome/app/chrome_main_delegate.cc
-@@ -439,6 +439,49 @@ bool HandleVersionSwitches(const base::CommandLine& command_line) {
+@@ -439,6 +439,52 @@ bool HandleVersionSwitches(const base::CommandLine& command_line) {
    } else {
      printf("%s %s %s\n", PRODUCT_FULLNAME_STRING, CHROME_VERSION_STRING,
             chrome::GetChannelName(chrome::WithExtendedStable(true)).c_str());
@@ -47,6 +47,9 @@ index 2a95c14be1..a968cc28b0 100644
 +#endif
 +#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 +      puts("moltskin-dock-badge");
++#endif
++#if BUILDFLAG(IS_MAC)
++      puts("moltskin-quit-on-last-window-close");
 +#endif
 +    }
    }

@@ -15,7 +15,8 @@ from moltskin._platforms import current as host_platform
 
 from moltskin._chromium.native import (
     CANVAS_READBACK_SWITCH, CAPABILITY, DOCK_BADGE_CAPABILITY, GEOLOCATION_CAPABILITY, GEOLOCATION_SPOOF_CAPABILITY,
-    MEDIA_CAPTURE_CAPABILITY, PORT_SCAN_PROTECTION_CAPABILITY, PROFILE_BADGE_CAPABILITY, VERSION_PATTERN,
+    MEDIA_CAPTURE_CAPABILITY, PORT_SCAN_PROTECTION_CAPABILITY, PROFILE_BADGE_CAPABILITY,
+    QUIT_ON_LAST_WINDOW_CLOSE_CAPABILITY, VERSION_PATTERN,
     AUDIO_NOISE_CAPABILITY, CANVAS_NOISE_CAPABILITY, CLIENT_RECTS_NOISE_CAPABILITY, HARDWARE_REPORTING_CAPABILITY, LOCALE_CAPABILITY,
     FONT_FILTER_CAPABILITY, FONT_FILTER_PROFILES_CAPABILITY, PLATFORM_CAPABILITY, SPEECH_VOICES_CAPABILITY,
     SCREEN_METRICS_CAPABILITY, SCREEN_AVAIL_CAPABILITY,
@@ -83,7 +84,8 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
                    profile_label: str = "",
                    badge_color: str = "",
                    port_scan_protection: bool = True,
-                   port_scan_allowlist: str = "") -> tuple[list[str], str]:
+                   port_scan_allowlist: str = "",
+                   quit_on_last_window_close: bool = True) -> tuple[list[str], str]:
     if not host_platform.supports_chromium:
         raise ValueError(host_platform.unsupported_chromium_message)
     if local_fonts not in ("standard", "restricted"):
@@ -165,6 +167,12 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
         # Keep ui::Compositor and renderer frame production active at 60fps even when the external
         # browser window is 100% behind Moltskin on macOS/Windows (prevents occluded capture hangs).
         args.extend(["--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"])
+        if (
+            _host_platform_family() == "macos"
+            and quit_on_last_window_close
+            and QUIT_ON_LAST_WINDOW_CLOSE_CAPABILITY in capabilities
+        ):
+            args.append("--" + QUIT_ON_LAST_WINDOW_CLOSE_CAPABILITY)
     if _host_platform_family() == "linux":
         args.append("--password-store=basic")
         if not headless and Path("/sys/module/nouveau").is_dir() and not os.environ.get("MOLTSKIN_LINUX_FORCE_GPU"):

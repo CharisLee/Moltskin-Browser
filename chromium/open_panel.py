@@ -61,6 +61,21 @@ function run(args) {
 }
 """
 
+HAS_MANAGER_WINDOW = """
+ObjC.import('CoreGraphics')
+function isManagerWindow(window, pid) {
+    const bounds = window.kCGWindowBounds
+    return window.kCGWindowOwnerPID === pid && window.kCGWindowLayer === 0 &&
+        bounds && bounds.Width >= 200 && bounds.Height >= 120
+}
+function run(args) {
+    const pid = Number(args[0])
+    const windows = $.CGWindowListCopyWindowInfo($.kCGWindowListExcludeDesktopElements, 0)
+    const rows = ObjC.deepUnwrap(ObjC.castRefToObject(windows))
+    return rows.some(w => isManagerWindow(w, pid)) ? 'yes' : 'no'
+}
+"""
+
 
 def _detached_kwargs() -> dict:
     """Start a child that outlives this launcher on either platform."""
@@ -77,27 +92,92 @@ def _exclusive_lock(handle):
         yield
 
 
-def service_matches(port: int, data: Path) -> bool:
+def _current_app_version() -> str:
+    try:
+        from moltskin import __version__
+        return str(__version__ or "").strip()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _probe_service_health(port: int, data: Path) -> dict | None:
     challenge = secrets.token_hex(16)
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
     try:
         token = (data / "api.token").read_text(encoding="utf-8").strip()
         if not token:
-            return False
+            return None
         conn.request("GET", f"/api/v1/health?panel_challenge={challenge}")
         response = conn.getresponse()
         if response.status != 200:
-            return False
+            return None
         health = json.loads(response.read(4096))
         expected = hmac.digest(token.encode(), b"moltskin-panel-v1\0" + challenge.encode(), "sha256").hex()
         if not isinstance(health, dict):
-            return False
+            return None
         proof = health.get("panel_proof")
-        return isinstance(proof, str) and hmac.compare_digest(proof.encode(), expected.encode())
+        if not (isinstance(proof, str) and hmac.compare_digest(proof.encode(), expected.encode())):
+            return None
+        return health
     except (OSError, ValueError, http.client.HTTPException):
-        return False
+        return None
     finally:
         conn.close()
+
+
+def service_matches(port: int, data: Path) -> bool:
+    return _probe_service_health(port, data) is not None
+
+
+def _restart_stale_version_service_if_idle(port: int, data: Path) -> None:
+    """When the user upgrades Moltskin.app in place while an older daemon is resident,
+    restart the old daemon cleanly if no browser profiles are actively running."""
+    current_ver = _current_app_version()
+    if not current_ver:
+        return
+    health = _probe_service_health(port, data)
+    if not health:
+        return
+    running_ver = str(health.get("version") or "").strip()
+    if not running_ver or running_ver == current_ver:
+        return
+    # Never disrupt active user browser sessions during an in-place app launch.
+    running_profiles = 0
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1.5)
+    try:
+        token = (data / "api.token").read_text(encoding="utf-8").strip()
+        conn.request("GET", "/api/v1/stats", headers={"Authorization": f"Bearer {token}"})
+        resp = conn.getresponse()
+        if resp.status == 200:
+            payload = json.loads(resp.read(8192))
+            stats = payload.get("data", payload) if isinstance(payload, dict) else {}
+            running_profiles = int(stats.get("running", 0) or 0)
+    except (OSError, ValueError, http.client.HTTPException):
+        return
+    finally:
+        conn.close()
+    if running_profiles > 0:
+        return
+    # Stop the idle outdated daemon so ensure_service launches the updated version.
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        token = (data / "api.token").read_text(encoding="utf-8").strip()
+        conn.request("POST", "/api/v1/system/prepare-quit", headers={"Authorization": f"Bearer {token}"})
+        conn.getresponse().read(4096)
+    except (OSError, ValueError, http.client.HTTPException):
+        pass
+    finally:
+        conn.close()
+    pid_file = data / "daemon.pid"
+    if pid_file.is_file():
+        try:
+            daemon_pid = int(pid_file.read_text(encoding="utf-8").strip())
+            _terminate_pid(daemon_pid, timeout_sec=4.0)
+        except (OSError, ValueError):
+            pass
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline and not _port_is_free(port):
+        time.sleep(0.1)
 
 
 def _service_env(port: int, data: Path) -> dict[str, str]:
@@ -135,6 +215,7 @@ def _ensure_panel_preferences(profile: Path) -> None:
 
 
 def ensure_service(port: int, data: Path, log) -> None:
+    _restart_stale_version_service_if_idle(port, data)
     child = None
     if sys.platform == "win32":
         # Windows cannot pass the listening socket to a child by file
@@ -322,6 +403,13 @@ def open_manager(port: int, data: Path) -> None:
             panel_url = f"http://127.0.0.1:{port}/#/windows"
             args = [str(panel_binary), f"--user-data-dir={profile}", f"--moltskin-panel-port={port}",
                     "--no-first-run", "--no-default-browser-check", "--window-size=1680,980", f"--app={panel_url}"]
+            if sys.platform == "darwin" and not _read_background_resident_flag(data):
+                try:
+                    _, _, panel_caps = native.probe_capabilities(Path(panel_binary))
+                    if native.QUIT_ON_LAST_WINDOW_CLOSE_CAPABILITY in panel_caps:
+                        args.append("--" + native.QUIT_ON_LAST_WINDOW_CLOSE_CAPABILITY)
+                except Exception:  # noqa: BLE001
+                    pass
             if sys.platform.startswith("linux"):
                 args.extend(["--class=moltskin", "--password-store=basic"])
                 if Path("/sys/module/nouveau").is_dir() and not os.environ.get("MOLTSKIN_LINUX_FORCE_GPU"):
@@ -378,10 +466,33 @@ def _read_background_resident_flag(data: Path) -> bool:
         return True
 
 
+def _has_visible_macos_window(pid: int) -> bool:
+    try:
+        result = subprocess.run(
+            ["/usr/bin/osascript", "-l", "JavaScript", "-e", HAS_MANAGER_WINDOW, str(pid)],
+            capture_output=True, text=True, timeout=2.5, check=False,
+        )
+        if result.returncode == 0:
+            return result.stdout.strip() == "yes"
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return True
+
+
 def _is_manager_panel_open(data: Path) -> bool:
     for prof_name in ("manager-desktop", "manager-browser"):
         prof = data / prof_name
         if prof.is_dir() and native.chromium_owns_directory(prof):
+            if sys.platform != "darwin":
+                return True
+            try:
+                host, _, pid_str = os.readlink(prof / "SingletonLock").rpartition("-")
+                if host == socket.gethostname() and pid_str.isascii() and pid_str.isdigit():
+                    if _has_visible_macos_window(int(pid_str)):
+                        return True
+                    continue
+            except OSError:
+                pass
             return True
     return False
 

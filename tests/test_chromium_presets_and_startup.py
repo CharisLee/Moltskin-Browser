@@ -57,10 +57,10 @@ def test_chromium_preset_generator_consistency_across_os_families(api):
             assert preset["chromium_audio_noise"] is True
             assert preset["geolocation"] == "auto"
             assert preset["webrtc_policy"] == "proxy"
-            assert preset["browser_language"] in {
-                "en-US", "en-GB", "ja-JP", "de-DE", "fr-FR",
-            }
-            assert "/" in preset["browser_timezone"]
+            # Without a bound proxy's IP geo, preset leaves language & timezone empty
+            # ("auto-match IP") instead of rolling a random unrelated region (Issue #14).
+            assert preset["browser_language"] == ""
+            assert preset["browser_timezone"] == ""
 
     # When bound to a proxy with known country/timezone, one-click preset aligns to it.
     proxy_resp = api.post(
@@ -99,8 +99,11 @@ def test_chromium_preset_generator_consistency_across_os_families(api):
     assert "Windows NT 10.0" in updated["chromium_user_agent"]
     assert updated["geolocation"] == "auto"
     assert updated["webrtc_policy"] == "proxy"
-    assert updated["browser_language"] in {"en-US", "en-GB", "ja-JP", "de-DE", "fr-FR"}
-    assert "/" in updated["browser_timezone"]
+    assert updated["browser_language"] == ""
+    assert updated["browser_timezone"] == ""
+    with db.session() as conn:
+        row = conn.execute("SELECT locale_auto FROM profiles WHERE id=?", (pid,)).fetchone()
+    assert int(row["locale_auto"]) == 1
 
 
 def test_prepare_launch_startup_urls_and_restore_flags(tmp_path, monkeypatch):

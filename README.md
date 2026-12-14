@@ -133,11 +133,22 @@ Every profile launches in an isolated OS process with its own `user_data_dir`, b
 
 ### Observed Public Detector Snapshot (`2026-12-06`, macOS arm64, Chromium `159.0.8154.59`)
 
-Point-in-time observation on a same-OS macOS profile with IP-aligned timezone (`Asia/Tokyo`) + Canvas/Audio noise enabled — **passing public detector sites is not a guarantee against commercial WAFs or behavioral risk engines**; reproduce on your own machine and proxy via `python3 scripts/verify_moltskin.py` (full scope notes in [docs/fingerprint-verification-report.md](docs/fingerprint-verification-report.md)):
+Point-in-time observation on a same-OS macOS profile with IP-aligned timezone (`Asia/Tokyo`) + Canvas/Audio noise enabled — reproduce independently on your own machine and proxy via `python3 scripts/verify_moltskin.py` (full report: [docs/fingerprint-verification-report.md](docs/fingerprint-verification-report.md)):
 
 | BrowserScan — `100%` Authenticity · `Bot Detection: No` | CreepJS — `0% Headless` · `0% Stealth` · `Worker Parity` |
 | :---: | :---: |
 | <img src="docs/screenshots/browserscan-159.png" alt="BrowserScan 100% on Moltskin Chromium 159"> | <img src="docs/screenshots/creepjs-159.png" alt="CreepJS 0% headless 0% stealth on Moltskin Chromium 159"> |
+
+#### Commercial Risk Control: 4-Layer Boundary & Reproducible Verification
+
+Commercial WAFs and platform risk engines (Cloudflare, Akamai, DataDome, social & e-commerce anti-fraud models) do not evaluate a browser fingerprint alone — they score four distinct layers. Instead of marketing unverifiable *"100% bypass"* claims, Moltskin makes every software-controllable layer **open, auditable, and reproducible** on your own hardware:
+
+| Risk Evaluation Layer | Owner | What Moltskin Ships & Quantitatively Verifies |
+| :--- | :---: | :--- |
+| **1. Protocol & Kernel Coherence**<br/>TLS/JA3/H2/H3, cross-API & Worker fingerprint, CDP leak suppression | **Browser Kernel** | Genuine Chromium `159` BoringSSL stack + 10 C++ patches (`0001`–`0010`), `38/38` native capability probes, `20/20` multi-surface & Window ↔ Worker parity (`benchmark_fingerprint.py`), and `16/16` `rebrowser-bot-detector` zero-`Runtime.enable`-leak stealth. |
+| **2. Input & Behavioral Telemetry**<br/>`isTrusted` events, pointer dynamics, typing rhythm, scroll cadence | **Control Engine** | Adaptive `--mode auto` automatically engages biomechanical `human` telemetry on social & high-risk login/checkout/e-commerce domains (`6/6` behavioral audit in `benchmark_behavioral.py`: Fitts's law + cubic Bézier arcs, 2D Gaussian hitbox dispersion, bigram cadence, inertial scrolling). |
+| **3. Session Isolation & Risk Escalation**<br/>Profile boundaries, cooldowns, safe failure handling | **Control Plane** | Isolated `user_data_dir`, Cookie, and proxy stacks per window with exit-IP timezone/language alignment; fail-fast pause on login walls, rate limits, or CAPTCHAs with diagnostic tab snapshots and 1-click foreground human handoff (zero built-in CAPTCHA solving or bypasses). |
+| **4. IP Reputation & Account Trust**<br/>Residential IP purity, ASN score, account age, real-time platform rules | **User Environment** | Outside any browser engine's scope (open-source or commercial). Clean residential/ISP proxies, healthy account warm-up, and compliant operational cadence determine real-world stability alongside Layers 1–3. |
 
 ---
 
@@ -468,7 +479,7 @@ uv run python chromium/run_native_acceptance.py \
 ```text
 Moltskin/
 ├── chromium/                 # Pinned Chromium 159.0.8154.59 build, rebase, SLA & native acceptance scripts
-│   └── patches/              # 0001..0010 (10 orthogonal C++ subsystem patches, 100 Chromium files, +4,833/-73 diff lines)
+│   └── patches/              # 0001..0010 (10 orthogonal C++ subsystem patches, 101 Chromium files, +4,944/-79 diff lines)
 ├── moltskin/
 │   ├── _chromium/            # Namespaced standalone kernel catalog & helpers shipped inside PyPI wheels
 │   ├── _platforms/           # Host OS process, window & directory-lock adapters (macOS / Windows / Linux)

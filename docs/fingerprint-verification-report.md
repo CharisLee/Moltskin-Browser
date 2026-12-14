@@ -42,7 +42,11 @@
 
 ---
 
-## 3. Honest Scope & Limitations
+## 3. 4-Layer Verification Boundary (What Moltskin Proves vs. External Factors)
 
-- **What these results prove**: On public cross-API fingerprint detectors (**BrowserScan** and **CreepJS**), Moltskin Chromium `159.0.8154.59` with IP-aligned timezone and same-OS native GPU achieves **100% authenticity**, **0% headless**, **0% stealth detection**, and **Window ↔ ServiceWorker parity**, even with per-profile deterministic Canvas/Audio perturbation enabled.
-- **What these results do NOT claim**: Public fingerprint test sites verify **browser-layer consistency and automation-leak suppression**. Commercial WAFs and platform risk systems (e.g., Cloudflare, DataDome, social/e-commerce risk engines) additionally evaluate **IP reputation (residential vs. datacenter), account history, and behavioral patterns**, which no browser engine alone can guarantee.
+- **Layers 1–3 (Verified & Reproducible in Moltskin)**:
+  1. **Protocol & Kernel Coherence**: On cross-API detectors (**BrowserScan** and **CreepJS**), Moltskin Chromium `159.0.8154.59` with IP-aligned timezone and a same-OS native GPU achieves **100% authenticity**, **0% headless**, **0% stealth detection**, and **Window ↔ ServiceWorker parity** with deterministic per-profile Canvas/Audio perturbation enabled — alongside `20/20` multi-surface parity (`chromium/benchmark_fingerprint.py`) and `16/16` `rebrowser-bot-detector` zero-`Runtime.enable`-leak verification.
+  2. **Behavioral Input Telemetry**: Adaptive `--mode auto` automatically applies biomechanical `human` pointer/keystroke/scroll telemetry on social and high-risk login/checkout/e-commerce domains (`6/6` in `chromium/benchmark_behavioral.py`).
+  3. **Session Isolation & Safe Escalation**: Strict per-profile storage/cookie/proxy isolation, exit-IP timezone/language alignment, and fail-fast pause with diagnostic snapshots + 1-click foreground handoff whenever a site requires login or human verification (zero built-in CAPTCHA solving or bypasses).
+- **Layer 4 (External Environment — Outside Any Browser Engine's Scope)**:
+  - Commercial WAFs and platform risk systems (Cloudflare, Akamai, DataDome, and social/e-commerce risk engines) also score **IP reputation (residential vs. datacenter ASN), account history/warm-up age, and operational velocity**. No browser engine—open-source or commercial—can override a flagged proxy IP or an un-warmed account; real-world stability relies on pairing Moltskin's verified Layers 1–3 with clean proxies and compliant operations.

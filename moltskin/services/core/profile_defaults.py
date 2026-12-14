@@ -155,8 +155,9 @@ def resolve_ip_locale(
     proxy_timezone: str = "",
     proxy_exit_ip: str = "",
     allow_cached_direct_ip: bool = True,
+    allow_live_direct_ip: bool = False,
 ) -> tuple[str, str]:
-    """Resolve (browser_language, browser_timezone) from proxy geo/exit IP or cached host direct IP."""
+    """Resolve (browser_language, browser_timezone) from proxy geo/exit IP or host direct IP."""
     country = (proxy_country or "").strip().upper()
     tz = (proxy_timezone or "").strip()
     if (not country or not tz) and proxy_exit_ip:
@@ -164,8 +165,15 @@ def resolve_ip_locale(
         country = country or ip_country
         tz = tz or ip_tz
 
-    if not country and not proxy_exit_ip and allow_cached_direct_ip:
+    if not country and not proxy_exit_ip and (allow_cached_direct_ip or allow_live_direct_ip):
         direct = proxy_checker.cached_direct_ip()
+        if not direct and allow_live_direct_ip:
+            try:
+                probed = proxy_checker.check_direct_ip(channel="ipinfo", timeout=2.5)
+                if probed.get("status") in ("ok", "slow") or probed.get("ok"):
+                    direct = probed
+            except Exception:  # noqa: BLE001 - offline launch must never fail
+                direct = None
         if direct:
             country = str(direct.get("country") or "").strip().upper()
             tz = tz or str(direct.get("timezone") or "").strip()
@@ -175,6 +183,8 @@ def resolve_ip_locale(
                 tz = tz or ip_tz
 
     lang = geoip.locale_for_country(country) if country else ""
+    if not tz and country:
+        tz = geoip.timezone_for_country(country)
     if tz and not config.valid_browser_timezone(tz):
         tz = ""
     return lang, tz

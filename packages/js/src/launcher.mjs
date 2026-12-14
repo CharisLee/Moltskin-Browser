@@ -58,6 +58,13 @@ function buildChromiumArgs(build, profileDir, fp, options, proxyServer) {
 
   if (!headless) {
     args.push("--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding");
+    if (
+      hostOsFamily() === "macos" &&
+      options.quitOnLastWindowClose !== false &&
+      caps.has("moltskin-quit-on-last-window-close")
+    ) {
+      args.push("--moltskin-quit-on-last-window-close");
+    }
   }
   if (caps.has("moltskin-hide-webdriver")) {
     args.push("--moltskin-hide-webdriver");

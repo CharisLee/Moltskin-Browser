@@ -23,16 +23,15 @@ All figures below are **point-in-time single-machine observations** collected on
 
 ---
 
-## Scope & Honest Boundaries: Browser Engine vs. External Anti-Fraud Factors
+## 4-Layer Risk Boundary: What Moltskin Verifies vs. External Environment
 
-Passing CreepJS, BrowserScan, and our 20-surface fingerprint + 6-signal behavioral telemetry benchmarks establishes a **clean, self-consistent browser baseline** — it is a necessary foundation, **not** a guarantee against every third-party risk engine (Cloudflare Bot Management, Akamai Bot Manager, DataDome, or in-house social/e-commerce fraud models).
+Commercial risk systems (Cloudflare Bot Management, Akamai Bot Manager, DataDome, and social/e-commerce anti-fraud models) evaluate four layers together. Rather than marketing unverifiable *"100% bypass"* claims, Moltskin makes every software-controllable layer **open, measurable, and independently reproducible** on your own hardware and proxy:
 
-- **What Moltskin controls & verifies quantitatively**:
-  1. **Native Chromium TLS / HTTP/2 stack** (real BoringSSL Chromium `159` / `158` / `156 ES`, not Python HTTP clients).
-  2. **20-surface C++ fingerprint coherence** (`0001`–`0010`), cross-restart determinism, Main-Window ↔ Web-Worker parity, and zero `Runtime.enable` CDP leaks.
-  3. **Humanized behavioral telemetry** (`isTrusted=True`, Bezier curvature, velocity modulation, 2D Gaussian click dispersion, bigram typing cadence, incremental scroll bursts).
-  4. **Strict per-profile process, cookie, and storage isolation**.
-- **What depends on user deployment & operations (outside browser engine scope)**:
-  - Residential IP purity, ASN reputation, and geographic alignment between proxy exit and profile locale/timezone.
-  - Account history, warm-up age, and cross-account behavioral graph separation.
-  - Real-time platform-specific WAF rules and CAPTCHA challenges (Moltskin includes zero built-in CAPTCHA solving or bypasses).
+- **Layers 1–3 — Controlled & Quantitatively Verified by Moltskin**:
+  1. **Protocol & Kernel Coherence**: Genuine BoringSSL Chromium `159` / `158` / `156 ES` TLS/HTTP/2/HTTP/3 stack, **20/20** C++ fingerprint coherence (`0001`–`0010`), cross-restart determinism, Main-Window ↔ Worker/ServiceWorker parity, and `16/16` `rebrowser-bot-detector` zero-`Runtime.enable`-leak stealth.
+  2. **Behavioral Input Telemetry**: Adaptive `--mode auto` engages full biomechanical `human` telemetry on social & high-risk login/payment/e-commerce pages (**6/6** audit: `isTrusted=True`, Fitts's law + cubic Bézier trajectories, velocity modulation, 2D Gaussian click dispersion, bigram typing cadence, inertial scroll bursts).
+  3. **Session Isolation & Risk Escalation**: Strict per-profile `user_data_dir`, cookie, and proxy isolation, exit-IP timezone/language alignment, and fail-fast pause with diagnostic task-tab snapshots + 1-click foreground human handoff on login walls or verification gates (zero built-in CAPTCHA solving or bypasses).
+- **Layer 4 — External Deployment & Account Assets (Outside Any Browser Engine's Scope)**:
+  - Residential/ISP IP purity, ASN reputation, and geographic alignment between proxy exit and profile locale/timezone.
+  - Account history, warm-up age, and cross-account operational separation.
+  - Real-time platform-specific WAF policies and CAPTCHA challenges — no browser engine (open-source or commercial) can override flagged IPs or un-warmed accounts on its own.

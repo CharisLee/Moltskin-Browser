@@ -46,6 +46,36 @@ _LANGUAGE_FALLBACKS = {
 }
 
 
+_COUNTRY_TIMEZONES = {
+    "US": "America/New_York", "CA": "America/Toronto", "MX": "America/Mexico_City",
+    "BR": "America/Sao_Paulo", "AR": "America/Argentina/Buenos_Aires",
+    "CL": "America/Santiago", "CO": "America/Bogota", "PE": "America/Lima",
+    "GB": "Europe/London", "IE": "Europe/Dublin", "PT": "Europe/Lisbon",
+    "DE": "Europe/Berlin", "FR": "Europe/Paris", "NL": "Europe/Amsterdam",
+    "BE": "Europe/Brussels", "LU": "Europe/Luxembourg", "CH": "Europe/Zurich",
+    "AT": "Europe/Vienna", "ES": "Europe/Madrid", "IT": "Europe/Rome",
+    "PL": "Europe/Warsaw", "SE": "Europe/Stockholm", "NO": "Europe/Oslo",
+    "DK": "Europe/Copenhagen", "FI": "Europe/Helsinki", "MC": "Europe/Monaco",
+    "RU": "Europe/Moscow", "BY": "Europe/Minsk", "UA": "Europe/Kyiv", "TR": "Europe/Istanbul",
+    "JP": "Asia/Tokyo", "KR": "Asia/Seoul", "CN": "Asia/Shanghai",
+    "HK": "Asia/Hong_Kong", "TW": "Asia/Taipei", "MO": "Asia/Macau",
+    "SG": "Asia/Singapore", "MY": "Asia/Kuala_Lumpur", "TH": "Asia/Bangkok",
+    "VN": "Asia/Ho_Chi_Minh", "ID": "Asia/Jakarta", "PH": "Asia/Manila",
+    "IN": "Asia/Kolkata", "KZ": "Asia/Almaty",
+    "AE": "Asia/Dubai", "SA": "Asia/Riyadh", "QA": "Asia/Qatar",
+    "KW": "Asia/Kuwait", "IL": "Asia/Jerusalem", "EG": "Africa/Cairo",
+    "ZA": "Africa/Johannesburg", "AU": "Australia/Sydney", "NZ": "Pacific/Auckland",
+    "PR": "America/Puerto_Rico",
+}
+
+
+def timezone_for_country(country: str | None) -> str:
+    if not country or not isinstance(country, str):
+        return ""
+    tz = _COUNTRY_TIMEZONES.get(country.strip().upper(), "")
+    return tz if (tz and config.valid_browser_timezone(tz)) else ""
+
+
 def locale_for_country(country: str | None, locale: str | None = None) -> str:
     if locale in config.CHROMIUM_BROWSER_LANGUAGES:
         return locale

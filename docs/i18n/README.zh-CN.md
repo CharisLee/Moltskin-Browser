@@ -132,11 +132,22 @@
 
 ### 公开指纹检测站实测观测值（`2026-12-06` · macOS arm64 · Chromium `159.0.8154.59`）
 
-以下为特定日期、特定宿主硬件（macOS 同宿主画像 + 出口 IP 时区对齐 + Canvas/Audio 微扰）下的单次观测结果——**通过公开检测站不等同于保证通过商业 WAF 或行为风控**；建议直接运行 `python3 scripts/verify_moltskin.py` 在你的本机和代理上独立复核（完整说明见 [docs/fingerprint-verification-report.md](../fingerprint-verification-report.md)）：
+以下为特定日期、特定宿主硬件（macOS 同宿主画像 + 出口 IP 时区对齐 + Canvas/Audio 微扰）下的实测观测值，支持通过 `python3 scripts/verify_moltskin.py` 在你的本机与代理上独立复现（完整报告见 [docs/fingerprint-verification-report.md](../fingerprint-verification-report.md)）：
 
 | BrowserScan — 真实度 `100%` · `Bot Detection: No` | CreepJS — `0% Headless` · `0% Stealth` · 主线程/Worker 一致 |
 | :---: | :---: |
 | <img src="../screenshots/browserscan-159.png" alt="BrowserScan 100% 实测截图"> | <img src="../screenshots/creepjs-159.png" alt="CreepJS 0% headless 0% stealth 实测截图"> |
+
+#### 商业风控四层能力边界：Moltskin 可验证交付 vs. 外部资产层
+
+商业 WAF 与平台风控（Cloudflare、Akamai、DataDome 及社媒/电商风控引擎）并不会只看浏览器指纹，而是综合评估以下四层信号。相比闭源产品常见的“100% 过风控”口号，Moltskin 的工程原则是**把软件层能掌控的前三层全部开源、量化、可独立复现，同时清晰划出第四层的行业共性边界**：
+
+| 商业风控评估层 | 归属层 | Moltskin 已实现并可量化复现的能力 |
+| :--- | :---: | :--- |
+| **1. 协议栈与内核一致性**<br/>TLS/JA3/H2/H3、跨 API 与 Worker 指纹、CDP 隐身 | **浏览器内核** | 真 Chromium `159` BoringSSL 协议栈 + 10 组 C++ 补丁（`0001`–`0010`），`38/38` 原生探针、`20/20` 多表面与主线程/Worker 一致性测试（`benchmark_fingerprint.py`），以及 `rebrowser-bot-detector` `16/16` 零 `Runtime.enable` 泄漏隐身。 |
+| **2. 输入与行为遥测**<br/>`isTrusted` 事件、鼠标动力学、击键节律、惯性滚动 | **操控引擎** | 默认 `--mode auto` 在社媒与高风控登录/支付/电商页自动切换生物特征 `human` 操控（`benchmark_behavioral.py` `6/6` 通过：费茨定律 + 三次贝塞尔曲线、二维高斯热区偏移、双字母组击键节律与惯性滚轮）。 |
+| **3. 环境隔离与风控接管**<br/>独立沙箱、熔断保护、人工接管闭环 | **控制台编排** | 窗口级独立 `user_data_dir`、Cookie 与代理隔离，代理出口时区/语言自动对齐；触发登录墙、限流或人机验证时立即停机熔断，留存任务页现场截图并一键唤起前台交由人工处理（不内置任何验证码破解或绕过机制）。 |
+| **4. IP 声誉与账号权重**<br/>住宅 IP 纯净度、ASN 评分、养号周期、平台实时策略 | **外部部署资产** | 任何开源或商业浏览器内核均无法替脏 IP 或未养号的新账号兜底；真实业务的长期稳定性取决于洁净代理、合规操作节奏与前三层能力的共同配合。 |
 
 ---
 
@@ -463,7 +474,7 @@ uv run python chromium/run_native_acceptance.py \
 ```text
 Moltskin/
 ├── chromium/                 # Chromium 159.0.8154.59 构建、上游 Rebase、SLA 与原生验收脚本
-│   └── patches/              # 0001..0010 共 10 组正交 C++ 子系统补丁（100 个 Chromium 文件，+4,833/-73 行 diff）
+│   └── patches/              # 0001..0010 共 10 组正交 C++ 子系统补丁（101 个 Chromium 文件，+4,944/-79 行 diff）
 ├── moltskin/
 │   ├── _chromium/            # 打包随 PyPI 分发的命名空间化内核目录与校验工具
 │   ├── _platforms/           # 跨平台进程、窗口与目录锁适配层（macOS / Windows / Linux）
