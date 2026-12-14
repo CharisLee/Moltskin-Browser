@@ -829,3 +829,25 @@ def test_table_import_max_rows_env_configurable(api, monkeypatch):
     assert ok.status_code == 200, ok.text
     assert ok.json()["data"]["summary"]["total_rows"] == 120
     assert ok.json()["data"]["summary"]["max_rows"] == 120
+
+
+def test_legacy_db_without_external_id_migrates_cleanly_on_init_db(data_dir):
+    """Regression guard: upgrading an existing v1.0.8 SQLite DB lacking profiles.external_id must succeed."""
+    import sqlite3
+
+    db.init_db()
+    # Downgrade the freshly initialized DB to simulate an existing v1.0.8 database without external_id
+    with sqlite3.connect(db.config.DB_PATH) as raw:
+        raw.execute("DROP INDEX IF EXISTS idx_profiles_external_id")
+        raw.execute("ALTER TABLE profiles DROP COLUMN external_id")
+        raw.commit()
+        cols_before = {r[1] for r in raw.execute("PRAGMA table_info(profiles)").fetchall()}
+        assert "external_id" not in cols_before
+
+    # Re-running init_db() must NOT crash in executescript(SCHEMA) before _migrate() adds external_id
+    db.init_db()
+    with sqlite3.connect(db.config.DB_PATH) as raw:
+        cols_after = {r[1] for r in raw.execute("PRAGMA table_info(profiles)").fetchall()}
+        idx_names = {r[1] for r in raw.execute("PRAGMA index_list(profiles)").fetchall()}
+    assert "external_id" in cols_after
+    assert "idx_profiles_external_id" in idx_names

@@ -137,7 +137,6 @@ CREATE TABLE IF NOT EXISTS profiles (
 CREATE INDEX IF NOT EXISTS idx_profiles_status ON profiles(status);
 CREATE INDEX IF NOT EXISTS idx_profiles_group  ON profiles(group_id);
 CREATE INDEX IF NOT EXISTS idx_profiles_proxy  ON profiles(proxy_id);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_external_id ON profiles(external_id) WHERE external_id != '';
 
 CREATE TABLE IF NOT EXISTS trashed_profiles (
   id              TEXT PRIMARY KEY,
