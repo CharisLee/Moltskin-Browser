@@ -312,10 +312,13 @@ window.__socialProbe = (async () => {
                 assert sub_h.get("sec-ch-ua-platform") == '"Windows"'
                 assert sub_h.get("sec-ch-ua-arch") == '"x86"'
                 assert sub_h.get("sec-ch-ua-bitness") == '"64"'
-                assert sub_h.get("sec-ch-ua-platform-version") in ('"10.0.0"', '"15.0.0"')
+                expected_win_ver = preset["chromium_platform"].split(":")[1]
+                assert expected_win_ver in ("10.0.0", "13.0.0", "14.0.0", "15.0.0", "19.0.0")
+                assert sub_h.get("sec-ch-ua-platform-version") == f'"{expected_win_ver}"'
                 assert "Google Chrome" in sub_h.get("sec-ch-ua-full-version-list", "")
 
                 assert probe["he"]["platform"] == "Windows"
+                assert probe["he"]["platformVersion"] == expected_win_ver
                 assert probe["he"]["architecture"] == "x86"
                 assert probe["he"]["bitness"] == "64"
                 assert any(b["brand"] == "Google Chrome" for b in probe["he"]["fullVersionList"])

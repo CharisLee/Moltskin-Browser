@@ -249,10 +249,12 @@ PROBE_HTML = r"""<!doctype html>
       };
       const monoW = measureFont("monospace");
       const canvasFontProbe = {
+        arial: measureFont("Arial") !== monoW,
         helvetica: measureFont("Helvetica") !== monoW,
         pingfang: measureFont("PingFang SC") !== monoW,
         chalkduster: measureFont("Chalkduster") !== monoW,
-        luminari: measureFont("Luminari") !== monoW,
+        segoe: measureFont("Segoe UI") !== monoW,
+        unlisted: measureFont("MoltskinPrivateUnlistedFont") !== monoW,
       };
 
       // 11. Geolocation probe (permission pre-granted via CDP)
@@ -578,6 +580,7 @@ def run_fingerprint_benchmark() -> dict[str, Any]:
             chromium_native.resolve_build("").binary
         )
         has_font_profiles = chromium_native.FONT_FILTER_PROFILES_CAPABILITY in host_caps
+        a_canvas_fonts = a1.get("canvasFontProbe") or {}
         b_canvas_fonts = b1.get("canvasFontProbe") or {}
         macos_canvas_font_ok = (
             (not has_font_profiles)
@@ -585,8 +588,13 @@ def run_fingerprint_benchmark() -> dict[str, Any]:
             or (
                 b_canvas_fonts.get("helvetica") is True
                 and b_canvas_fonts.get("pingfang") is True
-                and b_canvas_fonts.get("chalkduster") is False
-                and b_canvas_fonts.get("luminari") is False
+                and b_canvas_fonts.get("chalkduster") is True
+                and b_canvas_fonts.get("segoe") is False
+                and b_canvas_fonts.get("unlisted") is False
+                and a_canvas_fonts.get("arial") is True
+                and a_canvas_fonts.get("helvetica") is False
+                and a_canvas_fonts.get("pingfang") is False
+                and a_canvas_fonts.get("chalkduster") is False
             )
         )
 
@@ -769,7 +777,7 @@ def run_fingerprint_benchmark() -> dict[str, Any]:
                     f"Restricted Profile B `queryLocalFonts()`: `{b1['localFontsProbe']['status']}` "
                     f"(exposed: `{b1['localFontsProbe']['count']}`)"
                     + (
-                        "; macOS Canvas baseline kept Helvetica/PingFang & hid Chalkduster/Luminari"
+                        "; macOS restricted kept stock factory baseline (Helvetica/PingFang/Chalkduster) & blocked Segoe UI/unlisted, while Windows profile hid macOS fonts"
                         if has_font_profiles and sys.platform == "darwin"
                         else ""
                     )
