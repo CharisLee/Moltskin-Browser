@@ -81,6 +81,8 @@ def register():
     monkeypatch.delenv("MOLTSKIN_DISABLE_EXTENSIONS", raising=False)
     monkeypatch.setenv("MOLTSKIN_EXTENSION_DIRS", str(ext_dir))
     monkeypatch.setattr(extensions_loader.importlib_metadata, "entry_points", lambda **kwargs: ())
+    # Isolate test from any local private extensions placed under <repo>/extensions/
+    monkeypatch.setattr(extensions_loader, "_bundled_extension_dirs", lambda: [ext_dir])
     try:
         exts = extensions_loader.discover_extensions(force_reload=True)
         assert [e.id for e in exts] == ["demo_ext"]

@@ -321,6 +321,7 @@ PY
 - 大改动后运行单元测试和原生回归，并在最终回复中报告真实结果。
 - Windows 编译按 `WINDOWS_AGENT_GUIDE.md` 执行，源码改动并回 `main`，不新建平台分支。
 - 绝不暂存或提交本地未跟踪的 `HANDOFF.md`、`.env`、`chromium/.rebase.lock` 或 `data/`。
+- **Open-Core 扩展隔离与提交约定**：本地私有/商业扩展位于 `extensions/<name>/`（已由 `.gitignore`、`pyproject.toml` 的 `ruff`/`setuptools` 与 `tests/conftest.py` 强制忽略，各自维护独立 `.git`）。用户在主仓说「提交 / 推送」时，默认**仅提交公开开源仓 `Moltskin`**，严禁将 `extensions/` 下任何商业代码复制或合入公开仓；仅在明确要求或单独提交商业扩展时，进入 `extensions/<name>/` 向对应私有远端提交。
 
 ## 8. 标准发版、可复核原生验收与 Chromium 上游升级 SOP
 
