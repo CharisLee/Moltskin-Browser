@@ -474,7 +474,7 @@ uv run python chromium/run_native_acceptance.py \
 ```text
 Moltskin/
 ├── chromium/                 # Chromium 159.0.8154.59 构建、上游 Rebase、SLA 与原生验收脚本
-│   └── patches/              # 0001..0010 共 10 组正交 C++ 子系统补丁（101 个 Chromium 文件，+4,944/-79 行 diff）
+│   └── patches/              # 0001..0010 共 10 组正交 C++ 子系统补丁（101 个 Chromium 文件，+5,887/-79 行 diff）
 ├── moltskin/
 │   ├── _chromium/            # 打包随 PyPI 分发的命名空间化内核目录与校验工具
 │   ├── _platforms/           # 跨平台进程、窗口与目录锁适配层（macOS / Windows / Linux）

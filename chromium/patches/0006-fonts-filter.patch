@@ -177,10 +177,10 @@ index bfeaad7530..e27b45ae7a 100644
  const FontPlatformData* FontCache::CreateFontPlatformData(
 diff --git a/third_party/blink/renderer/platform/fonts/moltskin_font_filter.h b/third_party/blink/renderer/platform/fonts/moltskin_font_filter.h
 new file mode 100644
-index 0000000000..7db294a5bc
+index 0000000000..cbbf485dda
 --- /dev/null
 +++ b/third_party/blink/renderer/platform/fonts/moltskin_font_filter.h
-@@ -0,0 +1,226 @@
+@@ -0,0 +1,1169 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -188,10 +188,17 @@ index 0000000000..7db294a5bc
 +#ifndef THIRD_PARTY_BLINK_RENDERER_PLATFORM_FONTS_MOLTSKIN_FONT_FILTER_H_
 +#define THIRD_PARTY_BLINK_RENDERER_PLATFORM_FONTS_MOLTSKIN_FONT_FILTER_H_
 +
++#include <algorithm>
++#include <array>
++#include <cstddef>
++#include <cstdint>
 +#include <string>
++#include <string_view>
 +
 +#include "base/command_line.h"
++#include "base/strings/string_number_conversions.h"
 +#include "base/strings/string_util.h"
++#include "third_party/blink/public/common/moltskin_hardware.h"
 +#include "third_party/blink/public/common/moltskin_switches.h"
 +#include "third_party/blink/renderer/platform/font_family_names.h"
 +#include "third_party/blink/renderer/platform/wtf/text/atomic_string.h"
@@ -204,6 +211,33 @@ index 0000000000..7db294a5bc
 +  kMacos,
 +  kLinux,
 +};
++
++struct MoltskinOptionalFont {
++  std::string_view name;
++  uint16_t pkg;
++};
++
++template <size_t N>
++constexpr bool IsMoltskinSortedNames(
++    const std::array<std::string_view, N>& arr) {
++  for (size_t i = 1; i < N; ++i) {
++    if (!(arr[i - 1] < arr[i])) {
++      return false;
++    }
++  }
++  return true;
++}
++
++template <size_t N>
++constexpr bool IsMoltskinSortedOptional(
++    const std::array<MoltskinOptionalFont, N>& arr) {
++  for (size_t i = 1; i < N; ++i) {
++    if (!(arr[i - 1].name < arr[i].name)) {
++      return false;
++    }
++  }
++  return true;
++}
 +
 +inline MoltskinFontProfile GetMoltskinFontProfile() {
 +  const base::CommandLine* cmd = base::CommandLine::ForCurrentProcess();
@@ -226,7 +260,1025 @@ index 0000000000..7db294a5bc
 +  return GetMoltskinFontProfile() != MoltskinFontProfile::kDisabled;
 +}
 +
-+inline bool IsMoltskinFontAllowed(const AtomicString& family);
++// Returns the stable per-profile 32-bit seed used to deterministically vary
++// optional OS/office font subsets across profiles while keeping the stock
++// factory core baseline intact. Returns 0 when unseeded (pure factory core).
++inline uint32_t GetMoltskinFontSeed() {
++  const base::CommandLine* cmd = base::CommandLine::ForCurrentProcess();
++  if (!cmd) {
++    return 0;
++  }
++  for (const char* sw : {switches::kMoltskinHardwareSeed,
++                         switches::kMoltskinClientRectsNoise,
++                         switches::kMoltskinCanvasNoise}) {
++    if (cmd->HasSwitch(sw)) {
++      uint32_t parsed = 0;
++      if (base::StringToUint(cmd->GetSwitchValueASCII(sw), &parsed) &&
++          parsed != 0) {
++        return parsed;
++      }
++    }
++  }
++  return 0;
++}
++
++// Deterministic per-profile package gate:
++// - Unseeded (seed == 0): 0% optional (pure stock factory core).
++// - ~15% of seeded profiles: 0% optional (authentic stock-fresh machine).
++// - ~85% of seeded profiles: 20%..75% of optional OS/common packages enabled,
++//   grouped by real OS .ttc/package ID so paired families toggle together.
++inline bool IsMoltskinOptionalPackageEnabled(uint32_t seed, uint16_t pkg) {
++  if (seed == 0) {
++    return false;
++  }
++  const uint32_t tier = MoltskinHardwareMix(seed ^ 0x464E5431U) % 100U;
++  if (tier < 15U) {
++    return false;
++  }
++  const uint32_t ratio = 20U + (MoltskinHardwareMix(seed ^ 0x464E5432U) % 56U);
++  const uint32_t pick =
++      MoltskinHardwareMix(seed ^ (static_cast<uint32_t>(pkg) * 0x9E3779B1U) ^
++                          0x464E5433U) %
++      100U;
++  return pick < ratio;
++}
++
++// Full authentic stock macOS factory font baseline (/System/Library/Fonts +
++// /System/Library/Fonts/Supplemental + Reserved + standard macOS system aliases).
++// Strictly blocks private/uncommon user-installed /Library/Fonts & ~/Library/Fonts.
++inline constexpr std::array<std::string_view, 300> kMacosCoreAllowed = {{
++    "academy engraved let",
++    "al bayan",
++    "al nile",
++    "al tarikh",
++    "american typewriter",
++    "andale mono",
++    "apple braille",
++    "apple chancery",
++    "apple color emoji",
++    "apple sd gothic neo",
++    "apple symbols",
++    "applegothic",
++    "applemyungjo",
++    "arial",
++    "arial black",
++    "arial hebrew",
++    "arial hebrew scholar",
++    "arial narrow",
++    "arial rounded mt bold",
++    "arial unicode ms",
++    "avenir",
++    "avenir next",
++    "avenir next condensed",
++    "ayuthaya",
++    "baghdad",
++    "bangla mn",
++    "bangla sangam mn",
++    "baskerville",
++    "beirut",
++    "big caslon",
++    "bodoni 72",
++    "bodoni 72 oldstyle",
++    "bodoni 72 smallcaps",
++    "bodoni ornaments",
++    "bradley hand",
++    "brush script mt",
++    "chalkboard",
++    "chalkboard se",
++    "chalkduster",
++    "charter",
++    "cochin",
++    "comic sans ms",
++    "copperplate",
++    "corsiva hebrew",
++    "courier",
++    "courier new",
++    "damascus",
++    "decotype naskh",
++    "devanagari mt",
++    "devanagari sangam mn",
++    "didot",
++    "din alternate",
++    "din condensed",
++    "diwan kufi",
++    "diwan thuluth",
++    "euphemia ucas",
++    "farah",
++    "farisi",
++    "futura",
++    "galvji",
++    "gb18030 bitmap",
++    "geeza pro",
++    "geneva",
++    "georgia",
++    "gill sans",
++    "grantha sangam mn",
++    "gujarati mt",
++    "gujarati sangam mn",
++    "gurmukhi mn",
++    "gurmukhi mt",
++    "gurmukhi sangam mn",
++    "heiti sc",
++    "heiti tc",
++    "helvetica",
++    "helvetica neue",
++    "herculanum",
++    "hiragino kaku gothic pro",
++    "hiragino kaku gothic pron",
++    "hiragino kaku gothic std",
++    "hiragino kaku gothic stdn",
++    "hiragino maru gothic pro",
++    "hiragino maru gothic pron",
++    "hiragino mincho pro",
++    "hiragino mincho pron",
++    "hiragino sans",
++    "hiragino sans gb",
++    "hoefler text",
++    "impact",
++    "inaimathi",
++    "itf devanagari",
++    "itf devanagari marathi",
++    "kailasa",
++    "kannada mn",
++    "kannada sangam mn",
++    "kefa",
++    "kefa iii",
++    "khmer mn",
++    "khmer sangam mn",
++    "kohinoor bangla",
++    "kohinoor devanagari",
++    "kohinoor gujarati",
++    "kohinoor telugu",
++    "kokonor",
++    "krungthep",
++    "kufistandardgk",
++    "lao mn",
++    "lao sangam mn",
++    "lucida grande",
++    "luminari",
++    "malayalam mn",
++    "malayalam sangam mn",
++    "marker felt",
++    "menlo",
++    "microsoft sans serif",
++    "mishafi",
++    "mishafi gold",
++    "monaco",
++    "mshtakan",
++    "mukta mahee",
++    "muna",
++    "myanmar mn",
++    "myanmar sangam mn",
++    "nadeem",
++    "new peninim mt",
++    "new york",
++    "noteworthy",
++    "noto nastaliq urdu",
++    "noto sans adlam",
++    "noto sans armenian",
++    "noto sans avestan",
++    "noto sans bamum",
++    "noto sans bassa vah",
++    "noto sans batak",
++    "noto sans bhaiksuki",
++    "noto sans buginese",
++    "noto sans buhid",
++    "noto sans carian",
++    "noto sans caucasian albanian",
++    "noto sans chakma",
++    "noto sans cham",
++    "noto sans coptic",
++    "noto sans cuneiform",
++    "noto sans cypriot",
++    "noto sans duployan",
++    "noto sans egyptian hieroglyphs",
++    "noto sans elbasan",
++    "noto sans glagolitic",
++    "noto sans gothic",
++    "noto sans gunjala gondi",
++    "noto sans hanifi rohingya",
++    "noto sans hanunoo",
++    "noto sans hatran",
++    "noto sans imperial aramaic",
++    "noto sans inscriptional pahlavi",
++    "noto sans inscriptional parthian",
++    "noto sans javanese",
++    "noto sans kaithi",
++    "noto sans kannada",
++    "noto sans kayah li",
++    "noto sans kharoshthi",
++    "noto sans khojki",
++    "noto sans khudawadi",
++    "noto sans lepcha",
++    "noto sans limbu",
++    "noto sans linear a",
++    "noto sans linear b",
++    "noto sans lisu",
++    "noto sans lycian",
++    "noto sans lydian",
++    "noto sans mahajani",
++    "noto sans mandaic",
++    "noto sans manichaean",
++    "noto sans marchen",
++    "noto sans masaram gondi",
++    "noto sans meetei mayek",
++    "noto sans mende kikakui",
++    "noto sans meroitic",
++    "noto sans miao",
++    "noto sans modi",
++    "noto sans mongolian",
++    "noto sans mro",
++    "noto sans multani",
++    "noto sans myanmar",
++    "noto sans nabataean",
++    "noto sans nag mundari",
++    "noto sans new tai lue",
++    "noto sans newa",
++    "noto sans nko",
++    "noto sans ol chiki",
++    "noto sans old hungarian",
++    "noto sans old italic",
++    "noto sans old north arabian",
++    "noto sans old permic",
++    "noto sans old persian",
++    "noto sans old south arabian",
++    "noto sans old turkic",
++    "noto sans oriya",
++    "noto sans osage",
++    "noto sans osmanya",
++    "noto sans pahawh hmong",
++    "noto sans palmyrene",
++    "noto sans pau cin hau",
++    "noto sans phagspa",
++    "noto sans phoenician",
++    "noto sans psalter pahlavi",
++    "noto sans rejang",
++    "noto sans samaritan",
++    "noto sans saurashtra",
++    "noto sans sharada",
++    "noto sans siddham",
++    "noto sans sora sompeng",
++    "noto sans sundanese",
++    "noto sans sunuwar",
++    "noto sans syloti nagri",
++    "noto sans syriac",
++    "noto sans tagalog",
++    "noto sans tagbanwa",
++    "noto sans tai le",
++    "noto sans tai tham",
++    "noto sans tai viet",
++    "noto sans takri",
++    "noto sans thaana",
++    "noto sans tifinagh",
++    "noto sans tirhuta",
++    "noto sans ugaritic",
++    "noto sans vai",
++    "noto sans wancho",
++    "noto sans warang citi",
++    "noto sans yi",
++    "noto sans zawgyi",
++    "noto serif ahom",
++    "noto serif balinese",
++    "noto serif hmong nyiakeng",
++    "noto serif myanmar",
++    "noto serif yezidi",
++    "optima",
++    "oriya mn",
++    "oriya sangam mn",
++    "palatino",
++    "papyrus",
++    "party let",
++    "phosphate",
++    "pingfang hk",
++    "pingfang mo",
++    "pingfang sc",
++    "pingfang tc",
++    "plantagenet cherokee",
++    "pt mono",
++    "pt sans",
++    "pt sans caption",
++    "pt sans narrow",
++    "pt serif",
++    "pt serif caption",
++    "raanana",
++    "san francisco",
++    "sana",
++    "sathu",
++    "savoye let",
++    "sf compact",
++    "sf compact display",
++    "sf compact rounded",
++    "sf compact text",
++    "sf mono",
++    "sf pro",
++    "sf pro display",
++    "sf pro rounded",
++    "sf pro text",
++    "shree devanagari 714",
++    "signpainter",
++    "silom",
++    "sinhala mn",
++    "sinhala sangam mn",
++    "skia",
++    "snell roundhand",
++    "songti sc",
++    "songti tc",
++    "stheiti",
++    "stix two math",
++    "stix two text",
++    "stsong",
++    "sukhumvit set",
++    "symbol",
++    "tahoma",
++    "tamil mn",
++    "tamil sangam mn",
++    "telugu mn",
++    "telugu sangam mn",
++    "thonburi",
++    "times",
++    "times new roman",
++    "trattatello",
++    "trebuchet ms",
++    "verdana",
++    "waseem",
++    "webdings",
++    "wingdings",
++    "wingdings 2",
++    "wingdings 3",
++    "zapf dingbats",
++    "zapfino",
++}};
++static_assert(IsMoltskinSortedNames(kMacosCoreAllowed),
++              "kMacosCoreAllowed must remain strictly sorted");
++
++// macOS official on-demand language assets & mainstream Office/OSS desktop fonts
++// sampled deterministically per profile seed to prevent identical-farm clustering.
++inline constexpr std::array<MoltskinOptionalFont, 129> kMacosOptionalPool = {{
++    {"athelas", 30U},
++    {"baoli sc", 1U},
++    {"baoli tc", 1U},
++    {"biaukai", 19U},
++    {"biaukaihk", 19U},
++    {"biaukaitc", 19U},
++    {"book antiqua", 47U},
++    {"bookman old style", 47U},
++    {"calibri", 41U},
++    {"calibri light", 41U},
++    {"cambria", 42U},
++    {"cambria math", 42U},
++    {"candara", 43U},
++    {"candara light", 43U},
++    {"century", 48U},
++    {"century gothic", 48U},
++    {"century schoolbook", 48U},
++    {"consolas", 44U},
++    {"constantia", 45U},
++    {"corbel", 46U},
++    {"corbel light", 46U},
++    {"dengxian", 53U},
++    {"fangsong", 53U},
++    {"fira code", 83U},
++    {"franklin gothic book", 49U},
++    {"franklin gothic medium", 49U},
++    {"garamond", 50U},
++    {"gungseo", 28U},
++    {"hannotate sc", 2U},
++    {"hannotate tc", 2U},
++    {"hanzipen sc", 3U},
++    {"hanzipen tc", 3U},
++    {"headlinea", 28U},
++    {"hei", 13U},
++    {"inter", 73U},
++    {"iowan old style", 31U},
++    {"jetbrains mono", 84U},
++    {"kai", 13U},
++    {"kaiti", 53U},
++    {"kaiti sc", 4U},
++    {"kaiti tc", 4U},
++    {"klee", 27U},
++    {"lantinghei sc", 5U},
++    {"lantinghei tc", 5U},
++    {"lato", 72U},
++    {"libian sc", 6U},
++    {"libian tc", 6U},
++    {"lingwai sc", 7U},
++    {"lingwai tc", 7U},
++    {"lucida console", 51U},
++    {"lucida sans unicode", 51U},
++    {"marion", 32U},
++    {"meiryo", 56U},
++    {"merriweather", 76U},
++    {"microsoft yahei", 55U},
++    {"montserrat", 74U},
++    {"ms gothic", 56U},
++    {"ms mincho", 56U},
++    {"ms pgothic", 56U},
++    {"ms pmincho", 56U},
++    {"ms reference sans serif", 52U},
++    {"nanum brush script", 29U},
++    {"nanum gothic", 29U},
++    {"nanum myeongjo", 29U},
++    {"nanum pen script", 29U},
++    {"noto sans", 78U},
++    {"noto sans cjk sc", 79U},
++    {"noto sans sc", 79U},
++    {"noto serif", 78U},
++    {"open sans", 71U},
++    {"osaka", 17U},
++    {"oswald", 77U},
++    {"pcmyungjo", 28U},
++    {"pilgi", 28U},
++    {"poppins", 75U},
++    {"raleway", 77U},
++    {"roboto", 70U},
++    {"roboto mono", 70U},
++    {"rockwell", 33U},
++    {"seravek", 34U},
++    {"simhei", 54U},
++    {"simsong", 16U},
++    {"simsun", 54U},
++    {"source code pro", 82U},
++    {"source han sans sc", 80U},
++    {"source sans 3", 81U},
++    {"source sans pro", 81U},
++    {"spot mono", 18U},
++    {"stfangsong", 14U},
++    {"stixgeneral", 36U},
++    {"stixintegralsd", 36U},
++    {"stixintegralssm", 36U},
++    {"stixintegralsup", 36U},
++    {"stixintegralsupd", 36U},
++    {"stixintegralsupsm", 36U},
++    {"stixnonunicode", 36U},
++    {"stixsizefivesym", 36U},
++    {"stixsizefoursym", 36U},
++    {"stixsizeonesym", 36U},
++    {"stixsizethreesym", 36U},
++    {"stixsizetwosym", 36U},
++    {"stixvariants", 36U},
++    {"stkaiti", 15U},
++    {"stxihei", 20U},
++    {"stzhongsong", 20U},
++    {"superclarendon", 35U},
++    {"toppan bunkyu gothic", 21U},
++    {"toppan bunkyu midashi gothic", 21U},
++    {"toppan bunkyu midashi mincho", 22U},
++    {"toppan bunkyu mincho", 22U},
++    {"tsukushi a round gothic", 23U},
++    {"tsukushi b round gothic", 23U},
++    {"tw cen mt", 52U},
++    {"ubuntu", 85U},
++    {"wawati sc", 8U},
++    {"wawati tc", 8U},
++    {"weibei sc", 9U},
++    {"weibei tc", 9U},
++    {"xingkai sc", 10U},
++    {"xingkai tc", 10U},
++    {"yuanti sc", 11U},
++    {"yuanti tc", 11U},
++    {"yugothic", 24U},
++    {"yukyokasho", 26U},
++    {"yukyokasho yoko", 26U},
++    {"yumincho", 25U},
++    {"yumincho +36p kana", 25U},
++    {"yuppy sc", 12U},
++    {"yuppy tc", 12U},
++}};
++static_assert(IsMoltskinSortedOptional(kMacosOptionalPool),
++              "kMacosOptionalPool must remain strictly sorted");
++
++// Full authentic stock Windows 10/11 factory baseline. macOS-exclusive families
++// (Helvetica, PingFang, Hiragino, Futura, Geneva, Apple*, SF*, etc.) stay hidden.
++inline constexpr std::array<std::string_view, 92> kWindowsCoreAllowed = {{
++    "arial",
++    "arial black",
++    "bahnschrift",
++    "calibri",
++    "calibri light",
++    "cambria",
++    "cambria math",
++    "candara",
++    "candara light",
++    "cascadia code",
++    "cascadia mono",
++    "comic sans ms",
++    "consolas",
++    "constantia",
++    "corbel",
++    "corbel light",
++    "courier",
++    "courier new",
++    "ebrima",
++    "fixedsys",
++    "franklin gothic medium",
++    "gabriola",
++    "gadugi",
++    "georgia",
++    "hololens mdl2 assets",
++    "impact",
++    "ink free",
++    "javanese text",
++    "leelawadee ui",
++    "lucida console",
++    "lucida sans unicode",
++    "malgun gothic",
++    "marlett",
++    "microsoft himalaya",
++    "microsoft jhenghei",
++    "microsoft jhenghei ui",
++    "microsoft new tai lue",
++    "microsoft phagspa",
++    "microsoft sans serif",
++    "microsoft tai le",
++    "microsoft yahei",
++    "microsoft yahei ui",
++    "microsoft yi baiti",
++    "mingliu-extb",
++    "mingliu_hkscs-extb",
++    "modern",
++    "mongolian baiti",
++    "ms gothic",
++    "ms pgothic",
++    "ms sans serif",
++    "ms serif",
++    "ms ui gothic",
++    "mv boli",
++    "myanmar text",
++    "nirmala ui",
++    "nsimsun",
++    "palatino linotype",
++    "pmingliu-extb",
++    "roman",
++    "sans serif collection",
++    "script",
++    "segoe fluent icons",
++    "segoe mdl2 assets",
++    "segoe print",
++    "segoe script",
++    "segoe ui",
++    "segoe ui emoji",
++    "segoe ui historic",
++    "segoe ui symbol",
++    "segoe ui variable",
++    "simsun",
++    "simsun-extb",
++    "sitka",
++    "sitka banner",
++    "sitka display",
++    "sitka heading",
++    "sitka small",
++    "sitka subheading",
++    "sitka text",
++    "small fonts",
++    "sylfaen",
++    "symbol",
++    "system",
++    "tahoma",
++    "terminal",
++    "times new roman",
++    "trebuchet ms",
++    "verdana",
++    "webdings",
++    "wingdings",
++    "yu gothic",
++    "yu gothic ui",
++}};
++static_assert(IsMoltskinSortedNames(kWindowsCoreAllowed),
++              "kWindowsCoreAllowed must remain strictly sorted");
++
++// Windows official optional Language Pack (FOD) & mainstream Office/OSS fonts
++// sampled deterministically per profile seed.
++inline constexpr std::array<MoltskinOptionalFont, 210> kWindowsOptionalPool = {{
++    {"agency fb", 162U},
++    {"aldhabi", 117U},
++    {"algerian", 163U},
++    {"angsana new", 119U},
++    {"angsanaupc", 119U},
++    {"aparajita", 120U},
++    {"arabic typesetting", 117U},
++    {"arial narrow", 150U},
++    {"arial rounded mt bold", 150U},
++    {"baskerville old face", 161U},
++    {"batang", 113U},
++    {"batangche", 113U},
++    {"bauhaus 93", 163U},
++    {"bell mt", 161U},
++    {"berlin sans fb", 162U},
++    {"bernard mt condensed", 163U},
++    {"biz udgothic", 111U},
++    {"biz udmincho", 111U},
++    {"biz udpgothic", 111U},
++    {"biz udpmincho", 111U},
++    {"blackadder itc", 163U},
++    {"bodoni mt", 161U},
++    {"book antiqua", 151U},
++    {"bookman old style", 151U},
++    {"bookshelf symbol 7", 159U},
++    {"bradley hand itc", 163U},
++    {"britannic bold", 162U},
++    {"broadway", 162U},
++    {"browallia new", 119U},
++    {"brush script mt", 158U},
++    {"californian fb", 161U},
++    {"calisto mt", 161U},
++    {"castellar", 163U},
++    {"centaur", 161U},
++    {"century", 152U},
++    {"century gothic", 152U},
++    {"century schoolbook", 152U},
++    {"chiller", 163U},
++    {"colonna mt", 163U},
++    {"cooper black", 162U},
++    {"copperplate gothic bold", 156U},
++    {"copperplate gothic light", 156U},
++    {"cordia new", 119U},
++    {"curlz mt", 163U},
++    {"daunpenh", 121U},
++    {"david", 118U},
++    {"dengxian", 104U},
++    {"dfkai-sb", 107U},
++    {"dilleniaupc", 119U},
++    {"dokchampa", 121U},
++    {"dotum", 114U},
++    {"dotumche", 114U},
++    {"edwardian script itc", 158U},
++    {"elephant", 162U},
++    {"engravers mt", 164U},
++    {"eras bold itc", 164U},
++    {"eras demi itc", 164U},
++    {"eras light itc", 164U},
++    {"eras medium itc", 164U},
++    {"estrangelo edessa", 121U},
++    {"eucrosiaupc", 119U},
++    {"euphemia", 121U},
++    {"fangsong", 102U},
++    {"felix titling", 164U},
++    {"fira code", 208U},
++    {"footlight mt light", 164U},
++    {"forte", 164U},
++    {"franklin gothic book", 154U},
++    {"franklin gothic demi", 154U},
++    {"franklin gothic heavy", 154U},
++    {"frankruehl", 118U},
++    {"freesiaupc", 119U},
++    {"freestyle script", 158U},
++    {"french script mt", 158U},
++    {"garamond", 153U},
++    {"gautami", 120U},
++    {"gigi", 165U},
++    {"gill sans mt", 155U},
++    {"gisha", 118U},
++    {"gloucester mt extra condensed", 165U},
++    {"goudy old style", 165U},
++    {"goudy stout", 165U},
++    {"gulim", 115U},
++    {"gulimche", 115U},
++    {"gungsuh", 116U},
++    {"gungsuhche", 116U},
++    {"haettenschweiler", 162U},
++    {"harlow solid italic", 165U},
++    {"harrington", 165U},
++    {"high tower text", 165U},
++    {"imprint mt shadow", 166U},
++    {"informal roman", 166U},
++    {"inter", 203U},
++    {"irisupc", 119U},
++    {"iskoola pota", 121U},
++    {"jasmineupc", 119U},
++    {"jetbrains mono", 209U},
++    {"jokerman", 166U},
++    {"juice itc", 166U},
++    {"kaiti", 103U},
++    {"kalinga", 120U},
++    {"kartika", 120U},
++    {"khmer ui", 121U},
++    {"kodchiangupc", 119U},
++    {"kokila", 120U},
++    {"kristen itc", 166U},
++    {"kunstler script", 166U},
++    {"lao ui", 121U},
++    {"latha", 120U},
++    {"lato", 202U},
++    {"leelawadee", 119U},
++    {"levenim mt", 118U},
++    {"lilyupc", 119U},
++    {"lucida bright", 157U},
++    {"lucida calligraphy", 157U},
++    {"lucida fax", 157U},
++    {"lucida handwriting", 157U},
++    {"lucida sans", 157U},
++    {"lucida sans typewriter", 157U},
++    {"magneto", 166U},
++    {"maiandra gd", 166U},
++    {"mangal", 120U},
++    {"matura mt script capitals", 167U},
++    {"meiryo", 108U},
++    {"meiryo ui", 108U},
++    {"mingliu", 106U},
++    {"mingliu_hkscs", 106U},
++    {"miriam", 118U},
++    {"mistral", 167U},
++    {"modern no. 20", 167U},
++    {"monotype corsiva", 158U},
++    {"montserrat", 204U},
++    {"moolboran", 121U},
++    {"ms mincho", 109U},
++    {"ms outlook", 159U},
++    {"ms pmincho", 109U},
++    {"ms reference sans serif", 159U},
++    {"ms reference specialty", 159U},
++    {"mt extra", 159U},
++    {"narcisim", 118U},
++    {"niagara engraved", 167U},
++    {"niagara solid", 167U},
++    {"noto sans", 206U},
++    {"noto sans sc", 207U},
++    {"noto serif", 206U},
++    {"nyala", 121U},
++    {"ocr a extended", 167U},
++    {"old english text mt", 167U},
++    {"onyx", 168U},
++    {"open sans", 201U},
++    {"palace script mt", 158U},
++    {"parchment", 168U},
++    {"perpetua", 161U},
++    {"plantagenet cherokee", 121U},
++    {"playbill", 168U},
++    {"pmingliu", 106U},
++    {"poor richard", 168U},
++    {"poppins", 205U},
++    {"pristina", 168U},
++    {"raavi", 120U},
++    {"rage italic", 168U},
++    {"ravie", 168U},
++    {"roboto", 200U},
++    {"roboto mono", 200U},
++    {"rockwell", 155U},
++    {"rod", 118U},
++    {"sakkal majalla", 117U},
++    {"script mt bold", 158U},
++    {"shonar bangla", 120U},
++    {"showcard gothic", 168U},
++    {"shruti", 120U},
++    {"simhei", 101U},
++    {"simplified arabic", 117U},
++    {"simsun-extg", 105U},
++    {"snap itc", 168U},
++    {"source code pro", 210U},
++    {"source han sans sc", 207U},
++    {"stencil", 168U},
++    {"stfangsong", 169U},
++    {"sthupo", 169U},
++    {"stkaiti", 169U},
++    {"stliti", 169U},
++    {"stsong", 169U},
++    {"stxihei", 169U},
++    {"stxingkai", 169U},
++    {"stxinwei", 169U},
++    {"stzhongsong", 169U},
++    {"tempus sans itc", 168U},
++    {"traditional arabic", 117U},
++    {"tunga", 120U},
++    {"tw cen mt", 155U},
++    {"ud digi kyokasho n-b", 112U},
++    {"ud digi kyokasho n-r", 112U},
++    {"ud digi kyokasho nk-b", 112U},
++    {"ud digi kyokasho nk-r", 112U},
++    {"ud digi kyokasho np-b", 112U},
++    {"ud digi kyokasho np-r", 112U},
++    {"urdu typesetting", 117U},
++    {"utsaah", 120U},
++    {"vani", 120U},
++    {"vijaya", 120U},
++    {"viner hand itc", 168U},
++    {"vivaldi", 168U},
++    {"vladimir script", 168U},
++    {"vrinda", 120U},
++    {"wide latin", 168U},
++    {"wingdings 2", 160U},
++    {"wingdings 3", 160U},
++    {"youyuan", 169U},
++    {"yu mincho", 110U},
++}};
++static_assert(IsMoltskinSortedOptional(kWindowsOptionalPool),
++              "kWindowsOptionalPool must remain strictly sorted");
++
++// Stock Linux desktop baseline (Ubuntu/Debian/Fedora).
++inline constexpr std::array<std::string_view, 34> kLinuxCoreAllowed = {{
++    "arial",
++    "cantarell",
++    "courier new",
++    "dejavu sans",
++    "dejavu sans condensed",
++    "dejavu sans mono",
++    "dejavu serif",
++    "dejavu serif condensed",
++    "droid sans",
++    "droid sans fallback",
++    "droid sans mono",
++    "droid serif",
++    "freemono",
++    "freesans",
++    "freeserif",
++    "georgia",
++    "liberation mono",
++    "liberation sans",
++    "liberation sans narrow",
++    "liberation serif",
++    "noto color emoji",
++    "noto mono",
++    "noto sans",
++    "noto sans cjk jp",
++    "noto sans cjk kr",
++    "noto sans cjk sc",
++    "noto sans cjk tc",
++    "noto sans mono",
++    "noto serif",
++    "times new roman",
++    "ubuntu",
++    "ubuntu condensed",
++    "ubuntu mono",
++    "verdana",
++}};
++static_assert(IsMoltskinSortedNames(kLinuxCoreAllowed),
++              "kLinuxCoreAllowed must remain strictly sorted");
++
++inline constexpr std::array<MoltskinOptionalFont, 21> kLinuxOptionalPool = {{
++    {"bitstream vera sans", 301U},
++    {"bitstream vera sans mono", 301U},
++    {"bitstream vera serif", 301U},
++    {"caladea", 302U},
++    {"carlito", 302U},
++    {"fira code", 307U},
++    {"fira sans", 306U},
++    {"hack", 307U},
++    {"ibm plex sans", 306U},
++    {"inter", 306U},
++    {"jetbrains mono", 307U},
++    {"lato", 305U},
++    {"nimbus mono ps", 303U},
++    {"nimbus roman", 303U},
++    {"nimbus sans", 303U},
++    {"open sans", 305U},
++    {"roboto", 305U},
++    {"source code pro", 307U},
++    {"source han sans sc", 308U},
++    {"wenquanyi micro hei", 304U},
++    {"wenquanyi zen hei", 304U},
++}};
++static_assert(IsMoltskinSortedOptional(kLinuxOptionalPool),
++              "kLinuxOptionalPool must remain strictly sorted");
++
++template <size_t N>
++inline bool ContainsMoltskinName(const std::array<std::string_view, N>& arr,
++                                 std::string_view key) {
++  return std::binary_search(arr.begin(), arr.end(), key);
++}
++
++template <size_t N>
++inline bool AllowsMoltskinOptional(const std::array<MoltskinOptionalFont, N>& arr,
++                                   std::string_view key,
++                                   uint32_t seed) {
++  if (seed == 0) {
++    return false;
++  }
++  const auto it = std::lower_bound(
++      arr.begin(), arr.end(), key,
++      [](const MoltskinOptionalFont& entry, std::string_view target) {
++        return entry.name < target;
++      });
++  if (it == arr.end() || it->name != key) {
++    return false;
++  }
++  return IsMoltskinOptionalPackageEnabled(seed, it->pkg);
++}
++
++inline bool IsMoltskinLocalizedAllowed(MoltskinFontProfile profile,
++                                       std::string_view utf8,
++                                       uint32_t seed) {
++  if (profile == MoltskinFontProfile::kMacos) {
++    for (std::string_view fam : {
++             std::string_view("苹方-简"),
++             std::string_view("苹方-繁"),
++             std::string_view("苹方-港"),
++             std::string_view("华文黑体"),
++             std::string_view("华文宋体"),
++             std::string_view("宋体-简"),
++             std::string_view("宋体-繁"),
++             std::string_view("黑体-简"),
++             std::string_view("黑体-繁"),
++             std::string_view("冬青黑体简体中文"),
++         }) {
++      if (utf8 == fam) {
++        return true;
++      }
++    }
++    for (const MoltskinOptionalFont& opt : {
++             MoltskinOptionalFont{"楷体-简", 4U},
++             MoltskinOptionalFont{"楷体-繁", 4U},
++             MoltskinOptionalFont{"兰亭黑-简", 5U},
++             MoltskinOptionalFont{"兰亭黑-繁", 5U},
++             MoltskinOptionalFont{"行楷-简", 10U},
++             MoltskinOptionalFont{"行楷-繁", 10U},
++             MoltskinOptionalFont{"圆体-简", 11U},
++             MoltskinOptionalFont{"圆体-繁", 11U},
++             MoltskinOptionalFont{"华文仿宋", 14U},
++             MoltskinOptionalFont{"华文楷体", 15U},
++         }) {
++      if (utf8 == opt.name) {
++        return IsMoltskinOptionalPackageEnabled(seed, opt.pkg);
++      }
++    }
++    return false;
++  }
++  if (profile == MoltskinFontProfile::kWindows) {
++    for (std::string_view fam : {
++             std::string_view("微软雅黑"),
++             std::string_view("微软正黑体"),
++             std::string_view("宋体"),
++             std::string_view("新宋体"),
++         }) {
++      if (utf8 == fam) {
++        return true;
++      }
++    }
++    for (const MoltskinOptionalFont& opt : {
++             MoltskinOptionalFont{"黑体", 101U},
++             MoltskinOptionalFont{"仿宋", 102U},
++             MoltskinOptionalFont{"楷体", 103U},
++             MoltskinOptionalFont{"等线", 104U},
++             MoltskinOptionalFont{"幼圆", 169U},
++         }) {
++      if (utf8 == opt.name) {
++        return IsMoltskinOptionalPackageEnabled(seed, opt.pkg);
++      }
++    }
++    return false;
++  }
++  return false;
++}
++
++inline std::string_view StripMoltskinFontStyleSuffix(std::string_view key) {
++  // Ordered longest-first so compound suffixes (e.g. " black oblique",
++  // " demi bold", " ultra light") strip before shorter single-word weights.
++  static constexpr std::array<std::string_view, 28> kStyleSuffixes = {{
++      " condensed ultra light",
++      " condensed demi bold",
++      " condensed heavy",
++      " condensed medium",
++      " black oblique",
++      " bold italic",
++      " extra light",
++      " ultra light",
++      " demi bold",
++      " extralight",
++      " ultralight",
++      " semi bold",
++      " semilight",
++      " semibold",
++      " ornaments",
++      "-housescript",
++      " regular",
++      " oblique",
++      " medium",
++      " italic",
++      " black",
++      " heavy",
++      " light",
++      " book",
++      " bold",
++      " thin",
++      " w10",
++      " w0",
++  }};
++  for (std::string_view suffix : kStyleSuffixes) {
++    if (key.size() > suffix.size() && key.ends_with(suffix)) {
++      return key.substr(0, key.size() - suffix.size());
++    }
++  }
++  // Hiragino / Japanese numeric weight suffixes (" w0" .. " w9")
++  if (key.size() > 3 && key[key.size() - 3] == ' ' &&
++      key[key.size() - 2] == 'w' &&
++      key[key.size() - 1] >= '0' && key[key.size() - 1] <= '9') {
++    return key.substr(0, key.size() - 3);
++  }
++  return std::string_view();
++}
++
++inline bool MatchMoltskinAsciiKey(MoltskinFontProfile profile,
++                                  std::string_view key,
++                                  uint32_t seed) {
++  if (profile == MoltskinFontProfile::kMacos) {
++    return ContainsMoltskinName(kMacosCoreAllowed, key) ||
++           AllowsMoltskinOptional(kMacosOptionalPool, key, seed);
++  }
++  if (profile == MoltskinFontProfile::kLinux) {
++    return ContainsMoltskinName(kLinuxCoreAllowed, key) ||
++           AllowsMoltskinOptional(kLinuxOptionalPool, key, seed);
++  }
++  return ContainsMoltskinName(kWindowsCoreAllowed, key) ||
++         AllowsMoltskinOptional(kWindowsOptionalPool, key, seed);
++}
 +
 +inline bool IsMoltskinFontAllowed(const AtomicString& family) {
 +  if (family.empty()) {
@@ -255,151 +1307,42 @@ index 0000000000..7db294a5bc
 +    }
 +  }
 +
-+  if (profile == MoltskinFontProfile::kMacos) {
-+    // Authentic stock macOS core baseline (Latin, Apple UI, code, Emoji & CJK).
-+    // Blocks user-installed /Library/Fonts, ~/Library/Fonts, and rare novelty
-+    // supplemental fonts so Canvas/CSS width probing exposes a clean factory Mac.
-+    static constexpr const char* kMacosAllowed[] = {
-+        "Apple Color Emoji",
-+        "Apple SD Gothic Neo",
-+        "Apple Symbols",
-+        "AppleGothic",
-+        "Arial",
-+        "Arial Black",
-+        "Arial Narrow",
-+        "Avenir",
-+        "Avenir Next",
-+        "Baskerville",
-+        "Comic Sans MS",
-+        "Courier",
-+        "Courier New",
-+        "Didot",
-+        "Futura",
-+        "Geeza Pro",
-+        "Geneva",
-+        "Georgia",
-+        "Gill Sans",
-+        "Helvetica",
-+        "Helvetica Neue",
-+        "Hiragino Kaku Gothic ProN",
-+        "Hiragino Maru Gothic ProN",
-+        "Hiragino Mincho ProN",
-+        "Hiragino Sans",
-+        "Impact",
-+        "Kohinoor Bangla",
-+        "Kohinoor Devanagari",
-+        "Kohinoor Gujarati",
-+        "Kohinoor Telugu",
-+        "Lucida Grande",
-+        "Menlo",
-+        "Monaco",
-+        "Noto Nastaliq Urdu",
-+        "Optima",
-+        "Palatino",
-+        "PingFang HK",
-+        "PingFang SC",
-+        "PingFang TC",
-+        "SF Mono",
-+        "SF Pro",
-+        "SF Pro Display",
-+        "SF Pro Text",
-+        "STHeiti",
-+        "STSong",
-+        "San Francisco",
-+        "Songti SC",
-+        "Songti TC",
-+        "Symbol",
-+        "Tahoma",
-+        "Thonburi",
-+        "Times",
-+        "Times New Roman",
-+        "Trebuchet MS",
-+        "Verdana",
-+        "Webdings",
-+        "Wingdings",
-+        "Zapf Dingbats",
-+    };
-+    for (const char* allowed : kMacosAllowed) {
-+      if (EqualIgnoringAsciiCase(family, allowed)) {
-+        return true;
-+      }
++  const uint32_t seed = GetMoltskinFontSeed();
++  const wtf_size_t len = family.length();
++  bool is_ascii = true;
++  for (wtf_size_t i = 0; i < len; ++i) {
++    if (family[i] >= 0x80) {
++      is_ascii = false;
++      break;
 +    }
-+    return false;
++  }
++  if (!is_ascii) {
++    return IsMoltskinLocalizedAllowed(profile, family.Utf8(), seed);
 +  }
 +
-+  if (profile == MoltskinFontProfile::kLinux) {
-+    static constexpr const char* kLinuxAllowed[] = {
-+        "Arial",
-+        "Cantarell",
-+        "Courier New",
-+        "DejaVu Sans",
-+        "DejaVu Sans Mono",
-+        "DejaVu Serif",
-+        "FreeMono",
-+        "FreeSans",
-+        "FreeSerif",
-+        "Georgia",
-+        "Liberation Mono",
-+        "Liberation Sans",
-+        "Liberation Serif",
-+        "Noto Color Emoji",
-+        "Noto Sans",
-+        "Noto Sans CJK JP",
-+        "Noto Sans CJK KR",
-+        "Noto Sans CJK SC",
-+        "Noto Sans CJK TC",
-+        "Noto Sans Mono",
-+        "Noto Serif",
-+        "Times New Roman",
-+        "Ubuntu",
-+        "Verdana",
-+    };
-+    for (const char* allowed : kLinuxAllowed) {
-+      if (EqualIgnoringAsciiCase(family, allowed)) {
-+        return true;
-+      }
++  // Fast stack-allocated ASCII lowercase lookup (zero heap allocation, thread-safe).
++  std::array<char, 128> stack_buf;
++  std::string heap_buf;
++  std::string_view key;
++  if (len <= stack_buf.size()) {
++    for (wtf_size_t i = 0; i < len; ++i) {
++      stack_buf[i] = base::ToLowerASCII(static_cast<char>(family[i]));
 +    }
-+    return false;
++    key = std::string_view(stack_buf.data(), len);
++  } else {
++    heap_buf.resize(len);
++    for (wtf_size_t i = 0; i < len; ++i) {
++      heap_buf[i] = base::ToLowerASCII(static_cast<char>(family[i]));
++    }
++    key = heap_buf;
 +  }
 +
-+  // Cross-platform / Windows desktop baseline. macOS-only families such as
-+  // Helvetica, Futura, PingFang, Geneva and Apple SD Gothic Neo remain hidden.
-+  static constexpr const char* kWindowsAllowed[] = {
-+      "Arial",
-+      "Arial Black",
-+      "Calibri",
-+      "Cambria",
-+      "Candara",
-+      "Comic Sans MS",
-+      "Consolas",
-+      "Constantia",
-+      "Corbel",
-+      "Courier New",
-+      "Georgia",
-+      "Impact",
-+      "Lucida Console",
-+      "Malgun Gothic",
-+      "Meiryo",
-+      "Microsoft Sans Serif",
-+      "Microsoft YaHei",
-+      "Palatino Linotype",
-+      "Segoe UI",
-+      "Segoe UI Emoji",
-+      "Segoe UI Symbol",
-+      "SimHei",
-+      "SimSun",
-+      "Tahoma",
-+      "Times New Roman",
-+      "Trebuchet MS",
-+      "Verdana",
-+      "Webdings",
-+      "Wingdings",
-+      "Yu Gothic",
-+  };
-+  for (const char* allowed : kWindowsAllowed) {
-+    if (EqualIgnoringAsciiCase(family, allowed)) {
-+      return true;
-+    }
++  if (MatchMoltskinAsciiKey(profile, key, seed)) {
++    return true;
++  }
++  const std::string_view base_key = StripMoltskinFontStyleSuffix(key);
++  if (!base_key.empty() && MatchMoltskinAsciiKey(profile, base_key, seed)) {
++    return true;
 +  }
 +  return false;
 +}

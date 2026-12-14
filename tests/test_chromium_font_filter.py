@@ -275,7 +275,7 @@ def test_native_font_filter_keeps_remote_web_fonts():
     os.getenv("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1" or sys.platform != "darwin",
     reason="needs the installed macOS Chromium and its local fonts",
 )
-def test_native_macos_font_filter_hides_non_core_and_keeps_system_cjk():
+def test_native_macos_font_filter_preserves_factory_baseline_and_varies_optional_per_seed():
     binary, _, capabilities = probe_capabilities(default_binary())
     if FONT_FILTER_PROFILES_CAPABILITY not in capabilities:
         pytest.skip("installed Chromium binary predates 0006 multi-OS font filter profiles")
@@ -287,7 +287,15 @@ def test_native_macos_font_filter_hides_non_core_and_keeps_system_cjk():
         return ctx.measureText('mmmmmmmmmmlli中文').width;
       };
       const mono = w('monospace');
-      const fonts = ['Helvetica', 'PingFang SC', 'Arial', 'Georgia', 'Chalkduster', 'Luminari', 'Papyrus', 'Zapfino'];
+      const fonts = [
+        'Helvetica', 'PingFang SC', 'Arial', 'Georgia',
+        'Chalkduster', 'Luminari', 'Papyrus', 'Zapfino',
+        'Avenir Next Demi Bold', 'Hiragino Sans W3',
+        'Athelas', 'Iowan Old Style', 'Marion', 'Rockwell', 'Seravek', 'Superclarendon',
+        'STFangsong', 'STKaiti', 'Baoli SC', 'Baoli TC', 'Kaiti SC', 'Kaiti TC',
+        'Hannotate SC', 'Hannotate TC', 'HanziPen SC', 'HanziPen TC',
+        'Segoe UI', 'MoltskinPrivateUnlistedFont',
+      ];
       const out = {};
       for (const f of fonts) {
         out[f] = { canvas: w(f) !== mono, check: document.fonts.check('16px ' + JSON.stringify(f)) };
@@ -306,17 +314,45 @@ def test_native_macos_font_filter_hides_non_core_and_keeps_system_cjk():
                 browser.close()
 
     unfiltered = run([])
-    filtered = run(["--moltskin-font-filter=macos", "--moltskin-client-rects-noise=200002"])
+    pure_factory = run(["--moltskin-font-filter=macos"])
+    seed_a1 = run(["--moltskin-font-filter=macos", "--moltskin-hardware-seed=100001", "--moltskin-client-rects-noise=100001"])
+    seed_a2 = run(["--moltskin-font-filter=macos", "--moltskin-hardware-seed=100001", "--moltskin-client-rects-noise=100001"])
+    seed_b = run(["--moltskin-font-filter=macos", "--moltskin-hardware-seed=300003", "--moltskin-client-rects-noise=300003"])
+    win_seeded = run(["--moltskin-font-filter=windows", "--moltskin-hardware-seed=300003"])
 
-    # Non-core/exotic local fonts present natively must be hidden under macOS baseline filter
-    # even when ClientRects/TextMetrics sub-pixel noise is active (resolved typeface hashing).
-    for blocked in ("Chalkduster", "Luminari", "Papyrus", "Zapfino"):
-        assert unfiltered[blocked]["canvas"] is True, (blocked, unfiltered[blocked])
-        assert filtered[blocked]["canvas"] is False, (blocked, filtered[blocked])
-        assert filtered[blocked]["check"] is False, (blocked, filtered[blocked])
+    # Full macOS stock factory baseline & weight subfamilies must remain intact (Issue #16).
+    for factory in ("Helvetica", "PingFang SC", "Arial", "Georgia", "Chalkduster", "Papyrus", "Zapfino",
+                    "Avenir Next Demi Bold", "Hiragino Sans W3"):
+        if unfiltered[factory]["canvas"]:
+            assert pure_factory[factory]["canvas"] is True, (factory, pure_factory[factory])
+            assert pure_factory[factory]["check"] is True, (factory, pure_factory[factory])
+            assert seed_a1[factory]["canvas"] is True, (factory, seed_a1[factory])
 
-    # Core factory macOS & CJK fonts must remain intact for clean rendering.
-    for allowed in ("Helvetica", "PingFang SC", "Arial", "Georgia"):
-        assert filtered[allowed]["canvas"] is True, (allowed, filtered[allowed])
-        assert filtered[allowed]["check"] is True, (allowed, filtered[allowed])
+    # Unlisted/private and Windows-only fonts remain strictly blocked.
+    for blocked in ("Segoe UI", "MoltskinPrivateUnlistedFont"):
+        assert pure_factory[blocked]["check"] is False
+        assert seed_a1[blocked]["check"] is False
+        assert seed_b[blocked]["check"] is False
+
+    # Cross-OS Windows profile (even when seeded) must still hide macOS-exclusive fonts.
+    for mac_only in ("Helvetica", "PingFang SC", "Chalkduster", "Papyrus", "Zapfino"):
+        assert win_seeded[mac_only]["canvas"] is False, (mac_only, win_seeded[mac_only])
+        assert win_seeded[mac_only]["check"] is False, (mac_only, win_seeded[mac_only])
+
+    # Same seed is bit-for-bit deterministic; different seeds produce distinct optional subsets.
+    opt_names = [
+        "Athelas", "Iowan Old Style", "Marion", "Rockwell", "Seravek", "Superclarendon",
+        "STFangsong", "STKaiti", "Baoli SC", "Baoli TC", "Kaiti SC", "Kaiti TC",
+        "Hannotate SC", "Hannotate TC", "HanziPen SC", "HanziPen TC",
+    ]
+    present_opt = [f for f in opt_names if unfiltered[f]["canvas"]]
+    if present_opt:
+        assert [seed_a1[f]["check"] for f in present_opt] == [seed_a2[f]["check"] for f in present_opt]
+        assert [seed_a1[f]["check"] for f in present_opt] != [seed_b[f]["check"] for f in present_opt]
+        # Paired .ttc assets must toggle together.
+        for sc, tc in (("Baoli SC", "Baoli TC"), ("Kaiti SC", "Kaiti TC"),
+                       ("Hannotate SC", "Hannotate TC"), ("HanziPen SC", "HanziPen TC")):
+            if sc in present_opt and tc in present_opt:
+                assert seed_a1[sc]["check"] == seed_a1[tc]["check"]
+                assert seed_b[sc]["check"] == seed_b[tc]["check"]
 
