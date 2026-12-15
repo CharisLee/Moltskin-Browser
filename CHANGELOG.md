@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.0.11 — 2026-12-15
+
+### One-Step Batch Local Directory Import, Cross-Browser Migration Safety, Extension/Password Discovery & AI Automation Aura (`Issues #35–#36`)
+
+> **Community Thanks**: Thank you again to **[@jayck88](https://github.com/jayck88)** for detailed real-world macOS ARM64 feedback and narrowed repros covering **Issues #35 & #36** — and this release was additionally verified against a live AdsPower Global (`SunBrowser` Chromium `158.0.8127.36`) installation on macOS ARM64.
+
+- **One-Step & Batch Local Directory Import (Issue #36)**:
+  - Added admin-scoped `POST /api/v1/import-local-dir/batch-scan` and `POST /api/v1/import-local-dir/batch` endpoints, an optional one-step cache-root picker in Table/TXT Import, and a standalone **批量导入本地目录（Chromium / AdsPower / 比特等）** modal under More Tools.
+  - Added declarative `BATCH_SOURCE_PROFILES` resolution covering AdsPower (`cache`, `cwd_global/cache`, `source/cache`, `cwd_global/source/cache`), Dolphin Anty (`data_dir/Default` in both single and batch paths), BitBrowser, and generic Chromium directories, with `external_id` → `name` → `id` exact-match priority and opt-in first-underscore prefix matching (`allow_prefix_match`, auto-enabled only for AdsPower/`cwd_global` paths when omitted).
+  - Ignored backup-suffixed directories (`_backup`, `_bak`, `_old`, `_copy`, `_tmp`, `_temp`, `_trash`, `_orig`), marked tying same-tier Chromium folders as `ambiguous`, and separated Firefox/Gecko (`_flower`) directories into `unsupported_dirs` without blocking sibling Chromium folders.
+  - Recorded `source_dir` and `imported_parts` in `profile.import_local_dir` audit logs to enable part-aware resume/skip (highlighting partially imported profiles when new parts are checked in both the batch modal and Step 3 one-step import).
+  - Exposed unmatched, ambiguous, unsupported, and failed details in the UI with retry-failed-only, formula-safe UTF-8 BOM CSV report export, long-path wrapping, and fixed flex collapse on the preview table.
+- **Cross-Engine Import Hardening (Issue #35)**:
+  - Excluded Chromium's internal `Extension State` LevelDB from `_EXTENSION_DATA_DIRS` so stale background-page / keep-alive state cannot leak across Chromium kernels.
+  - Collapsed high-risk cross-engine options (`extensions_data`, `login_data`, `cookies`) by default, clarified macOS Keychain (`v10`) and AdsPower/SunBrowser compatibility warnings, and surfaced `target_has_cookies` when importing into a profile that already has TXT/portable cookies.
+- **Password & Extension Discovery for Migration (Issue #36)**:
+  - Added admin-scoped `POST /api/v1/import-local-dir/passwords/scan` and `/import` (WAL-safe read-only temp copy so running locked `Login Data` databases scan without `database is locked` errors), chunked in batches of 25 profiles with live progress and a stop button.
+  - Classified unprefixed `Login Data.password_value` blobs as `unrecognized_format` instead of assuming plaintext so proprietary ciphertexts are never imported into the Vault; only cryptographically verified standard Chromium `peanuts` `v10` entries decrypt, while custom-key stores (such as SunBrowser, confirmed on live macOS AdsPower Global) export as read-only URL/username inventory CSVs with zero passwords.
+  - Added admin-scoped `POST /api/v1/import-local-dir/extensions/scan` to extract deduplicated 32-character Chrome extension IDs (paired with existing `POST /api/v1/extensions/from-store` batch install), reading both `Default/Preferences` and `Default/Secure Preferences` so modern Chromium (`158+`) store extension metadata is preserved and `location in (5, 10)` / default component extensions are excluded consistently.
+- **Live Monitor AI Automation Aura & Cursor Feedback**:
+  - Included `run_browser_steps`, `run_scrape`, and `read_verification_code` in monitored AI browser tools, eliminated mid-turn flicker after step completion, pulsed the right-side live monitor on CDP cursor packets, emitted cursor/ripple feedback for scroll and fast-mode click operations, broadcast unified automation activity events for external/scheduled/background CDP operations, and flipped narrow-cell cursor pills earlier (`flipAt = 52`).
+- **macOS Bundle & Updater Isolation**:
+  - Isolated custom/Pro panel bundles from public open-source auto-update prompts, and kept the internal macOS panel wrapper unregistered from LaunchServices to avoid duplicate desktop icons.
+  - Included the `v1.0.10` Windows `tzdata` dependency and `v110` Windows kernel catalog sync on `main`.
+
 ## 1.0.10 — 2026-12-15
 
 ### Security, Cookie & Data-Safety Hardening + Open-Core Architecture Decoupling (`Issues #23–#34`)
