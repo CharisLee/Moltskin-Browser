@@ -326,6 +326,22 @@ async def master_key_unavailable_handler(request: Request, exc: secret_store.Mas
     )
 
 
+@app.exception_handler(db.DatabaseCorruptionError)
+async def database_corruption_handler(request: Request, exc: db.DatabaseCorruptionError):
+    return JSONResponse(
+        status_code=503,
+        content={
+            "error": {
+                "code": "DATABASE_CORRUPTED",
+                "db_path": exc.db_path,
+                "detail": exc.detail,
+                "healthy_backups": exc.healthy_backups,
+                "message": str(exc),
+            }
+        },
+    )
+
+
 
 
 @app.post("/api/v1/system/prepare-quit")

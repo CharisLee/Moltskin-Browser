@@ -787,6 +787,12 @@ def get_master_key_status():
     return {"data": secret_store.master_key_health()}
 
 
+@router.get("/api/v1/security/db-status")
+def get_database_health_status():
+    """Return non-destructive SQLite integrity status and available healthy pre-migrate backups (admin-only)."""
+    return {"data": db.db_health_status()}
+
+
 @router.post("/api/v1/security/rotate-key")
 def rotate_master_encryption_key():
     """Rotate the Fernet master key and re-encrypt all stored database secrets (admin-only)."""

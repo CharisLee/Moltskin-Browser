@@ -20,6 +20,7 @@ import shutil
 import sqlite3
 import tempfile
 from typing import Any
+import uuid
 import zipfile
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -35,6 +36,33 @@ MANIFEST = "manifest.json"
 DB_NAME = "moltskin.db"
 WRAPPED_KEY_ARC = "secrets/master.key.enc"
 _PBKDF2_ITERS = 310_000
+
+
+class BackupRestoreError(RuntimeError):
+    """Raised when backup restore fails during staging or commit (after rollback)."""
+
+    def __init__(self, step: str, message: str, *, rolled_back: bool = True):
+        self.step = step
+        self.rolled_back = rolled_back
+        super().__init__(message)
+
+
+def _atomic_move_file(src: Path, dst: Path) -> None:
+    """Atomically replace ``dst`` with ``src`` (same-fs ``os.replace``, cross-fs safe fallback)."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.replace(src, dst)
+    except OSError as exc:
+        if exc.errno != 18:  # EXDEV
+            raise
+        tmp = dst.with_name(f".{dst.name}.swap-{uuid.uuid4().hex[:8]}")
+        try:
+            shutil.copy2(src, tmp)
+            os.replace(tmp, dst)
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            raise
+        src.unlink(missing_ok=True)
 
 
 def _derive_passphrase_fernet(passphrase: str, salt: bytes) -> Fernet:
@@ -558,64 +586,164 @@ def restore(archive: bytes, *, passphrase: str | None = None) -> dict[str, Any]:
                                 raise ValueError("恢复目标 Cookie 路径异常，已取消恢复")
 
         config.ensure_dirs()
+        token = uuid.uuid4().hex[:10]
+        stage_root = config.DATA_DIR / f".restore-stage-{token}"
+        rollback_root = config.DATA_DIR / f".restore-rollback-{token}"
+        stage_root.mkdir(mode=0o700, parents=False, exist_ok=False)
+        rollback_root.mkdir(mode=0o700, parents=False, exist_ok=False)
+
         backup_path = config.DB_PATH.with_suffix(".db.bak")
-        if config.DB_PATH.exists():
-            _copy_database(config.DB_PATH.resolve(), backup_path)
-        _copy_database(incoming.resolve(), config.DB_PATH)
+        step = "stage_db"
+        try:
+            # Phase 1: Stage & verify every artifact on the same filesystem without mutating live data.
+            staged_db = stage_root / "db" / config.DB_PATH.name
+            staged_db.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            _copy_database(incoming.resolve(), staged_db)
+            db_ok, db_detail = db.check_db_integrity(staged_db, quick=True)
+            if not db_ok:
+                raise ValueError(f"备份数据库完整性校验失败，已中止恢复：{db_detail}")
 
-        ext_in = workdir / "extensions"
-        if ext_in.exists():
-            target = config.DATA_DIR / "extensions"
-            target.mkdir(parents=True, exist_ok=True)
-            for path in ext_in.rglob("*"):
-                if path.is_file():
-                    dest = target / path.relative_to(ext_in)
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(path, dest)
+            ops: list[tuple[str, Path, Path]] = []
+            removals: list[tuple[str, Path]] = []
 
-        restored_profiles = 0
-        if profiles_in.exists():
-            for profile_dir in profiles_in.iterdir():
-                if not profile_dir.is_dir() or profile_dir.name not in restorable:
-                    continue
-                dest = config.profile_directory(profile_dir.name)
-                dest.mkdir(mode=0o700, parents=True, exist_ok=True)
-                for sqlite_rel in (
-                    "Default/Network/Cookies",
-                    "Default/Cookies",
-                    "Default/LocalStorage",
-                    "Default/SessionStorage",
-                ):
-                    if (profile_dir / sqlite_rel).is_file():
-                        for suffix in ("-wal", "-shm", "-journal"):
-                            Path(str(dest / sqlite_rel) + suffix).unlink(missing_ok=True)
-                copied_any = False
-                for item in profile_dir.rglob("*"):
-                    if not item.is_file():
+            step = "stage_extensions"
+            ext_in = workdir / "extensions"
+            if ext_in.exists():
+                target_ext = config.DATA_DIR / "extensions"
+                for path in ext_in.rglob("*"):
+                    if path.is_file():
+                        rel = path.relative_to(ext_in)
+                        staged_ext = stage_root / "extensions" / rel
+                        staged_ext.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(path, staged_ext)
+                        ops.append(("commit_extensions", staged_ext, target_ext / rel))
+
+            step = "stage_profiles"
+            restored_profiles = 0
+            if profiles_in.exists():
+                for profile_dir in profiles_in.iterdir():
+                    if not profile_dir.is_dir() or profile_dir.name not in restorable:
                         continue
-                    rel_posix = item.relative_to(profile_dir).as_posix()
-                    if not _is_allowed_chromium_restore_rel(rel_posix):
-                        continue
-                    out = dest / item.relative_to(profile_dir)
-                    out.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(item, out)
-                    copied_any = True
-                # Only a verified full backup may remove absent companions.
-                # Keep config-only and older, partial archives non-destructive.
-                if profile_dir.name in cookie_profiles:
-                    for rel in cookie_store.CHROMIUM_COOKIE_FILES:
-                        if not (profile_dir / rel).is_file():
-                            (dest / rel).unlink(missing_ok=True)
-                if copied_any:
-                    restored_profiles += 1
+                    step = f"stage_profile:{profile_dir.name}"
+                    dest = config.profile_directory(profile_dir.name)
+                    for sqlite_rel in (
+                        "Default/Network/Cookies",
+                        "Default/Cookies",
+                        "Default/LocalStorage",
+                        "Default/SessionStorage",
+                    ):
+                        if (profile_dir / sqlite_rel).is_file():
+                            for suffix in ("-wal", "-shm", "-journal"):
+                                removals.append((f"commit_profile:{profile_dir.name}", Path(str(dest / sqlite_rel) + suffix)))
+                    copied_any = False
+                    for item in profile_dir.rglob("*"):
+                        if not item.is_file():
+                            continue
+                        rel = item.relative_to(profile_dir)
+                        rel_posix = rel.as_posix()
+                        if not _is_allowed_chromium_restore_rel(rel_posix):
+                            continue
+                        staged_item = stage_root / "profiles" / profile_dir.name / rel
+                        staged_item.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(item, staged_item)
+                        ops.append((f"commit_profile:{profile_dir.name}", staged_item, dest / rel))
+                        copied_any = True
+                    # Only a verified full backup may remove absent companions.
+                    # Keep config-only and older, partial archives non-destructive.
+                    if profile_dir.name in cookie_profiles:
+                        for rel in cookie_store.CHROMIUM_COOKIE_FILES:
+                            if not (profile_dir / rel).is_file():
+                                removals.append((f"commit_profile:{profile_dir.name}", dest / rel))
+                    if copied_any:
+                        restored_profiles += 1
 
-        return {
-            "profiles": restored_profiles,
-            "extensions": sum(1 for p in (config.DATA_DIR / "extensions").rglob("*") if p.is_file())
-            if (config.DATA_DIR / "extensions").exists()
-            else 0,
-            "manifest": manifest,
-            "backup_path": str(backup_path) if backup_path.exists() else None,
-        }
+            # Take an atomic safety copy of the live DB only after all staging succeeded.
+            step = "backup_current_db"
+            rollback_db: Path | None = None
+            had_live_db = config.DB_PATH.exists()
+            if had_live_db:
+                bak_tmp = stage_root / "live-db.bak.tmp"
+                _copy_database(config.DB_PATH.resolve(), bak_tmp)
+                _atomic_move_file(bak_tmp, backup_path)
+                rollback_db = rollback_root / "live-db.rollback.db"
+                shutil.copy2(backup_path, rollback_db)
+
+            # Phase 2: Transactional swap with automatic full rollback on any failure.
+            # Commit extensions & profiles via same-fs atomic rename, and DB via SQLite's
+            # transactional backup API so any open SQLite connections observe the update cleanly
+            # while remaining 100% rollbackable from ``rollback_db``.
+            undo: list[tuple[Path, Path | None]] = []
+            rb_seq = 0
+            db_committed = False
+            try:
+                step = "commit_db"
+                _copy_database(staged_db.resolve(), config.DB_PATH)
+                db_committed = True
+
+                for op_step, staged_src, live_dst in ops:
+                    step = op_step
+                    if live_dst.exists() or live_dst.is_symlink():
+                        rb_seq += 1
+                        rb_slot = rollback_root / f"rb-{rb_seq:06d}"
+                        _atomic_move_file(live_dst, rb_slot)
+                        undo.append((live_dst, rb_slot))
+                    else:
+                        undo.append((live_dst, None))
+                    _atomic_move_file(staged_src, live_dst)
+
+                restored_targets = {live_dst for _, _, live_dst in ops}
+                for rem_step, rem_path in removals:
+                    if rem_path in restored_targets:
+                        continue
+                    step = rem_step
+                    if rem_path.exists() or rem_path.is_symlink():
+                        rb_seq += 1
+                        rb_slot = rollback_root / f"rem-{rb_seq:06d}"
+                        _atomic_move_file(rem_path, rb_slot)
+                        undo.append((rem_path, rb_slot))
+            except Exception as exc:
+                rollback_ok = True
+                for live_dst, rb_slot in reversed(undo):
+                    try:
+                        if rb_slot is None:
+                            live_dst.unlink(missing_ok=True)
+                        elif rb_slot.exists() or rb_slot.is_symlink():
+                            _atomic_move_file(rb_slot, live_dst)
+                    except OSError:
+                        rollback_ok = False
+                if db_committed:
+                    try:
+                        if rollback_db is not None and rollback_db.is_file():
+                            _copy_database(rollback_db.resolve(), config.DB_PATH)
+                        elif not had_live_db:
+                            config.DB_PATH.unlink(missing_ok=True)
+                    except (OSError, sqlite3.Error):
+                        rollback_ok = False
+                suffix_msg = "已自动回滚保留原数据" if rollback_ok else "回滚过程中出现部分异常，请检查 .db.bak 备份"
+                raise BackupRestoreError(
+                    step,
+                    f"恢复在「{step}」阶段失败（{suffix_msg}）：{exc}",
+                    rolled_back=rollback_ok,
+                ) from exc
+
+            return {
+                "profiles": restored_profiles,
+                "extensions": sum(1 for p in (config.DATA_DIR / "extensions").rglob("*") if p.is_file())
+                if (config.DATA_DIR / "extensions").exists()
+                else 0,
+                "manifest": manifest,
+                "backup_path": str(backup_path) if backup_path.exists() else None,
+            }
+        except (ValueError, BackupRestoreError):
+            raise
+        except Exception as exc:
+            raise BackupRestoreError(
+                step,
+                f"恢复在「{step}」阶段失败，原数据未被修改：{exc}",
+                rolled_back=True,
+            ) from exc
+        finally:
+            shutil.rmtree(stage_root, ignore_errors=True)
+            shutil.rmtree(rollback_root, ignore_errors=True)
     finally:
         shutil.rmtree(workdir, ignore_errors=True)

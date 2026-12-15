@@ -13,10 +13,13 @@ single 16GB/32GB machine by:
 
 from __future__ import annotations
 
+from collections import deque
+import ctypes
 from datetime import datetime
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import threading
@@ -32,8 +35,12 @@ ESTIMATED_PER_EXTRA_TAB_MB = 55
 
 _lock = threading.Lock()
 _last_activity: dict[str, float] = {}
+_last_tab_signatures: dict[str, tuple[tuple[str, str], ...]] = {}
 _active_leases: dict[str, dict[str, Any]] = {}
 _agent_controls: dict[str, dict[str, Any]] = {}
+_recent_events: deque[dict[str, Any]] = deque(maxlen=20)
+_event_seq = 0
+_UNSET: Any = object()
 AGENT_ACTIVE_WINDOW_SEC = 30.0
 _KNOWN_AGENTS = frozenset({"antigravity", "claude", "codex", "cursor", "moltskin", "cli"})
 _stats: dict[str, Any] = {
@@ -186,15 +193,161 @@ def idle_seconds_for(profile_id: str, started_at_iso: str | None = None) -> floa
     return max(0.0, now_ts - anchor)
 
 
-def protection_reason(profile_row: dict[str, Any]) -> str | None:
+def _frontmost_os_pid() -> int | None:
+    """Return the PID of the currently focused OS foreground application/window, or None.
+
+    Uses native OS APIs with zero Accessibility permissions and zero browser JS injection.
+    """
+    try:
+        if sys.platform == "darwin":
+            front = subprocess.check_output(
+                ["lsappinfo", "front"],
+                text=True,
+                timeout=0.6,
+                stderr=subprocess.DEVNULL,
+            ).strip()
+            if not front:
+                return None
+            info = subprocess.check_output(
+                ["lsappinfo", "info", "-only", "pid", front],
+                text=True,
+                timeout=0.6,
+                stderr=subprocess.DEVNULL,
+            )
+            match = re.search(r"\bpid\s*=\s*(\d+)", info)
+            return int(match.group(1)) if match else None
+        if sys.platform == "win32":
+            user32 = ctypes.windll.user32
+            hwnd = user32.GetForegroundWindow()
+            if not hwnd:
+                return None
+            pid_val = ctypes.c_ulong(0)
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid_val))
+            return int(pid_val.value) or None
+        if sys.platform.startswith("linux"):
+            out = subprocess.check_output(
+                ["xdotool", "getactivewindow", "getwindowpid"],
+                text=True,
+                timeout=0.5,
+                stderr=subprocess.DEVNULL,
+            ).strip()
+            return int(out) if out.isdigit() else None
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+def _is_foreground_session(session_pid: int | None, front_pid: int | None) -> bool:
+    if not session_pid or session_pid <= 0 or not front_pid or front_pid <= 0:
+        return False
+    if front_pid == session_pid:
+        return True
+    if sys.platform in ("darwin", "linux"):
+        try:
+            cur = front_pid
+            for _ in range(4):
+                out = subprocess.check_output(
+                    ["ps", "-o", "ppid=", "-p", str(cur)],
+                    text=True,
+                    timeout=0.4,
+                    stderr=subprocess.DEVNULL,
+                ).strip()
+                if not out.isdigit():
+                    break
+                parent = int(out)
+                if parent == session_pid:
+                    return True
+                if parent <= 1 or parent == cur:
+                    break
+                cur = parent
+        except Exception:  # noqa: BLE001
+            return False
+    return False
+
+
+def _tab_activity_signature(profile_dir: Path) -> tuple[tuple[str, str], ...] | None:
+    """Stealth local ``/json/list`` snapshot used only to detect manual navigation/title changes."""
+    try:
+        pages = cdp.list_pages(profile_dir, timeout=0.8)
+    except Exception:  # noqa: BLE001
+        return None
+    items: list[tuple[str, str]] = []
+    for p in pages:
+        url = str(p.get("url") or "").strip()
+        title = str(p.get("title") or "").strip()
+        if not url.startswith(("http://", "https://")):
+            continue
+        if "/workbench/" in url and ("127.0.0.1" in url or "localhost" in url):
+            continue
+        items.append((url, title[:160]))
+    items.sort()
+    return tuple(items)
+
+
+def observe_manual_activity(
+    running_rows: list[dict[str, Any]],
+    *,
+    front_pid: int | None = _UNSET,
+) -> set[str]:
+    """Refresh activity timestamps for manually-operated windows (foreground focus or tab changes)."""
+    if front_pid is _UNSET:
+        has_pids = any(int(r.get("pid") or 0) > 0 for r in running_rows)
+        front_pid = _frontmost_os_pid() if has_pids else None
+
+    active_ids: set[str] = set()
+    live_ids: set[str] = set()
+    for row in running_rows:
+        pid = str(row.get("profile_id") or row.get("id") or "")
+        if not pid:
+            continue
+        live_ids.add(pid)
+
+        sess_pid_raw = row.get("pid")
+        sess_pid = int(sess_pid_raw) if sess_pid_raw else None
+        if _is_foreground_session(sess_pid, front_pid):
+            touch_activity(pid)
+            active_ids.add(pid)
+
+        try:
+            profile_dir = config.stored_profile_directory(pid, row.get("user_data_dir"))
+            sig = _tab_activity_signature(profile_dir)
+        except Exception:  # noqa: BLE001
+            sig = None
+        if sig is not None:
+            with _lock:
+                prev = _last_tab_signatures.get(pid)
+                _last_tab_signatures[pid] = sig
+            if prev is not None and sig != prev:
+                touch_activity(pid)
+                active_ids.add(pid)
+
+    with _lock:
+        for stale in list(_last_tab_signatures.keys()):
+            if stale not in live_ids:
+                _last_tab_signatures.pop(stale, None)
+    return active_ids
+
+
+def recent_events_snapshot() -> list[dict[str, Any]]:
+    with _lock:
+        return [dict(ev) for ev in _recent_events]
+
+
+def protection_reason(profile_row: dict[str, Any], *, front_pid: int | None = _UNSET) -> str | None:
     """Return non-empty reason if this running window must not be auto-swapped out."""
-    pid = str(profile_row.get("id") or "")
+    pid = str(profile_row.get("id") or profile_row.get("profile_id") or "")
     if int(profile_row.get("pinned_resident") or 0) == 1:
         return "常驻锁定"
     with _lock:
         lease = _active_leases.get(pid)
     if lease:
         return f"时间片执行中 ({lease.get('reason', 'task')})"
+    sess_pid_raw = profile_row.get("pid")
+    sess_pid = int(sess_pid_raw) if sess_pid_raw else None
+    if sess_pid and sess_pid > 0:
+        resolved_front = _frontmost_os_pid() if front_pid is _UNSET else front_pid
+        if _is_foreground_session(sess_pid, resolved_front):
+            return "前台使用中"
     try:
         from . import live_view
 
@@ -315,6 +468,7 @@ def hibernate_profile(
         }
 
     prof_dict = dict(prof)
+    prof_dict["pid"] = sess["pid"]
     if not force:
         prot = protection_reason(prof_dict)
         if prot:
@@ -342,6 +496,7 @@ def hibernate_profile(
         if not saved:
             raise launcher.LaunchError("SESSION_CHANGED", "窗口已切换会话，已跳过本次休眠", 409)
 
+    global _event_seq
     with _lock:
         _stats["total_hibernations"] += 1
         if reason == "auto_swap":
@@ -350,6 +505,19 @@ def hibernate_profile(
             _stats["idle_reclaims"] += 1
         _stats["last_reclaim_at"] = hib_time
         _last_activity.pop(profile_id, None)
+        _last_tab_signatures.pop(profile_id, None)
+        if reason in ("idle_timeout", "auto_swap"):
+            _event_seq += 1
+            _recent_events.append(
+                {
+                    "seq": _event_seq,
+                    "profile_id": profile_id,
+                    "profile_name": str(prof["name"] or profile_id),
+                    "reason": reason,
+                    "tabs_saved": len(tabs),
+                    "hibernated_at": hib_time,
+                }
+            )
 
     db.log(
         "memory.hibernate",
@@ -395,7 +563,7 @@ def ensure_capacity_for_launch(
             return None
         max_conc = max(1, int(settings["max_concurrent"]))
         active_rows = conn.execute(
-            "SELECT s.profile_id, s.started_at, p.* FROM sessions s "
+            "SELECT s.profile_id, s.pid, s.started_at, p.* FROM sessions s "
             "JOIN profiles p ON p.id = s.profile_id "
             "WHERE s.state IN ('starting','running','stopping') "
             "ORDER BY s.started_at ASC"
@@ -404,6 +572,8 @@ def ensure_capacity_for_launch(
     if len(active_rows) < max_conc:
         return None
 
+    has_pids = any(int(r["pid"] or 0) > 0 for r in active_rows)
+    front_pid = _frontmost_os_pid() if has_pids else None
     candidates: list[tuple[float, str]] = []
     threshold = 0.0 if force_evict_idle else min_idle_sec
     for row in active_rows:
@@ -411,7 +581,7 @@ def ensure_capacity_for_launch(
         if pid == launching_profile_id:
             continue
         rdict = dict(row)
-        if protection_reason(rdict) is not None:
+        if protection_reason(rdict, front_pid=front_pid) is not None:
             continue
         idle_s = idle_seconds_for(pid, row["started_at"])
         if idle_s >= threshold:
@@ -433,7 +603,7 @@ def reclaim_all_idle(*, min_idle_sec: float = 0.0) -> dict[str, Any]:
     """One-click hibernate all running windows that are not pinned or actively operated."""
     with db.session() as conn:
         active_rows = conn.execute(
-            "SELECT s.profile_id, s.started_at, p.* FROM sessions s "
+            "SELECT s.profile_id, s.pid, s.started_at, p.* FROM sessions s "
             "JOIN profiles p ON p.id = s.profile_id "
             "WHERE s.state = 'running' ORDER BY s.started_at ASC"
         ).fetchall()
@@ -442,11 +612,13 @@ def reclaim_all_idle(*, min_idle_sec: float = 0.0) -> dict[str, Any]:
     skipped: list[dict[str, str]] = []
     reclaimed_mb = 0
     mem_map = measure_running_memory_mb([dict(r) for r in active_rows])
+    has_pids = any(int(r["pid"] or 0) > 0 for r in active_rows)
+    front_pid = _frontmost_os_pid() if has_pids else None
 
     for row in active_rows:
         pid = row["profile_id"]
         rdict = dict(row)
-        prot = protection_reason(rdict)
+        prot = protection_reason(rdict, front_pid=front_pid)
         if prot:
             skipped.append({"profile_id": pid, "reason": prot})
             continue
@@ -500,6 +672,8 @@ def pool_status() -> dict[str, Any]:
 
     mem_map = measure_running_memory_mb([dict(r) for r in running_rows])
     leases = active_leases_snapshot()
+    has_pids = any(int(r["pid"] or 0) > 0 for r in running_rows)
+    front_pid = _frontmost_os_pid() if has_pids else None
 
     resident_items: list[dict[str, Any]] = []
     total_resident_mb = 0
@@ -510,7 +684,7 @@ def pool_status() -> dict[str, Any]:
         idle_s = round(idle_seconds_for(pid, r["started_at"]))
         rdict = dict(r)
         rdict["id"] = pid
-        prot = protection_reason(rdict)
+        prot = protection_reason(rdict, front_pid=front_pid)
         resident_items.append(
             {
                 "profile_id": pid,
@@ -567,29 +741,34 @@ def pool_status() -> dict[str, Any]:
         "resident_windows": resident_items,
         "hibernated_windows": hibernated_items,
         "stats": stats_copy,
+        "recent_events": recent_events_snapshot(),
     }
 
 
 def tick_once() -> dict[str, Any]:
-    """Single governor cycle: sweep idle windows + trigger due time-slice tasks."""
+    """Single governor cycle: observe manual activity, sweep idle windows, trigger due time-slice tasks."""
     reclaimed_ids: list[str] = []
     settings = db.get_settings({"memory_governor_enabled": True, "idle_hibernate_minutes": 20})
+    with db.session() as conn:
+        running_rows = conn.execute(
+            "SELECT s.profile_id, s.pid, s.started_at, p.* FROM sessions s "
+            "JOIN profiles p ON p.id = s.profile_id "
+            "WHERE s.state = 'running'"
+        ).fetchall()
+    running_dicts = [dict(r) for r in running_rows]
+    has_pids = any(int(r.get("pid") or 0) > 0 for r in running_dicts)
+    front_pid = _frontmost_os_pid() if has_pids else None
+    observe_manual_activity(running_dicts, front_pid=front_pid)
+
     if settings["memory_governor_enabled"]:
         idle_min = int(settings["idle_hibernate_minutes"])
         if idle_min > 0:
             threshold_s = idle_min * 60.0
-            with db.session() as conn:
-                running_rows = conn.execute(
-                    "SELECT s.profile_id, s.started_at, p.* FROM sessions s "
-                    "JOIN profiles p ON p.id = s.profile_id "
-                    "WHERE s.state = 'running'"
-                ).fetchall()
-            for row in running_rows:
-                pid = row["profile_id"]
-                rdict = dict(row)
-                if protection_reason(rdict) is not None:
+            for rdict in running_dicts:
+                pid = rdict["profile_id"]
+                if protection_reason(rdict, front_pid=front_pid) is not None:
                     continue
-                if idle_seconds_for(pid, row["started_at"]) >= threshold_s:
+                if idle_seconds_for(pid, rdict["started_at"]) >= threshold_s:
                     try:
                         hibernate_profile(pid, reason="idle_timeout", force=False)
                         reclaimed_ids.append(pid)

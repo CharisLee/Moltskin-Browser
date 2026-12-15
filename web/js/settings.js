@@ -1411,6 +1411,8 @@ function _fmtLocalBytes(n) {
 function _resetLocalDirModal() {
   _localDirScanData = null;
   if ($("localDirWarn")) { $("localDirWarn").hidden = true; $("localDirWarn").textContent = ""; }
+  if ($("localDirForceWrap")) $("localDirForceWrap").hidden = true;
+  if ($("localDirForceRunning")) $("localDirForceRunning").checked = false;
   if ($("localDirPartsWrap")) $("localDirPartsWrap").hidden = true;
   if ($("localDirSubmitBtn")) $("localDirSubmitBtn").disabled = true;
   if ($("localDirPreview")) {
@@ -1451,6 +1453,9 @@ async function scanLocalProfileDir() {
         warnBox.textContent = "";
       }
     }
+
+    if ($("localDirForceWrap")) $("localDirForceWrap").hidden = !data.source_running;
+    if ($("localDirForceRunning")) $("localDirForceRunning").checked = false;
 
     const st = data.storage || {};
     const bm = data.bookmarks || {};
@@ -1561,12 +1566,17 @@ $("localDirSubmitBtn")?.addEventListener("click", async () => {
     if (!ok) return;
   }
 
+  const forceRunning = Boolean($("localDirForceRunning")?.checked);
+  if (_localDirScanData.source_running && !forceRunning) {
+    return toast("源浏览器仍在运行中：请先关闭原窗口，或勾选「忽略运行锁强制导入」后再试", true);
+  }
+
   const btn = $("localDirSubmitBtn");
   if (btn) btn.disabled = true;
   try {
     const res = await api(`/profiles/${detailId}/import-local-dir`, {
       method: "POST",
-      body: JSON.stringify({ source_dir: rawPath, parts }),
+      body: JSON.stringify({ source_dir: rawPath, parts, force: forceRunning }),
     });
     closeModal("localDirImportMask");
     const summaryParts = [];

@@ -183,6 +183,7 @@
   }
 
   /* ---------------- 1. 全局智能内存池与闲置休眠换出 ---------------- */
+  let _lastSeenHibernateSeq = null;
   async function refreshSideMemSummary() {
     try {
       const data = await api("/memory-pool");
@@ -192,6 +193,25 @@
       if ($("navHibernated")) {
         $("navHibernated").hidden = !data.hibernated_count;
         $("navHibernated").textContent = String(data.hibernated_count);
+      }
+      const evs = Array.isArray(data.recent_events) ? data.recent_events : [];
+      if (_lastSeenHibernateSeq === null) {
+        _lastSeenHibernateSeq = evs.length ? Number(evs[evs.length - 1].seq || 0) : 0;
+      } else {
+        let hadNew = false;
+        for (const ev of evs) {
+          const seq = Number(ev.seq || 0);
+          if (seq > _lastSeenHibernateSeq) {
+            _lastSeenHibernateSeq = seq;
+            hadNew = true;
+            const why = ev.reason === "auto_swap" ? "因达到并发上限已自动换出" : "因闲置超时已自动休眠";
+            const tabInfo = ev.tabs_saved ? `（已保存 ${ev.tabs_saved} 个标签页，重新打开自动恢复）` : "（重新打开自动恢复）";
+            toast(`窗口「${ev.profile_name || ev.profile_id}」${why}${tabInfo}`);
+          }
+        }
+        if (hadNew && typeof refresh === "function") {
+          refresh({ silent: true, background: true }).catch(() => {});
+        }
       }
       return data;
     } catch (_) {

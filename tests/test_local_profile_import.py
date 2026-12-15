@@ -531,3 +531,86 @@ req.onsuccess = () => {
         assert "https://outlook.live.com/mail/" in hist_urls
     finally:
         srv.shutdown()
+
+
+def test_local_import_blocks_running_source_by_default_and_allows_force(data_dir: Path, tmp_path: Path):
+    from fastapi.testclient import TestClient
+    from moltskin.services.core import db, main
+    from moltskin.services.core.security import get_token
+
+    src = _make_fake_adspower_profile(tmp_path / "adspower_running")
+    (src / "SingletonLock").write_text("4321", encoding="utf-8")
+    target = tmp_path / "target_lock_test"
+    (target / "Default" / "Local Storage" / "leveldb").mkdir(parents=True)
+    (target / "Default" / "Local Storage" / "leveldb" / "keep.log").write_bytes(b"orig-token")
+
+    with pytest.raises(lpi.SourceProfileRunningError, match="运行锁"):
+        lpi.import_local_profile_dir(target, str(src), parts=("storage",))
+    # Target untouched when blocked
+    assert (target / "Default" / "Local Storage" / "leveldb" / "keep.log").read_bytes() == b"orig-token"
+
+    # API route returns 409 SOURCE_PROFILE_RUNNING without force, and 200 with force=True
+    db.init_db()
+    with TestClient(main.app, base_url="http://127.0.0.1:8765", headers={"Authorization": f"Bearer {get_token()}"}) as client:
+        prof = client.post("/api/v1/profiles", json={"name": "LockTest", "headless": True}).json()["data"]
+        r_block = client.post(
+            f"/api/v1/profiles/{prof['id']}/import-local-dir",
+            json={"source_dir": str(src), "parts": ["storage", "bookmarks"]},
+        )
+        assert r_block.status_code == 409
+        assert r_block.json()["error"]["code"] == "SOURCE_PROFILE_RUNNING"
+
+        r_force = client.post(
+            f"/api/v1/profiles/{prof['id']}/import-local-dir",
+            json={"source_dir": str(src), "parts": ["storage", "bookmarks"], "force": True},
+        )
+        assert r_force.status_code == 200
+        assert any("强制导入" in w for w in r_force.json()["data"]["warnings"])
+
+
+def test_local_import_staging_and_commit_failures_preserve_original_login_state(tmp_path: Path, monkeypatch):
+    src = _make_fake_adspower_profile(tmp_path / "adspower_src")
+    target = tmp_path / "moltskin_target"
+    orig_ls = target / "Default" / "Local Storage" / "leveldb" / "existing.log"
+    orig_ls.parent.mkdir(parents=True)
+    orig_ls.write_bytes(b"original-live-login-state")
+    orig_bm = target / "Default" / "Bookmarks"
+    orig_bm.write_text('{"roots":{"bookmark_bar":{"children":[{"name":"Orig"}]}}}', encoding="utf-8")
+
+    # 1) Failure during staging (disk full while copying History) leaves target 100% untouched
+    real_copy_sql = lpi.copy_sqlite_wal_safe
+
+    def fail_history(src_db, dst_db, *, source_root):
+        if src_db.name == "History":
+            raise OSError(28, "No space left on device")
+        return real_copy_sql(src_db, dst_db, source_root=source_root)
+
+    monkeypatch.setattr(lpi, "copy_sqlite_wal_safe", fail_history)
+    with pytest.raises(lpi.LocalProfileImportError) as stage_exc:
+        lpi.import_local_profile_dir(target, str(src), parts=("storage", "bookmarks", "history"))
+    assert stage_exc.value.step == "history"
+    assert stage_exc.value.rolled_back is True
+    assert orig_ls.read_bytes() == b"original-live-login-state"
+    assert "Orig" in orig_bm.read_text(encoding="utf-8")
+    assert not list(target.glob(".import-stage-*"))
+    assert not list(target.glob(".import-rollback-*"))
+
+    # 2) Failure mid-commit AFTER storage was swapped rolls back storage AND bookmarks completely
+    monkeypatch.setattr(lpi, "copy_sqlite_wal_safe", real_copy_sql)
+    real_swap = lpi._swap_entry
+
+    def fail_on_bookmarks_swap(src_entry, dst_entry):
+        if ".import-stage-" in str(src_entry) and dst_entry.name == "Bookmarks" and dst_entry.parent.name == "Default":
+            raise OSError(28, "Disk full during commit")
+        return real_swap(src_entry, dst_entry)
+
+    monkeypatch.setattr(lpi, "_swap_entry", fail_on_bookmarks_swap)
+    with pytest.raises(lpi.LocalProfileImportError) as commit_exc:
+        lpi.import_local_profile_dir(target, str(src), parts=("storage", "bookmarks"))
+    assert commit_exc.value.step == "commit:bookmarks"
+    assert commit_exc.value.rolled_back is True
+    assert orig_ls.read_bytes() == b"original-live-login-state"
+    assert not (target / "Default" / "Local Storage" / "leveldb" / "000003.log").exists()
+    assert "Orig" in orig_bm.read_text(encoding="utf-8")
+    assert not list(target.glob(".import-stage-*"))
+    assert not list(target.glob(".import-rollback-*"))

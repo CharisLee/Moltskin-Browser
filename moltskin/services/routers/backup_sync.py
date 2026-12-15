@@ -85,10 +85,23 @@ def import_local_profile_dir_route(profile_id: str, payload: dict[str, Any]):
         parts = [str(p).strip() for p in raw_parts if str(p).strip()]
     else:
         parts = list(local_profile_import.DEFAULT_IMPORT_PARTS)
+    force = bool(payload.get("force", False))
     try:
-        result = local_profile_import.import_local_profile_dir(target_dir, source_dir, parts)
+        result = local_profile_import.import_local_profile_dir(target_dir, source_dir, parts, force=force)
+    except local_profile_import.SourceProfileRunningError as exc:
+        raise HTTPException(409, detail={"code": "SOURCE_PROFILE_RUNNING", "message": str(exc)}) from exc
     except ValueError as exc:
         raise HTTPException(422, detail={"code": "INVALID_LOCAL_PROFILE_DIR", "message": str(exc)}) from exc
+    except local_profile_import.LocalProfileImportError as exc:
+        raise HTTPException(
+            500,
+            detail={
+                "code": "LOCAL_DIR_IMPORT_FAILED",
+                "step": exc.step,
+                "rolled_back": exc.rolled_back,
+                "message": str(exc),
+            },
+        ) from exc
     except OSError as exc:
         raise HTTPException(500, detail={"code": "LOCAL_DIR_IMPORT_FAILED", "message": f"读取或拷贝本地目录失败：{exc}"}) from exc
     result["state_size"] = state_sync.size_of(target_dir, engine="chromium")
@@ -188,6 +201,16 @@ def restore_backup(file: UploadFile = File(...)):
         result = backup_store.restore(archive)
     except ValueError as exc:
         raise HTTPException(422, detail={"code": "BAD_BACKUP", "message": str(exc)})
+    except backup_store.BackupRestoreError as exc:
+        raise HTTPException(
+            500,
+            detail={
+                "code": "BACKUP_RESTORE_FAILED",
+                "step": exc.step,
+                "rolled_back": exc.rolled_back,
+                "message": str(exc),
+            },
+        ) from exc
     db.init_db()
     db.log("backup.restore", None, {"profiles": result["profiles"]})
     return {"data": result}

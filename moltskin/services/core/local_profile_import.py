@@ -18,10 +18,24 @@ import sqlite3
 import sys
 import tempfile
 from typing import Any
+import uuid
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
-from . import cookies as cookie_store, state_sync
+from . import cookies as cookie_store, db, state_sync
+
+
+class SourceProfileRunningError(ValueError):
+    """Raised when the source browser directory holds an active lock and force=False."""
+
+
+class LocalProfileImportError(OSError):
+    """Raised when local profile import fails during staging or commit (with rollback status)."""
+
+    def __init__(self, step: str, message: str, *, rolled_back: bool = True):
+        self.step = step
+        self.rolled_back = rolled_back
+        super().__init__(message)
 
 VALID_IMPORT_PARTS = frozenset(
     {"storage", "bookmarks", "history", "extensions_data", "login_data", "cookies"}
@@ -110,12 +124,48 @@ def resolve_chromium_profile_dir(raw_path: str) -> tuple[Path, Path]:
     )
 
 
+def _pid_is_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
 def _detect_source_running(user_data_root: Path, profile_dir: Path) -> bool:
     for base in {user_data_root, profile_dir}:
+        singleton_lock = base / "SingletonLock"
+        stale_singleton = False
+        if os.path.lexists(singleton_lock):
+            if os.path.islink(singleton_lock):
+                try:
+                    target = os.readlink(singleton_lock)
+                except OSError:
+                    return True
+                tail = target.rsplit("-", 1)[-1]
+                if tail.isdigit():
+                    if _pid_is_alive(int(tail)):
+                        return True
+                    # Symlink points to a dead PID left behind by an abruptly stopped Chromium.
+                    stale_singleton = True
+                else:
+                    return True
+            else:
+                return True
+
         for name in _LOCK_MARKER_NAMES:
+            if name == "SingletonLock":
+                continue
+            if stale_singleton and name in ("SingletonSocket", "SingletonCookie"):
+                continue
             p = base / name
-            # Chromium creates SingletonLock as a symlink on POSIX even when pointing nowhere,
-            # so use lexists() specifically for lock presence detection (never read it).
+            # Chromium creates Singleton* as symlinks/sockets on POSIX, so use lexists().
             if os.path.lexists(p):
                 return True
     return False
@@ -490,8 +540,6 @@ def inspect_local_profile_dir(raw_path: str, *, host_platform: str | None = None
 def _copy_safe_tree(src: Path, dst: Path, root: Path) -> int:
     if not src.is_dir() or not _is_safe_child(src, root):
         return 0
-    if dst.exists():
-        shutil.rmtree(dst, ignore_errors=True)
     total = 0
     for item in src.rglob("*"):
         if item.is_symlink() or not item.is_file():
@@ -508,20 +556,54 @@ def _copy_safe_tree(src: Path, dst: Path, root: Path) -> int:
     return total
 
 
-def _remove_sqlite_bundle(path: Path) -> None:
-    for suffix in ("", "-wal", "-shm", "-journal"):
-        Path(str(path) + suffix).unlink(missing_ok=True)
+def _verify_staged_sqlite(path: Path, part_label: str) -> None:
+    ok, detail = db.check_db_integrity(path, quick=True)
+    if not ok:
+        raise LocalProfileImportError(
+            part_label,
+            f"「{part_label}」暂存数据库完整性校验失败，原环境未被修改：{detail}",
+            rolled_back=True,
+        )
+
+
+def _remove_path_any(path: Path) -> None:
+    if path.is_symlink() or path.is_file():
+        path.unlink(missing_ok=True)
+    elif path.is_dir():
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def _sqlite_companion_paths(base: Path) -> list[Path]:
+    return [Path(str(base) + suffix) for suffix in ("-wal", "-shm", "-journal")]
+
+
+def _sqlite_bundle_paths(base: Path) -> list[Path]:
+    return [Path(str(base) + suffix) for suffix in ("", "-wal", "-shm", "-journal")]
+
+
+def _swap_entry(src: Path, dst: Path) -> None:
+    """Atomically move a file or directory ``src`` onto non-existent ``dst`` on the same filesystem."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    os.replace(src, dst)
 
 
 def import_local_profile_dir(
     target_user_data_dir: str | Path,
     raw_path: str,
     parts: Iterable[str] = DEFAULT_IMPORT_PARTS,
+    *,
+    force: bool = False,
 ) -> dict[str, Any]:
-    """Copy whitelisted browser state from a local Chromium/AdsPower profile into ``target_user_data_dir``."""
+    """Copy whitelisted browser state from a local Chromium/AdsPower profile into ``target_user_data_dir``.
+
+    Uses same-filesystem staging + integrity verification + transactional swap with automatic rollback,
+    so failures never destroy the target profile's existing login state.
+    """
     user_data_root, src_profile = resolve_chromium_profile_dir(raw_path)
     src_root = src_profile.resolve(strict=True)
-    target_root = Path(target_user_data_dir).resolve()
+    target_path = Path(target_user_data_dir)
+    target_path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    target_root = target_path.resolve()
     if src_root == target_root or src_root == (target_root / "Default"):
         raise ValueError("源目录不能与目标环境目录相同")
 
@@ -533,134 +615,260 @@ def import_local_profile_dir(
         raise ValueError("请至少勾选一项要导入的数据")
     wanted_set = set(wanted)
 
-    dst_default = Path(target_user_data_dir) / "Default"
-    dst_default.mkdir(mode=0o700, parents=True, exist_ok=True)
+    warnings: list[str] = []
+    if _detect_source_running(user_data_root, src_profile):
+        if not force:
+            raise SourceProfileRunningError(
+                "检测到源浏览器目录存在进程运行锁（原浏览器可能仍在运行），直接拷贝可能导致数据残缺。"
+                "请先关闭原 AdsPower / Chrome 窗口，或勾选「忽略运行锁强制导入」后重试。"
+            )
+        warnings.append("已按强制导入模式跳过源目录运行锁检查；如登录后状态异常，请关闭原浏览器窗口再重新导入一次。")
+
+    dst_default = target_path / "Default"
+    token = uuid.uuid4().hex[:10]
+    stage_root = target_path / f".import-stage-{token}"
+    rollback_root = target_path / f".import-rollback-{token}"
+    stage_default = stage_root / "Default"
+    stage_default.mkdir(mode=0o700, parents=True, exist_ok=True)
+    rollback_root.mkdir(mode=0o700, parents=False, exist_ok=False)
 
     imported_parts: list[str] = []
     bytes_by_part: dict[str, int] = {}
     counts: dict[str, int] = {}
-    warnings: list[str] = []
+    swaps: list[tuple[str, Path, Path]] = []
+    removals: list[tuple[str, Path]] = []
+    step = "stage_init"
 
-    if _detect_source_running(user_data_root, src_profile):
-        warnings.append("源浏览器目录检测到运行锁；如登录后状态异常，请先关闭原浏览器窗口再重新导入一次。")
+    try:
+        # Phase 1: Stage & verify all selected items without modifying live dst_default.
+        if "storage" in wanted_set:
+            step = "storage"
+            total = 0
+            # 1) Local Storage: handle older LevelDB (AdsPower/Chrome <159) AND newer SQLite (Chromium 159+)
+            src_ls_ldb = src_profile / "Local Storage"
+            src_ls_sql = src_profile / "LocalStorage"
+            has_ls_ldb = _dir_size(src_ls_ldb, src_root) > 0
+            has_ls_sql = _sqlite_bundle_size(src_ls_sql, src_root) > 0
+            if has_ls_ldb:
+                staged_ls = stage_default / "Local Storage"
+                total += _copy_safe_tree(src_ls_ldb, staged_ls, src_root)
+                if staged_ls.is_dir():
+                    swaps.append(("storage", staged_ls, dst_default / "Local Storage"))
+                    for p in _sqlite_bundle_paths(dst_default / "LocalStorage"):
+                        removals.append(("storage", p))
+            elif has_ls_sql:
+                staged_sql = stage_default / "LocalStorage"
+                total += copy_sqlite_wal_safe(src_ls_sql, staged_sql, source_root=src_root)
+                _verify_staged_sqlite(staged_sql, "storage/LocalStorage")
+                swaps.append(("storage", staged_sql, dst_default / "LocalStorage"))
+                removals.append(("storage", dst_default / "Local Storage"))
+                for p in _sqlite_companion_paths(dst_default / "LocalStorage"):
+                    removals.append(("storage", p))
 
-    if "storage" in wanted_set:
-        total = 0
-        # 1) Local Storage: handle older LevelDB (AdsPower/Chrome <159) AND newer SQLite (Chromium 159+)
-        src_ls_ldb = src_profile / "Local Storage"
-        src_ls_sql = src_profile / "LocalStorage"
-        has_ls_ldb = _dir_size(src_ls_ldb, src_root) > 0
-        has_ls_sql = _sqlite_bundle_size(src_ls_sql, src_root) > 0
-        if has_ls_ldb:
-            # Remove any pre-existing target SQLite LocalStorage so Chromium 159+ opens the imported LevelDB
-            _remove_sqlite_bundle(dst_default / "LocalStorage")
-            total += _copy_safe_tree(src_ls_ldb, dst_default / "Local Storage", src_root)
-        elif has_ls_sql:
-            shutil.rmtree(dst_default / "Local Storage", ignore_errors=True)
-            total += copy_sqlite_wal_safe(src_ls_sql, dst_default / "LocalStorage", source_root=src_root)
+            # 2) Session Storage: same dual LevelDB / SQLite handling
+            src_ss_ldb = src_profile / "Session Storage"
+            src_ss_sql = src_profile / "SessionStorage"
+            has_ss_ldb = _dir_size(src_ss_ldb, src_root) > 0
+            has_ss_sql = _sqlite_bundle_size(src_ss_sql, src_root) > 0
+            if has_ss_ldb:
+                staged_ss = stage_default / "Session Storage"
+                total += _copy_safe_tree(src_ss_ldb, staged_ss, src_root)
+                if staged_ss.is_dir():
+                    swaps.append(("storage", staged_ss, dst_default / "Session Storage"))
+                    for p in _sqlite_bundle_paths(dst_default / "SessionStorage"):
+                        removals.append(("storage", p))
+            elif has_ss_sql:
+                staged_sql = stage_default / "SessionStorage"
+                total += copy_sqlite_wal_safe(src_ss_sql, staged_sql, source_root=src_root)
+                _verify_staged_sqlite(staged_sql, "storage/SessionStorage")
+                swaps.append(("storage", staged_sql, dst_default / "SessionStorage"))
+                removals.append(("storage", dst_default / "Session Storage"))
+                for p in _sqlite_companion_paths(dst_default / "SessionStorage"):
+                    removals.append(("storage", p))
 
-        # 2) Session Storage: same dual LevelDB / SQLite handling
-        src_ss_ldb = src_profile / "Session Storage"
-        src_ss_sql = src_profile / "SessionStorage"
-        has_ss_ldb = _dir_size(src_ss_ldb, src_root) > 0
-        has_ss_sql = _sqlite_bundle_size(src_ss_sql, src_root) > 0
-        if has_ss_ldb:
-            _remove_sqlite_bundle(dst_default / "SessionStorage")
-            total += _copy_safe_tree(src_ss_ldb, dst_default / "Session Storage", src_root)
-        elif has_ss_sql:
-            shutil.rmtree(dst_default / "Session Storage", ignore_errors=True)
-            total += copy_sqlite_wal_safe(src_ss_sql, dst_default / "SessionStorage", source_root=src_root)
+            # 3) IndexedDB (supports both *.indexeddb.leveldb and Chromium 159 SQLite bucket files)
+            src_idb = src_profile / "IndexedDB"
+            if _dir_size(src_idb, src_root) > 0:
+                staged_idb = stage_default / "IndexedDB"
+                total += _copy_safe_tree(src_idb, staged_idb, src_root)
+                if staged_idb.is_dir():
+                    swaps.append(("storage", staged_idb, dst_default / "IndexedDB"))
 
-        # 3) IndexedDB (supports both *.indexeddb.leveldb and Chromium 159 SQLite bucket files)
-        src_idb = src_profile / "IndexedDB"
-        if _dir_size(src_idb, src_root) > 0:
-            total += _copy_safe_tree(src_idb, dst_default / "IndexedDB", src_root)
+            # 4) WebStorage (QuotaManager + storage buckets)
+            src_ws = src_profile / "WebStorage"
+            if _dir_size(src_ws, src_root) > 0:
+                staged_ws = stage_default / "WebStorage"
+                total += _copy_safe_tree(src_ws, staged_ws, src_root)
+                if staged_ws.is_dir():
+                    swaps.append(("storage", staged_ws, dst_default / "WebStorage"))
 
-        # 4) WebStorage (QuotaManager + storage buckets)
-        src_ws = src_profile / "WebStorage"
-        if _dir_size(src_ws, src_root) > 0:
-            total += _copy_safe_tree(src_ws, dst_default / "WebStorage", src_root)
+            bytes_by_part["storage"] = total
+            if total > 0:
+                imported_parts.append("storage")
 
-        bytes_by_part["storage"] = total
-        if total > 0:
-            imported_parts.append("storage")
+        if "bookmarks" in wanted_set:
+            step = "bookmarks"
+            bm_info = _inspect_bookmarks(src_profile, src_root)
+            if bm_info["available"]:
+                src_bm = src_profile / "Bookmarks"
+                staged_bm = stage_default / "Bookmarks"
+                shutil.copy2(src_bm, staged_bm)
+                try:
+                    json.loads(staged_bm.read_text(encoding="utf-8"))
+                except (OSError, UnicodeDecodeError, ValueError) as exc:
+                    raise LocalProfileImportError(
+                        "bookmarks",
+                        f"「bookmarks」书签 JSON 校验失败，原环境未被修改：{exc}",
+                        rolled_back=True,
+                    ) from exc
+                swaps.append(("bookmarks", staged_bm, dst_default / "Bookmarks"))
+                removals.append(("bookmarks", dst_default / "Bookmarks.bak"))
+                removals.append(("bookmarks", dst_default / "BookmarkMergedSurfaceOrdering"))
+                bytes_by_part["bookmarks"] = staged_bm.stat().st_size
+                counts["bookmarks"] = bm_info["count"]
+                imported_parts.append("bookmarks")
+            else:
+                bytes_by_part["bookmarks"] = 0
+                counts["bookmarks"] = 0
 
-    if "bookmarks" in wanted_set:
-        bm_info = _inspect_bookmarks(src_profile, src_root)
-        if bm_info["available"]:
-            src_bm = src_profile / "Bookmarks"
-            dst_bm = dst_default / "Bookmarks"
-            shutil.copy2(src_bm, dst_bm)
-            (dst_default / "Bookmarks.bak").unlink(missing_ok=True)
-            (dst_default / "BookmarkMergedSurfaceOrdering").unlink(missing_ok=True)
-            bytes_by_part["bookmarks"] = dst_bm.stat().st_size
-            counts["bookmarks"] = bm_info["count"]
-            imported_parts.append("bookmarks")
-        else:
-            bytes_by_part["bookmarks"] = 0
-            counts["bookmarks"] = 0
+        if "history" in wanted_set:
+            step = "history"
+            hist_info = _inspect_history(src_profile, src_root)
+            total = 0
+            if hist_info["available"]:
+                staged_hist = stage_default / "History"
+                total += copy_sqlite_wal_safe(src_profile / "History", staged_hist, source_root=src_root)
+                _verify_staged_sqlite(staged_hist, "history/History")
+                swaps.append(("history", staged_hist, dst_default / "History"))
+                for p in _sqlite_companion_paths(dst_default / "History"):
+                    removals.append(("history", p))
+                fav = src_profile / "Favicons"
+                if _sqlite_bundle_size(fav, src_root) > 0:
+                    staged_fav = stage_default / "Favicons"
+                    total += copy_sqlite_wal_safe(fav, staged_fav, source_root=src_root)
+                    _verify_staged_sqlite(staged_fav, "history/Favicons")
+                    swaps.append(("history", staged_fav, dst_default / "Favicons"))
+                    for p in _sqlite_companion_paths(dst_default / "Favicons"):
+                        removals.append(("history", p))
+                imported_parts.append("history")
+            bytes_by_part["history"] = total
+            counts["history"] = hist_info["count"]
 
-    if "history" in wanted_set:
-        hist_info = _inspect_history(src_profile, src_root)
-        total = 0
-        if hist_info["available"]:
-            total += copy_sqlite_wal_safe(src_profile / "History", dst_default / "History", source_root=src_root)
-            fav = src_profile / "Favicons"
-            if _sqlite_bundle_size(fav, src_root) > 0:
-                total += copy_sqlite_wal_safe(fav, dst_default / "Favicons", source_root=src_root)
-            imported_parts.append("history")
-        bytes_by_part["history"] = total
-        counts["history"] = hist_info["count"]
+        if "extensions_data" in wanted_set:
+            step = "extensions_data"
+            total = 0
+            for d in _EXTENSION_DATA_DIRS:
+                src_sub = src_profile / d
+                if _dir_size(src_sub, src_root) > 0:
+                    staged_sub = stage_default / d
+                    total += _copy_safe_tree(src_sub, staged_sub, src_root)
+                    if staged_sub.is_dir():
+                        swaps.append(("extensions_data", staged_sub, dst_default / d))
+            bytes_by_part["extensions_data"] = total
+            if total > 0:
+                imported_parts.append("extensions_data")
 
-    if "extensions_data" in wanted_set:
-        total = 0
-        for d in _EXTENSION_DATA_DIRS:
-            src_sub = src_profile / d
-            if _dir_size(src_sub, src_root) > 0:
-                total += _copy_safe_tree(src_sub, dst_default / d, src_root)
-        bytes_by_part["extensions_data"] = total
-        if total > 0:
-            imported_parts.append("extensions_data")
+        if "login_data" in wanted_set:
+            step = "login_data"
+            ld_info = _inspect_login_data(src_profile, src_root)
+            total = 0
+            for fname in ("Login Data", "Login Data For Account"):
+                src_ld = src_profile / fname
+                if _sqlite_bundle_size(src_ld, src_root) > 0:
+                    staged_ld = stage_default / fname
+                    total += copy_sqlite_wal_safe(src_ld, staged_ld, source_root=src_root)
+                    _verify_staged_sqlite(staged_ld, f"login_data/{fname}")
+                    swaps.append(("login_data", staged_ld, dst_default / fname))
+                    for p in _sqlite_companion_paths(dst_default / fname):
+                        removals.append(("login_data", p))
+            bytes_by_part["login_data"] = total
+            counts["login_data"] = ld_info["count"]
+            if total > 0:
+                imported_parts.append("login_data")
+                if ld_info.get("warning"):
+                    warnings.append(ld_info["warning"])
 
-    if "login_data" in wanted_set:
-        ld_info = _inspect_login_data(src_profile, src_root)
-        total = 0
-        for fname in ("Login Data", "Login Data For Account"):
-            src_ld = src_profile / fname
-            if _sqlite_bundle_size(src_ld, src_root) > 0:
-                total += copy_sqlite_wal_safe(src_ld, dst_default / fname, source_root=src_root)
-        bytes_by_part["login_data"] = total
-        counts["login_data"] = ld_info["count"]
-        if total > 0:
-            imported_parts.append("login_data")
-            if ld_info.get("warning"):
-                warnings.append(ld_info["warning"])
+        if "cookies" in wanted_set:
+            step = "cookies"
+            ck_info = _inspect_cookies_db(src_profile, src_root)
+            src_ck = src_profile / "Network" / "Cookies"
+            if _sqlite_bundle_size(src_ck, src_root) == 0:
+                src_ck = src_profile / "Cookies"
+            total = 0
+            if _sqlite_bundle_size(src_ck, src_root) > 0:
+                staged_ck = stage_default / "Network" / "Cookies"
+                total += copy_sqlite_wal_safe(src_ck, staged_ck, source_root=src_root)
+                _verify_staged_sqlite(staged_ck, "cookies/Cookies")
+                swaps.append(("cookies", staged_ck, dst_default / "Network" / "Cookies"))
+                for p in _sqlite_companion_paths(dst_default / "Network" / "Cookies"):
+                    removals.append(("cookies", p))
+                for p in _sqlite_bundle_paths(dst_default / "Cookies"):
+                    removals.append(("cookies", p))
+                # Clear portable/pending cookie caches so Chromium uses the newly imported DB
+                removals.append(("cookies", target_path / cookie_store.CHROMIUM_PORTABLE_FILENAME))
+                removals.append(("cookies", target_path / cookie_store.PENDING_SESSION_FILENAME))
+                imported_parts.append("cookies")
+                if ck_info.get("compatibility") in ("incompatible", "likely_incompatible"):
+                    warnings.append(ck_info["warning"])
+            bytes_by_part["cookies"] = total
+            counts["cookies"] = ck_info["count"]
 
-    if "cookies" in wanted_set:
-        ck_info = _inspect_cookies_db(src_profile, src_root)
-        src_ck = src_profile / "Network" / "Cookies"
-        if _sqlite_bundle_size(src_ck, src_root) == 0:
-            src_ck = src_profile / "Cookies"
-        total = 0
-        if _sqlite_bundle_size(src_ck, src_root) > 0:
-            dst_ck = dst_default / "Network" / "Cookies"
-            total += copy_sqlite_wal_safe(src_ck, dst_ck, source_root=src_root)
-            _remove_sqlite_bundle(dst_default / "Cookies")
-            # Clear portable/pending cookie caches so Chromium uses the newly imported DB
-            (Path(target_user_data_dir) / cookie_store.CHROMIUM_PORTABLE_FILENAME).unlink(missing_ok=True)
-            (Path(target_user_data_dir) / cookie_store.PENDING_SESSION_FILENAME).unlink(missing_ok=True)
-            imported_parts.append("cookies")
-            if ck_info.get("compatibility") in ("incompatible", "likely_incompatible"):
-                warnings.append(ck_info["warning"])
-        bytes_by_part["cookies"] = total
-        counts["cookies"] = ck_info["count"]
+        # Phase 2: Atomic swap into dst_default with automatic rollback on any error.
+        dst_default.mkdir(mode=0o700, parents=True, exist_ok=True)
+        undo: list[tuple[Path, Path | None]] = []
+        rb_seq = 0
+        try:
+            for op_step, staged_src, live_dst in swaps:
+                step = f"commit:{op_step}"
+                if live_dst.exists() or live_dst.is_symlink():
+                    rb_seq += 1
+                    rb_slot = rollback_root / f"rb-{rb_seq:06d}"
+                    _swap_entry(live_dst, rb_slot)
+                    undo.append((live_dst, rb_slot))
+                else:
+                    undo.append((live_dst, None))
+                _swap_entry(staged_src, live_dst)
 
-    return {
-        "source_dir": str(src_profile),
-        "requested_parts": sorted(wanted_set),
-        "imported_parts": imported_parts,
-        "bytes": sum(bytes_by_part.values()),
-        "bytes_by_part": bytes_by_part,
-        "counts": counts,
-        "warnings": warnings,
-    }
+            for rem_step, rem_path in removals:
+                step = f"commit:{rem_step}"
+                if rem_path.exists() or rem_path.is_symlink():
+                    rb_seq += 1
+                    rb_slot = rollback_root / f"rem-{rb_seq:06d}"
+                    _swap_entry(rem_path, rb_slot)
+                    undo.append((rem_path, rb_slot))
+        except Exception as exc:
+            rollback_ok = True
+            for live_dst, rb_slot in reversed(undo):
+                try:
+                    _remove_path_any(live_dst)
+                    if rb_slot is not None and (rb_slot.exists() or rb_slot.is_symlink()):
+                        _swap_entry(rb_slot, live_dst)
+                except OSError:
+                    rollback_ok = False
+            suffix_msg = "已自动回滚保留原环境数据" if rollback_ok else "回滚过程中出现部分异常"
+            raise LocalProfileImportError(
+                step,
+                f"本地目录导入在「{step}」阶段失败（{suffix_msg}）：{exc}",
+                rolled_back=rollback_ok,
+            ) from exc
+
+        return {
+            "source_dir": str(src_profile),
+            "requested_parts": sorted(wanted_set),
+            "imported_parts": imported_parts,
+            "bytes": sum(bytes_by_part.values()),
+            "bytes_by_part": bytes_by_part,
+            "counts": counts,
+            "warnings": warnings,
+        }
+    except (ValueError, LocalProfileImportError):
+        raise
+    except Exception as exc:
+        raise LocalProfileImportError(
+            step,
+            f"本地目录导入在「{step}」准备阶段失败，原环境数据未被修改：{exc}",
+            rolled_back=True,
+        ) from exc
+    finally:
+        shutil.rmtree(stage_root, ignore_errors=True)
+        shutil.rmtree(rollback_root, ignore_errors=True)

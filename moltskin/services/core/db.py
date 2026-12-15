@@ -5,8 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import sqlite3
+import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Iterable
@@ -651,29 +653,221 @@ def session():
         conn.close()
 
 
-def _backup_db_before_migration() -> None:
-    """Create a safe pre-migration SQLite snapshot when an existing DB is opened."""
+PRE_MIGRATE_BACKUP_KEEP = 5
+
+
+class DatabaseCorruptionError(RuntimeError):
+    """Raised when SQLite integrity_check fails on an existing database at startup."""
+
+    def __init__(self, db_path: str, detail: str, healthy_backups: list[str] | None = None):
+        self.db_path = db_path
+        self.detail = detail
+        self.healthy_backups = list(healthy_backups or [])
+        if self.healthy_backups:
+            msg = (
+                f"检测到数据库损坏（{db_path}）：{detail}。"
+                f"已阻止覆盖历史备份。可从最近完好备份恢复：{self.healthy_backups[0]}"
+                f"（共 {len(self.healthy_backups)} 份完好备份）"
+            )
+        else:
+            msg = (
+                f"检测到数据库损坏（{db_path}）：{detail}。"
+                "当前未找到可用的自动预迁移备份，请通过「备份与恢复」从最近归档恢复。"
+            )
+        super().__init__(msg)
+
+
+def _file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def check_db_integrity(db_path: str | Path, *, quick: bool = True) -> tuple[bool, str]:
+    """Run SQLite ``PRAGMA quick_check`` / ``integrity_check`` without mutating the file."""
+    target = Path(db_path)
+    if not target.is_file() or target.stat().st_size == 0:
+        return True, "empty"
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = sqlite3.connect(str(target), timeout=5)
+        conn.execute("PRAGMA query_only=ON")
+        pragma = "PRAGMA quick_check(1)" if quick else "PRAGMA integrity_check(1)"
+        rows = conn.execute(pragma).fetchall()
+        if len(rows) == 1 and str(rows[0][0]).strip().lower() == "ok":
+            return True, "ok"
+        detail = "; ".join(str(r[0]) for r in rows if r) or "integrity check failed"
+        return False, detail
+    except (sqlite3.DatabaseError, OSError) as exc:
+        return False, str(exc)
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+
+
+def list_pre_migrate_backups(
+    db_path: str | Path | None = None,
+    *,
+    verify: bool = False,
+) -> list[dict[str, Any]]:
+    """List rotating timestamped pre-migration backups (plus legacy single .bak), newest first."""
+    target = Path(db_path) if db_path is not None else config.DB_PATH
+    parent = target.parent
+    if not parent.is_dir():
+        return []
+    candidates: list[Path] = []
+    for p in parent.glob(f"{target.name}.pre-migrate.*.bak"):
+        if p.is_file() and not p.is_symlink():
+            candidates.append(p)
+    legacy = parent / f"{target.name}.pre-migrate.bak"
+    if legacy.is_file() and not legacy.is_symlink():
+        candidates.append(legacy)
+
+    def _sort_key(p: Path) -> tuple[int, str]:
+        try:
+            st = p.stat()
+            return (st.st_mtime_ns, p.name)
+        except OSError:
+            return (0, p.name)
+
+    candidates.sort(key=_sort_key, reverse=True)
+    out: list[dict[str, Any]] = []
+    for p in candidates:
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        item: dict[str, Any] = {
+            "path": str(p),
+            "name": p.name,
+            "size": st.st_size,
+            "mtime": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(timespec="seconds"),
+        }
+        if verify:
+            ok, detail = check_db_integrity(p, quick=True)
+            item["healthy"] = ok
+            item["detail"] = detail
+        out.append(item)
+    return out
+
+
+def db_health_status(db_path: str | Path | None = None) -> dict[str, Any]:
+    """Non-destructive diagnostic snapshot of main SQLite DB health and available healthy backups."""
+    target = Path(db_path) if db_path is not None else config.DB_PATH
+    exists = target.is_file()
+    size = target.stat().st_size if exists else 0
+    ok, detail = check_db_integrity(target, quick=True)
+    backups = list_pre_migrate_backups(target, verify=True)
+    healthy = [b for b in backups if b.get("healthy")]
+    return {
+        "ok": ok,
+        "detail": detail,
+        "db_path": str(target),
+        "exists": exists,
+        "size": size,
+        "backups": backups,
+        "healthy_backup_count": len(healthy),
+        "recommended_backup": healthy[0]["path"] if healthy else None,
+    }
+
+
+def _backup_db_before_migration(*, keep: int = PRE_MIGRATE_BACKUP_KEEP) -> Path | None:
+    """Verify DB integrity first, then create a rotating timestamped pre-migration SQLite snapshot.
+
+    Never overwrites existing backups when the live DB is corrupted.
+    """
     db_path = config.DB_PATH
     if not db_path.is_file() or db_path.stat().st_size == 0:
-        return
-    bak_path = db_path.with_name(db_path.name + ".pre-migrate.bak")
-    tmp_path = db_path.with_name(db_path.name + ".pre-migrate.tmp")
+        return None
+
+    ok, detail = check_db_integrity(db_path, quick=True)
+    if not ok:
+        healthy = [b["path"] for b in list_pre_migrate_backups(db_path, verify=True) if b.get("healthy")]
+        raise DatabaseCorruptionError(str(db_path), detail, healthy)
+
+    tmp_path = db_path.with_name(f"{db_path.name}.pre-migrate.{uuid.uuid4().hex[:8]}.tmp")
     try:
-        src = sqlite3.connect(db_path, timeout=5)
+        src = sqlite3.connect(str(db_path), timeout=5)
         try:
-            dst = sqlite3.connect(tmp_path)
+            dst = sqlite3.connect(str(tmp_path))
             try:
                 src.backup(dst)
             finally:
                 dst.close()
         finally:
             src.close()
+
+        snap_ok, snap_detail = check_db_integrity(tmp_path, quick=True)
+        if not snap_ok:
+            raise sqlite3.DatabaseError(f"snapshot integrity failed: {snap_detail}")
+
+        # Avoid rotating out older distinct restore points when the DB content hasn't changed.
+        existing_rotated = sorted(
+            (p for p in db_path.parent.glob(f"{db_path.name}.pre-migrate.*.bak") if p.is_file() and not p.is_symlink()),
+            key=lambda p: (p.stat().st_mtime_ns, p.name),
+            reverse=True,
+        )
+        if existing_rotated:
+            newest = existing_rotated[0]
+            try:
+                if newest.stat().st_size == tmp_path.stat().st_size and _file_sha256(newest) == _file_sha256(tmp_path):
+                    tmp_path.unlink(missing_ok=True)
+                    return newest
+            except OSError:
+                pass
+
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
+        bak_path = db_path.with_name(f"{db_path.name}.pre-migrate.{stamp}.bak")
+        seq = 1
+        while bak_path.exists():
+            bak_path = db_path.with_name(f"{db_path.name}.pre-migrate.{stamp}-{seq:02d}.bak")
+            seq += 1
+
+        try:
+            os.chmod(tmp_path, 0o600)
+        except OSError:
+            pass
         tmp_path.replace(bak_path)
-    except OSError:
+
+        # Keep legacy single-file pointer synced atomically from the verified healthy backup.
+        legacy_bak = db_path.with_name(db_path.name + ".pre-migrate.bak")
+        legacy_tmp = db_path.with_name(f"{db_path.name}.pre-migrate.legacy-{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            legacy_tmp.write_bytes(bak_path.read_bytes())
+            try:
+                os.chmod(legacy_tmp, 0o600)
+            except OSError:
+                pass
+            legacy_tmp.replace(legacy_bak)
+        except OSError:
+            try:
+                legacy_tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+        # Prune oldest rotated backups beyond retention limit.
+        all_rotated = sorted(
+            (p for p in db_path.parent.glob(f"{db_path.name}.pre-migrate.*.bak") if p.is_file() and not p.is_symlink()),
+            key=lambda p: (p.stat().st_mtime_ns, p.name),
+            reverse=True,
+        )
+        for stale in all_rotated[max(1, keep):]:
+            try:
+                stale.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return bak_path
+    except (OSError, sqlite3.Error):
         try:
             tmp_path.unlink(missing_ok=True)
         except OSError:
             pass
+        return None
 
 
 def init_db() -> None:

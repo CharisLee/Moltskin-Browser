@@ -1027,3 +1027,91 @@ def test_calendar_multi_window_fanout_and_overdue_guard(api, monkeypatch):
         row = conn.execute("SELECT status, result_summary FROM ops_calendar_tasks WHERE id=?", (stale["id"],)).fetchone()
     assert row["status"] == "failed"
     assert "错过预定发布时间" in row["result_summary"]
+
+
+def test_foreground_window_and_manual_tab_navigation_prevent_idle_hibernation(api, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    p_fg = api.post("/api/v1/profiles", json={"name": "Foreground-Manual"}).json()["data"]
+    p_nav = api.post("/api/v1/profiles", json={"name": "TabNav-Manual"}).json()["data"]
+    p_idle = api.post("/api/v1/profiles", json={"name": "Truly-Idle"}).json()["data"]
+
+    old_iso = (datetime.now(timezone.utc) - timedelta(minutes=35)).isoformat(timespec="seconds")
+    with db.session() as conn:
+        for sid, prof, os_pid in (
+            ("ss_fg", p_fg, 424201),
+            ("ss_nav", p_nav, 424202),
+            ("ss_idle", p_idle, 424203),
+        ):
+            conn.execute(
+                "INSERT INTO sessions(id, profile_id, pid, state, started_at) VALUES (?, ?, ?, 'running', ?)",
+                (sid, prof["id"], os_pid, old_iso),
+            )
+            conn.execute(
+                "UPDATE profiles SET status='running', last_session_id=? WHERE id=?",
+                (sid, prof["id"]),
+            )
+    db.set_setting("memory_governor_enabled", True)
+    db.set_setting("idle_hibernate_minutes", 20)
+
+    # 1) Baseline tick: p_nav is only 10 min idle so tick records its initial tab state without hibernating
+    now_ts = time.time()
+    with memory_governor._lock:
+        memory_governor._last_activity[p_fg["id"]] = now_ts - 2100
+        memory_governor._last_activity[p_nav["id"]] = now_ts - 600
+        memory_governor._last_activity[p_idle["id"]] = now_ts - 600
+        memory_governor._last_tab_signatures.clear()
+
+    nav_url = {"url": "https://shop.example/items", "title": "Items"}
+
+    def fake_list_pages(profile_dir, timeout=1.8):
+        name = profile_dir.name
+        if name == p_nav["id"]:
+            return [dict(nav_url)]
+        return [{"url": "https://idle.example/", "title": "Idle"}]
+
+    def fake_stop(session_id, **kwargs):
+        with db.session() as conn:
+            conn.execute("UPDATE sessions SET state='stopped' WHERE id=?", (session_id,))
+            conn.execute("UPDATE profiles SET status='ready' WHERE last_session_id=?", (session_id,))
+        return {"id": session_id, "state": "stopped"}
+
+    monkeypatch.setattr(memory_governor, "_frontmost_os_pid", lambda: 424201)
+    monkeypatch.setattr(memory_governor.cdp, "list_pages", fake_list_pages)
+    monkeypatch.setattr(launcher, "stop", fake_stop)
+    monkeypatch.setattr(social_ops, "tick_due_timeslice_tasks", lambda: 0)
+
+    res1 = memory_governor.tick_once()
+    assert res1["idle_hibernated"] == []
+    # Foreground window was both protected and refreshed
+    assert memory_governor.idle_seconds_for(p_fg["id"], old_iso) < 10.0
+    status1 = memory_governor.pool_status()
+    fg_entry = next(w for w in status1["resident_windows"] if w["profile_id"] == p_fg["id"])
+    assert fg_entry["protected_reason"] == "前台使用中"
+    with pytest.raises(launcher.LaunchError) as prot_exc:
+        memory_governor.hibernate_profile(p_fg["id"], reason="idle_timeout", force=False)
+    assert prot_exc.value.code == "WINDOW_PROTECTED"
+    assert "前台使用中" in prot_exc.value.message
+
+    # 2) Advance all three past 20 min idle; user manually navigates in p_nav while p_fg stays foreground
+    with memory_governor._lock:
+        memory_governor._last_activity[p_fg["id"]] = time.time() - 2100
+        memory_governor._last_activity[p_nav["id"]] = time.time() - 2100
+        memory_governor._last_activity[p_idle["id"]] = time.time() - 2100
+    nav_url["url"] = "https://shop.example/checkout"
+    nav_url["title"] = "Checkout"
+
+    res2 = memory_governor.tick_once()
+    assert res2["idle_hibernated"] == [p_idle["id"]]
+    assert memory_governor.idle_seconds_for(p_nav["id"], old_iso) < 10.0
+    assert memory_governor.idle_seconds_for(p_fg["id"], old_iso) < 10.0
+
+    # Auto-hibernation recorded a notification event for the control panel
+    events = memory_governor.pool_status()["recent_events"]
+    assert any(
+        ev["profile_id"] == p_idle["id"]
+        and ev["profile_name"] == "Truly-Idle"
+        and ev["reason"] == "idle_timeout"
+        and ev["tabs_saved"] == 1
+        for ev in events
+    )

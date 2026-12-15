@@ -5284,7 +5284,10 @@
     "随机 · 整套真机自洽抽取（匹配本机系统）": "Losowo · Spójny zestaw prawdziwego urządzenia (OS hosta)",
     "随机 · 整套 macOS 真机画像": "Losowo · Spójny profil macOS",
     "随机 · 整套 Windows 真机画像": "Losowo · Spójny profil Windows",
-    "随机模式下，新建、批量创建与表格导入会自动整套无放回抽取平台版本、显卡、核数、内存、屏幕与窗口尺寸，同时保持下方的字体受限、噪声、WebRTC、UA 留空与按 IP 语言时区固定配方不变。": "W trybie losowym pojedyncze tworzenie, tworzenie zbiorcze i import tabel automatycznie losują bez zwracania spójny zestaw sprzętowy (wersja OS, GPU, rdzenie, pamięć, ekran i okno), zachowując stałe ustawienia poniżej (ograniczone czcionki, szum, WebRTC, pusty UA oraz język/strefę z IP)."
+    "随机模式下，新建、批量创建与表格导入会自动整套无放回抽取平台版本、显卡、核数、内存、屏幕与窗口尺寸，同时保持下方的字体受限、噪声、WebRTC、UA 留空与按 IP 语言时区固定配方不变。": "W trybie losowym pojedyncze tworzenie, tworzenie zbiorcze i import tabel automatycznie losują bez zwracania spójny zestaw sprzętowy (wersja OS, GPU, rdzenie, pamięć, ekran i okno), zachowując stałe ustawienia poniżej (ograniczone czcionki, szum, WebRTC, pusty UA oraz język/strefę z IP).",
+    "忽略运行锁强制导入（不推荐）": "Wymuś import mimo aktywnej blokady (niezalecane)",
+    "源浏览器尚未关闭时强制拷贝可能导致 LevelDB / SQLite 写入不完整；强烈建议先关闭原窗口": "Kopiowanie przy otwartej przeglądarce źródłowej może spowodować niepełne dane LevelDB / SQLite; zdecydowanie zaleca się najpierw zamknąć okno źródłowe.",
+    "前台使用中": "Aktywne na pierwszym planie"
   },
   "tpl": [
     [
