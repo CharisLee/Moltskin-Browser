@@ -541,7 +541,7 @@
     if ($("tiBatchLocalDetails")) { $("tiBatchLocalDetails").hidden = true; $("tiBatchLocalDetails").open = false; }
     if ($("tiBatchLocalExportBtn")) $("tiBatchLocalExportBtn").hidden = true;
     if (barEl) barEl.style.width = "0%";
-    if (statusEl) statusEl.textContent = "正在扫描 AdsPower 本地缓存总目录并匹配刚导入的环境…";
+    if (statusEl) statusEl.textContent = "正在扫描本地浏览器缓存总目录并匹配刚导入的环境…";
     _tiBatchStop = false;
     const targetIds = [
       ...((commitRes.created_profiles || []).map((p) => p.id)),
@@ -565,8 +565,9 @@
         body: JSON.stringify({ root_dir: rootDir, profile_ids: targetIds }),
       });
       const allMatched = scan.matched || [];
-      const skippedDone = allMatched.filter((m) => m.already_imported).length;
-      const matched = allMatched.filter((m) => !m.target_running && !m.already_imported);
+      const isCovered = (m) => parts.every((p) => (m.last_imported_parts || []).includes(p));
+      const skippedDone = allMatched.filter((m) => isCovered(m)).length;
+      const matched = allMatched.filter((m) => !m.target_running && !isCovered(m));
       const s = scan.summary || {};
       if (!matched.length) {
         if (barEl) barEl.style.width = "100%";
@@ -739,7 +740,7 @@
       try {
         const res = await api("/system/pick-directory", {
           method: "POST",
-          body: JSON.stringify({ prompt: "选择 AdsPower / Chromium 缓存总目录（如 cache）" }),
+          body: JSON.stringify({ prompt: "选择本地浏览器缓存总目录（如 cache、browser_profiles 或 cwd_global/source/cache）" }),
         });
         if (res && res.path && $("tiLocalRootDir")) {
           $("tiLocalRootDir").value = res.path;

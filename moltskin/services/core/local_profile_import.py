@@ -138,14 +138,21 @@ def resolve_chromium_profile_dir(raw_path: str) -> tuple[Path, Path]:
         parent = root.parent if (root.parent / "Local State").is_file() else root
         return parent, root
 
-    # Some AdsPower caches nest one level under user_data / cache_dir
+    # Some browsers (e.g. Dolphin Anty) nest the Chromium user_data_dir under `data_dir/`
     for sub_name in ("Default", "Profile 1"):
         sub = root / sub_name
         if sub.is_dir() and not sub.is_symlink() and _has_profile_markers(sub):
             return root, sub
+    data_sub = root / "data_dir"
+    if data_sub.is_dir() and not data_sub.is_symlink():
+        dd = data_sub / "Default"
+        if dd.is_dir() and not dd.is_symlink() and _has_profile_markers(dd):
+            return data_sub, dd
+        if _has_profile_markers(data_sub):
+            return data_sub, data_sub
 
     raise ValueError(
-        "该目录不是有效的 Chromium / AdsPower 浏览器配置目录（未找到 Default/、Local Storage、Bookmarks 或 History）"
+        "该目录不是有效的 Chromium 浏览器配置目录（未找到 Default/、Local Storage、Bookmarks 或 History）"
     )
 
 
@@ -959,6 +966,84 @@ def _is_firefox_profile_dir(path: Path) -> bool:
     return False
 
 
+# Declarative multi-browser source profile table (core scan/import stays 100% generic Chromium).
+# Each entry only specifies candidate cache subpaths, optional inner wrapper dir (e.g. Dolphin `data_dir`),
+# and whether underscore-prefix matching (e.g. AdsPower `k100c34j_h14usit`) defaults to enabled.
+BATCH_SOURCE_PROFILES: tuple[dict[str, Any], ...] = (
+    {
+        "id": "adspower",
+        "label": "AdsPower",
+        "path_tokens": ("adspower", "cwd_global"),
+        "candidate_rels": (("cwd_global", "source", "cache"), ("source", "cache"), ("cwd_global", "cache"), ("cache",)),
+        "inner_dirs": (),
+        "default_prefix_match": True,
+    },
+    {
+        "id": "dolphin_anty",
+        "label": "Dolphin Anty",
+        "path_tokens": ("dolphin_anty", "dolphin-anty"),
+        "candidate_rels": (("browser_profiles",),),
+        "inner_dirs": ("data_dir",),
+        "default_prefix_match": False,
+    },
+    {
+        "id": "bitbrowser",
+        "label": "BitBrowser",
+        "path_tokens": ("bitbrowser",),
+        "candidate_rels": (("cache",), ("browser_profiles",)),
+        "inner_dirs": (),
+        "default_prefix_match": False,
+    },
+    {
+        "id": "chromium",
+        "label": "Chromium / Chrome / Edge",
+        "path_tokens": (),
+        "candidate_rels": (("cache",),),
+        "inner_dirs": (),
+        "default_prefix_match": False,
+    },
+)
+
+_BATCH_INNER_WRAPPERS: tuple[str, ...] = tuple(
+    dict.fromkeys(w for prof in BATCH_SOURCE_PROFILES for w in prof["inner_dirs"])
+)
+_BATCH_ROOT_CANDIDATE_RELS: tuple[tuple[str, ...], ...] = (
+    (),
+    ("cache",),
+    ("source", "cache"),
+    ("cwd_global", "cache"),
+    ("cwd_global", "source", "cache"),
+    ("browser_profiles",),
+)
+_IGNORED_PREFIX_SUFFIXES = frozenset({"backup", "bak", "old", "copy", "tmp", "temp", "trash", "orig"})
+
+
+def _detect_source_hint(path: Path) -> str:
+    low = str(path).lower()
+    for prof in BATCH_SOURCE_PROFILES:
+        if any(tok in low for tok in prof["path_tokens"]):
+            return str(prof["id"])
+    return "generic"
+
+
+def _resolve_child_chromium_pair(child: Path) -> tuple[Path, Path] | None:
+    default_sub = child / "Default"
+    if default_sub.is_dir() and not default_sub.is_symlink() and _has_profile_markers(default_sub):
+        return (child, default_sub)
+    if _has_profile_markers(child):
+        return (child, child)
+    for wrapper in _BATCH_INNER_WRAPPERS:
+        inner = child / wrapper
+        if inner.is_symlink() or not inner.is_dir():
+            continue
+        inner_def = inner / "Default"
+        if inner_def.is_dir() and not inner_def.is_symlink() and _has_profile_markers(inner_def):
+            return (inner, inner_def)
+        if _has_profile_markers(inner):
+            return (inner, inner)
+    return None
+
+
 def _list_direct_profile_subdirs(root: Path) -> list[tuple[str, Path, Path]]:
     found: list[tuple[str, Path, Path]] = []
     try:
@@ -968,16 +1053,14 @@ def _list_direct_profile_subdirs(root: Path) -> list[tuple[str, Path, Path]]:
     for child in children:
         if child.name.startswith(".") or child.is_symlink() or not child.is_dir():
             continue
-        default_sub = child / "Default"
-        if default_sub.is_dir() and not default_sub.is_symlink() and _has_profile_markers(default_sub):
-            found.append((child.name, child, default_sub))
-        elif _has_profile_markers(child):
-            found.append((child.name, child, child))
+        pair = _resolve_child_chromium_pair(child)
+        if pair is not None:
+            found.append((child.name, pair[0], pair[1]))
     return found
 
 
 def _list_unsupported_firefox_subdirs(root: Path) -> list[dict[str, Any]]:
-    """Return FlowerBrowser / Firefox (Gecko) child directories that lack Chromium markers."""
+    """Return Firefox / Gecko child directories (e.g. AdsPower FlowerBrowser) that lack Chromium markers."""
     found: list[dict[str, Any]] = []
     try:
         children = sorted(root.iterdir(), key=lambda p: p.name.lower())
@@ -986,8 +1069,7 @@ def _list_unsupported_firefox_subdirs(root: Path) -> list[dict[str, Any]]:
     for child in children:
         if child.name.startswith(".") or child.is_symlink() or not child.is_dir():
             continue
-        default_sub = child / "Default"
-        if (default_sub.is_dir() and not default_sub.is_symlink() and _has_profile_markers(default_sub)) or _has_profile_markers(child):
+        if _resolve_child_chromium_pair(child) is not None:
             continue
         if _is_firefox_profile_dir(child):
             prefix = child.name.split("_", 1)[0].strip() if "_" in child.name else child.name.strip()
@@ -996,27 +1078,17 @@ def _list_unsupported_firefox_subdirs(root: Path) -> list[dict[str, Any]]:
                 "source_dir": str(child),
                 "prefix": prefix,
                 "is_flower": child.name.lower().endswith("_flower"),
-                "engine": "flowerbrowser",
-                "reason": "检测到 FlowerBrowser / Firefox（Gecko）内核目录，Moltskin 当前仅支持 Chromium 159，无法直接拷贝 Gecko 存储；请通过 TXT/CSV 导出迁移 Cookie 与书签。",
+                "engine": "gecko",
+                "reason": "检测到 Firefox / Gecko 内核目录（如 AdsPower FlowerBrowser），Moltskin 当前仅支持 Chromium 159，无法直接拷贝 Gecko 存储；请通过 TXT/CSV 导出迁移 Cookie 与书签。",
             })
     return found
 
 
-_BATCH_ROOT_CANDIDATE_RELS = (
-    (),
-    ("cache",),
-    ("source", "cache"),
-    ("cwd_global", "cache"),
-    ("cwd_global", "source", "cache"),
-)
-
-
 def resolve_local_profile_batch_root(raw_path: str) -> tuple[Path, list[tuple[str, Path, Path]]]:
-    """Resolve an AdsPower / Chromium parent directory into ``(root, [(folder_name, udd, profile_sub), ...])``.
+    """Resolve a Chromium / anti-detect browser parent directory into ``(root, [(folder_name, udd, profile_sub), ...])``.
 
-    Checks direct child folders first; if none are Chromium profiles, also inspects
-    ``cache``, ``source/cache``, ``cwd_global/cache``, and ``cwd_global/source/cache``
-    so users can select the top-level AdsPower folder directly (Issue #36).
+    Always checks direct child folders first; only if none are Chromium profiles does it
+    probe candidate cache subpaths declared in ``_BATCH_ROOT_CANDIDATE_RELS``.
     """
     text = (raw_path or "").strip()
     if not text:
@@ -1043,7 +1115,7 @@ def resolve_local_profile_batch_root(raw_path: str) -> tuple[Path, list[tuple[st
         return firefox_only_root, []
 
     raise ValueError(
-        "未在该目录下找到包含浏览器配置的子文件夹（请指向 AdsPower 的 cwd_global/source/cache 总目录，或包含各环境子目录的上级文件夹）。"
+        "未在该目录下找到包含浏览器配置的子文件夹（请指向包含各环境子目录的缓存文件夹，如 cache、browser_profiles 或 cwd_global/source/cache）。"
     )
 
 
@@ -1071,6 +1143,7 @@ def scan_local_profile_batch(
     *,
     profile_ids: set[str] | None = None,
     imported_map: dict[str, dict[str, Any]] | None = None,
+    allow_prefix_match: bool | None = None,
 ) -> dict[str, Any]:
     """Match child profile folders under ``raw_root`` strictly & unambiguously to existing Moltskin profiles.
 
@@ -1079,11 +1152,19 @@ def scan_local_profile_batch(
       1. exact ``name``
       2. exact ``id``
       3. first-underscore prefix (e.g. ``k100c34j_h14usit`` -> ``k100c34j``) against ``external_id``
+         (enabled when ``allow_prefix_match=True``, or automatically when ``allow_prefix_match=None``
+         and the resolved root matches a source profile with ``default_prefix_match=True``, e.g. AdsPower)
 
     If multiple Chromium folders tie at the best tier for the same profile, all of them
     are marked ambiguous and skipped to prevent cross-account mix-ups.
     """
     resolved_root, entries = resolve_local_profile_batch_root(raw_root)
+    source_hint = _detect_source_hint(resolved_root)
+    if allow_prefix_match is None:
+        prof_meta = next((p for p in BATCH_SOURCE_PROFILES if p["id"] == source_hint), None)
+        prefix_enabled = bool(prof_meta["default_prefix_match"]) if prof_meta else False
+    else:
+        prefix_enabled = bool(allow_prefix_match)
     unsupported_dirs = _list_unsupported_firefox_subdirs(resolved_root)
     history = imported_map or {}
     by_ext: dict[str, list[dict[str, Any]]] = {}
@@ -1111,7 +1192,12 @@ def scan_local_profile_batch(
 
     for folder_name, udd_root, prof_sub in entries:
         key = folder_name.strip().lower()
-        prefix = key.split("_", 1)[0].strip() if "_" in key else ""
+        prefix = ""
+        suffix = ""
+        if "_" in key:
+            prefix, suffix = key.split("_", 1)
+            prefix = prefix.strip()
+            suffix = suffix.strip()
         chosen: dict[str, Any] | None = None
         match_by = ""
         tier = 99
@@ -1122,7 +1208,7 @@ def scan_local_profile_batch(
             (1, "name", key, by_name),
             (2, "id", key, by_id),
         ]
-        if prefix and prefix != key:
+        if prefix_enabled and prefix and prefix != key and suffix not in _IGNORED_PREFIX_SUFFIXES:
             tiers.append((3, "external_id_prefix", prefix, by_ext))
         for t_rank, label, lookup, index in tiers:
             hits = index.get(lookup)
@@ -1191,7 +1277,7 @@ def scan_local_profile_batch(
             "folder_name": folder_name,
             "source_dir": str(udd_root),
             "match_by": match_by,
-            "is_flower": folder_name.lower().endswith("_flower"),
+            "is_flower": source_hint == "adspower" and folder_name.lower().endswith("_flower"),
             "available_parts": avail,
             "source_running": source_running,
             "target_running": target_running,
@@ -1206,6 +1292,8 @@ def scan_local_profile_batch(
 
     return {
         "root_dir": str(resolved_root),
+        "source_hint": source_hint,
+        "prefix_match_enabled": prefix_enabled,
         "matched": matched,
         "unmatched_dirs": unmatched_dirs,
         "ambiguous": ambiguous,
@@ -1265,7 +1353,11 @@ def _try_offline_decrypt_password(
     host_platform: str,
     encrypted_key_prefix: str,
 ) -> tuple[str | None, str]:
-    """Attempt offline decryption using only plaintext or standard Chromium ``peanuts`` mock keychain."""
+    """Attempt offline decryption using only cryptographically verified Chromium ``peanuts`` mock keychain.
+
+    Unprefixed blobs (neither ``v10``, ``v11``, nor ``v20``) are classified as ``unrecognized_format``
+    instead of assumed plaintext so proprietary Base64/hex ciphertexts are never imported into the Vault.
+    """
     if not blob:
         return ("", "none")
     if blob.startswith(b"v20"):
@@ -1285,13 +1377,7 @@ def _try_offline_decrypt_password(
             if plain is not None:
                 return (plain, kind)
         return (None, "keychain_v10" if host_platform == "macos" else "unknown_v10")
-    try:
-        text = blob.decode("utf-8")
-        if any(ord(ch) < 32 and ch != "\t" for ch in text):
-            return (None, "unknown")
-        return (text, "plaintext")
-    except UnicodeDecodeError:
-        return (None, "unknown")
+    return (None, "unrecognized_format")
 
 
 def _iter_profile_login_rows(udd_root: Path, prof_sub: Path) -> list[tuple[str, str, bytes]]:
@@ -1436,7 +1522,7 @@ def import_local_login_data_batch_to_vault(
     *,
     host_platform: str | None = None,
 ) -> dict[str, Any]:
-    """Import offline-decryptable (plaintext or standard Chromium ``peanuts`` mock keychain) logins into Vault."""
+    """Import offline-decryptable (verified Chromium ``peanuts`` mock keychain v10) logins into Vault."""
     from . import vault
 
     plat = host_platform or (

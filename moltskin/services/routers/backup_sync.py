@@ -163,6 +163,8 @@ def scan_local_profile_batch_route(payload: dict[str, Any]):
         if isinstance(raw_ids, list)
         else None
     )
+    raw_ap = payload.get("allow_prefix_match")
+    allow_prefix_match = raw_ap if isinstance(raw_ap, bool) else None
     with db.session() as conn:
         rows = conn.execute(
             "SELECT id, name, external_id, user_data_dir, status FROM profiles"
@@ -171,7 +173,11 @@ def scan_local_profile_batch_route(payload: dict[str, Any]):
     profiles = [dict(r) for r in rows]
     try:
         result = local_profile_import.scan_local_profile_batch(
-            root_dir, profiles, profile_ids=profile_ids, imported_map=imported_map
+            root_dir,
+            profiles,
+            profile_ids=profile_ids,
+            imported_map=imported_map,
+            allow_prefix_match=allow_prefix_match,
         )
     except ValueError as exc:
         raise HTTPException(422, detail={"code": "INVALID_LOCAL_PROFILE_DIR", "message": str(exc)}) from exc
@@ -295,7 +301,7 @@ def scan_local_passwords_batch_route(payload: dict[str, Any]):
 
 @router.post("/api/v1/import-local-dir/passwords/import")
 def import_local_passwords_batch_route(payload: dict[str, Any]):
-    """将可离线解密（明文或标准 Chromium peanuts mock keychain）的密码批量去重导入密码保险箱（Issue #36）。"""
+    """将可离线解密（标准 Chromium peanuts mock keychain v10）的密码批量去重导入密码保险箱（Issue #36）。"""
     items = _validate_batch_items(payload)
     if not items:
         return {"data": {"created": 0, "updated": 0, "skipped": 0, "undecryptable_skipped": 0, "profiles_imported": 0, "failed": []}}

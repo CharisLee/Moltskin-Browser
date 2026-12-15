@@ -1690,6 +1690,8 @@ let _bldPwdData = null;
 let _bldExtData = null;
 let _bldBusy = false;
 let _bldStopFlag = false;
+let _bldPwdStopFlag = false;
+let _bldPrefixTouched = false;
 
 function _bldSelectedParts() {
   const out = [];
@@ -1707,12 +1709,27 @@ function _bldUpdateRunBtn() {
   btn.textContent = _bldBusy ? "正在导入…" : (checked ? `开始批量导入 (${checked})` : "开始批量导入");
 }
 
+function _bldIsCoveredByHistory(m, parts) {
+  if (!m || !Array.isArray(parts) || !parts.length) return false;
+  const done = Array.isArray(m.last_imported_parts) ? m.last_imported_parts : [];
+  return parts.every((p) => done.includes(p));
+}
+
 function _bldApplySkipImportedChecks() {
   const skip = Boolean($("bldSkipImported")?.checked);
+  const parts = _bldSelectedParts();
   document.querySelectorAll(".bld-row-check").forEach((cb) => {
     const m = _bldMatched[Number(cb.dataset.idx)];
     if (!m || m.target_running) return;
-    cb.checked = !(skip && m.already_imported);
+    const covered = _bldIsCoveredByHistory(m, parts);
+    cb.checked = !(skip && covered);
+    const cell = document.querySelector(`[data-bld-status="${CSS.escape(m.profile_id)}"]`);
+    if (cell && cell.textContent !== "导入中…" && cell.textContent !== "失败") {
+      if (m.source_running) { cell.textContent = "源目录运行中"; cell.style.color = "#d97706"; }
+      else if (covered) { cell.textContent = "已导入（跳过）"; cell.style.color = "#64748b"; }
+      else if (m.already_imported) { cell.textContent = "可补录（缺项）"; cell.style.color = "#2563eb"; }
+      else { cell.textContent = "可导入"; cell.style.color = "#16a34a"; }
+    }
   });
   if ($("bldSelectAll")) {
     const enabled = [...document.querySelectorAll(".bld-row-check:not(:disabled)")];
@@ -1777,10 +1794,13 @@ window.openBatchLocalDirModal = function openBatchLocalDirModal(initialRoot = ""
   _bldExtData = null;
   _bldBusy = false;
   _bldStopFlag = false;
+  _bldPwdStopFlag = false;
+  _bldPrefixTouched = false;
   if ($("bldRootPath")) $("bldRootPath").value = initialRoot || "";
   if ($("bldPartStorage")) $("bldPartStorage").checked = true;
   if ($("bldPartBookmarks")) $("bldPartBookmarks").checked = true;
   if ($("bldPartHistory")) $("bldPartHistory").checked = true;
+  if ($("bldAllowPrefix")) $("bldAllowPrefix").checked = false;
   if ($("bldSkipImported")) $("bldSkipImported").checked = true;
   if ($("bldForceRunning")) $("bldForceRunning").checked = false;
   if ($("bldPreviewWrap")) $("bldPreviewWrap").hidden = true;
@@ -1805,11 +1825,18 @@ async function _scanBatchLocalDir() {
   const btn = $("bldScanBtn");
   if (btn) btn.disabled = true;
   try {
+    const reqBody = { root_dir: raw };
+    if (_bldPrefixTouched && $("bldAllowPrefix")) {
+      reqBody.allow_prefix_match = Boolean($("bldAllowPrefix").checked);
+    }
     const data = await api("/import-local-dir/batch-scan", {
       method: "POST",
-      body: JSON.stringify({ root_dir: raw }),
+      body: JSON.stringify(reqBody),
     });
     _bldScanData = data;
+    if (!_bldPrefixTouched && $("bldAllowPrefix") && typeof data.prefix_match_enabled === "boolean") {
+      $("bldAllowPrefix").checked = data.prefix_match_enabled;
+    }
     _bldLastErrors = [];
     _bldPwdData = null;
     _bldExtData = null;
@@ -1836,13 +1863,15 @@ async function _scanBatchLocalDir() {
     const skipImported = Boolean($("bldSkipImported")?.checked);
     const rowsHtml = _bldMatched.map((m, idx) => {
       const safeAvail = (m.available_parts || []).filter((p) => partLabels[p]).map((p) => partLabels[p]).join(" / ") || "无安全项";
-      const matchTxt = (matchLabels[m.match_by] || m.match_by) + (m.is_flower ? " (Flower)" : "");
+      const matchTxt = (matchLabels[m.match_by] || m.match_by) + (m.is_flower && data.source_hint === "adspower" ? " (Flower)" : "");
+      const covered = _bldIsCoveredByHistory(m, _bldSelectedParts());
       let stText = "可导入";
       let stStyle = "color:#16a34a";
       if (m.target_running) { stText = "目标运行中"; stStyle = "color:#d97706"; }
       else if (m.source_running) { stText = "源目录运行中"; stStyle = "color:#d97706"; }
-      else if (m.already_imported) { stText = "已导入（跳过）"; stStyle = "color:#64748b"; }
-      const checked = !m.target_running && !(skipImported && m.already_imported);
+      else if (covered) { stText = "已导入（跳过）"; stStyle = "color:#64748b"; }
+      else if (m.already_imported) { stText = "可补录（缺项）"; stStyle = "color:#2563eb"; }
+      const checked = !m.target_running && !(skipImported && covered);
       return `<tr>
         <td style="text-align:center"><input type="checkbox" class="bld-row-check" data-idx="${idx}" ${m.target_running ? "disabled" : (checked ? "checked" : "")}></td>
         <td class="mono" style="font-size:12px">${esc(m.folder_name)}</td>
@@ -1884,7 +1913,11 @@ async function _runBatchSelected(selected) {
       shouldStop: () => _bldStopFlag,
       onItemStatus: (it, st, reason) => {
         _bldSetRowStatus(it.profile_id, st, reason);
-        if (st === "done") it.already_imported = true;
+        if (st === "done") {
+          const merged = new Set([...(it.last_imported_parts || []), ...parts]);
+          it.last_imported_parts = [...merged];
+          it.already_imported = merged.size > 0;
+        }
       },
       onProgress: ({ done, total, current, succeeded, failed }) => {
         const pct = total ? Math.round((done * 100) / total) : 100;
@@ -1912,7 +1945,7 @@ $("bldPickBtn")?.addEventListener("click", async () => {
   try {
     const res = await api("/system/pick-directory", {
       method: "POST",
-      body: JSON.stringify({ prompt: "选择 AdsPower / Chromium 缓存总目录（如 cwd_global/source/cache）" }),
+      body: JSON.stringify({ prompt: "选择本地浏览器缓存总目录（如 cache、browser_profiles 或 cwd_global/source/cache）" }),
     });
     if (res && res.path) {
       $("bldRootPath").value = res.path;
@@ -1927,7 +1960,15 @@ $("bldPickBtn")?.addEventListener("click", async () => {
   }
 });
 $("bldScanBtn")?.addEventListener("click", _scanBatchLocalDir);
+$("bldRootPath")?.addEventListener("input", () => { _bldPrefixTouched = false; });
+$("bldAllowPrefix")?.addEventListener("change", () => {
+  _bldPrefixTouched = true;
+  if (_bldScanData) _scanBatchLocalDir();
+});
 $("bldSkipImported")?.addEventListener("change", _bldApplySkipImportedChecks);
+$("bldPartStorage")?.addEventListener("change", _bldApplySkipImportedChecks);
+$("bldPartBookmarks")?.addEventListener("change", _bldApplySkipImportedChecks);
+$("bldPartHistory")?.addEventListener("change", _bldApplySkipImportedChecks);
 $("bldSelectAll")?.addEventListener("change", (e) => {
   document.querySelectorAll(".bld-row-check:not(:disabled)").forEach((cb) => { cb.checked = e.target.checked; });
   _bldUpdateRunBtn();
@@ -1959,36 +2000,79 @@ $("bldExportCsvBtn")?.addEventListener("click", () => {
   window.downloadBatchImportCsv("moltskin-local-dir-report.csv", ["状态", "子目录名", "窗口名称", "环境ID", "说明", "源路径"], rows);
 });
 
+$("bldPwdStopBtn")?.addEventListener("click", () => { _bldPwdStopFlag = true; });
 $("bldScanPwdBtn")?.addEventListener("click", async () => {
   if (!_bldMatched.length) return;
   const btn = $("bldScanPwdBtn");
+  const stopBtn = $("bldPwdStopBtn");
   btn.disabled = true;
+  _bldPwdStopFlag = false;
+  if (stopBtn) stopBtn.hidden = false;
+  if ($("bldPwdPanel")) $("bldPwdPanel").hidden = false;
+  if ($("bldImportPwdBtn")) $("bldImportPwdBtn").hidden = true;
+  if ($("bldExportPwdCsvBtn")) $("bldExportPwdCsvBtn").hidden = true;
+  if ($("bldPwdTableWrap")) $("bldPwdTableWrap").hidden = true;
   try {
-    const items = _bldMatched.map((m) => ({ profile_id: m.profile_id, profile_name: m.profile_name, source_dir: m.source_dir }));
-    const data = await api("/import-local-dir/passwords/scan", { method: "POST", body: JSON.stringify({ items }) });
-    _bldPwdData = data;
-    const s = data.summary || {};
-    const kinds = Object.entries(s.encryption_kinds || {}).map(([k, v]) => `${k}: ${v}`).join("，");
-    const ls = s.local_state_sample;
+    const allItems = _bldMatched.map((m) => ({ profile_id: m.profile_id, profile_name: m.profile_name, source_dir: m.source_dir }));
+    const chunkSize = 25;
+    const aggSummary = {
+      profiles_scanned: 0,
+      profiles_with_passwords: 0,
+      total_entries: 0,
+      decryptable_entries: 0,
+      undecryptable_entries: 0,
+      encryption_kinds: {},
+      local_state_sample: null,
+      inventory_truncated: false,
+    };
+    const aggProfiles = [];
+    const aggInventory = [];
+    const maxInv = 20000;
+    let stopped = false;
+    for (let i = 0; i < allItems.length; i += chunkSize) {
+      if (_bldPwdStopFlag) { stopped = true; break; }
+      const batch = allItems.slice(i, i + chunkSize);
+      if ($("bldPwdSummary")) $("bldPwdSummary").textContent = `正在扫描密码清单 ${Math.min(i + batch.length, allItems.length)} / ${allItems.length}…`;
+      const chunk = await api("/import-local-dir/passwords/scan", { method: "POST", body: JSON.stringify({ items: batch }) });
+      const cs = chunk.summary || {};
+      aggSummary.profiles_scanned += cs.profiles_scanned || 0;
+      aggSummary.profiles_with_passwords += cs.profiles_with_passwords || 0;
+      aggSummary.total_entries += cs.total_entries || 0;
+      aggSummary.decryptable_entries += cs.decryptable_entries || 0;
+      aggSummary.undecryptable_entries += cs.undecryptable_entries || 0;
+      for (const [k, v] of Object.entries(cs.encryption_kinds || {})) {
+        aggSummary.encryption_kinds[k] = (aggSummary.encryption_kinds[k] || 0) + v;
+      }
+      if (!aggSummary.local_state_sample && cs.local_state_sample) aggSummary.local_state_sample = cs.local_state_sample;
+      if (cs.inventory_truncated) aggSummary.inventory_truncated = true;
+      aggProfiles.push(...(chunk.profiles || []));
+      for (const row of (chunk.inventory || [])) {
+        if (aggInventory.length < maxInv) aggInventory.push(row);
+        else aggSummary.inventory_truncated = true;
+      }
+    }
+    _bldPwdData = { summary: aggSummary, profiles: aggProfiles, inventory: aggInventory };
+    const kinds = Object.entries(aggSummary.encryption_kinds).map(([k, v]) => `${k}: ${v}`).join("，");
+    const ls = aggSummary.local_state_sample;
     const lsNote = ls ? ` Local State os_crypt: [${(ls.os_crypt_keys || []).join(", ") || "无"}].` : "";
-    $("bldPwdSummary").textContent = `已扫描 ${s.profiles_scanned || 0} 个环境，其中 ${s.profiles_with_passwords || 0} 个含密码，共 ${s.total_entries || 0} 条（可离线解密 ${s.decryptable_entries || 0} 条，不可离线解密 ${s.undecryptable_entries || 0} 条）${kinds ? `；加密分布：${kinds}` : ""}。${lsNote}`;
-    if ($("bldImportPwdBtn")) $("bldImportPwdBtn").hidden = !(s.decryptable_entries > 0);
-    if ($("bldExportPwdCsvBtn")) $("bldExportPwdCsvBtn").hidden = !(data.inventory?.length > 0);
-    const inv = data.inventory || [];
+    const stopNote = stopped ? "（已手动停止）" : "";
+    $("bldPwdSummary").textContent = `已扫描 ${aggSummary.profiles_scanned} 个环境${stopNote}，其中 ${aggSummary.profiles_with_passwords} 个含密码，共 ${aggSummary.total_entries} 条（可离线解密 ${aggSummary.decryptable_entries} 条，不可离线解密 ${aggSummary.undecryptable_entries} 条）${kinds ? `；加密分布：${kinds}` : ""}。${lsNote}`;
+    if ($("bldImportPwdBtn")) $("bldImportPwdBtn").hidden = !(aggSummary.decryptable_entries > 0);
+    if ($("bldExportPwdCsvBtn")) $("bldExportPwdCsvBtn").hidden = !(aggInventory.length > 0);
     if ($("bldPwdRows")) {
-      $("bldPwdRows").innerHTML = inv.slice(0, 200).map((r) => `<tr>
+      $("bldPwdRows").innerHTML = aggInventory.slice(0, 200).map((r) => `<tr>
         <td>${esc(r.profile_name)}</td>
         <td class="mono" style="font-size:11.5px">${esc(r.domain || r.site_url)}</td>
         <td class="mono" style="font-size:11.5px">${esc(r.username || "—")}</td>
         <td style="color:${r.decryptable ? "#16a34a" : "#d97706"}">${r.decryptable ? "可离线解密" : esc(r.encryption_kind)}</td>
-      </tr>`).join("") + (inv.length > 200 ? `<tr><td colspan="4" class="muted">仅预览前 200 条，共 ${inv.length} 条，请导出 CSV 查看完整清单。</td></tr>` : "");
+      </tr>`).join("") + (aggInventory.length > 200 ? `<tr><td colspan="4" class="muted">仅预览前 200 条，共 ${aggInventory.length} 条，请导出 CSV 查看完整清单。</td></tr>` : "");
     }
-    if ($("bldPwdTableWrap")) $("bldPwdTableWrap").hidden = inv.length === 0;
-    if ($("bldPwdPanel")) $("bldPwdPanel").hidden = false;
+    if ($("bldPwdTableWrap")) $("bldPwdTableWrap").hidden = aggInventory.length === 0;
   } catch (err) {
     toast(err.message || "扫描密码失败", true);
   } finally {
     btn.disabled = false;
+    if (stopBtn) stopBtn.hidden = true;
   }
 });
 $("bldExportPwdCsvBtn")?.addEventListener("click", () => {
@@ -1999,16 +2083,37 @@ $("bldExportPwdCsvBtn")?.addEventListener("click", () => {
 $("bldImportPwdBtn")?.addEventListener("click", async () => {
   if (!_bldMatched.length) return;
   const btn = $("bldImportPwdBtn");
+  const stopBtn = $("bldPwdStopBtn");
   btn.disabled = true;
+  _bldPwdStopFlag = false;
+  if (stopBtn) stopBtn.hidden = false;
   try {
-    const items = _bldMatched.map((m) => ({ profile_id: m.profile_id, profile_name: m.profile_name, source_dir: m.source_dir }));
-    const res = await api("/import-local-dir/passwords/import", { method: "POST", body: JSON.stringify({ items }) });
-    toast(`密码保险箱导入完成：新增 ${res.created}，更新 ${res.updated}，跳过重复 ${res.skipped}，不可解密跳过 ${res.undecryptable_skipped}`);
-    if ($("bldPwdSummary")) $("bldPwdSummary").textContent += ` · 已导入保险箱：新增 ${res.created}，更新 ${res.updated}，不可解密跳过 ${res.undecryptable_skipped}。`;
+    const decPids = new Set((_bldPwdData?.profiles || []).filter((p) => p.decryptable > 0).map((p) => p.profile_id));
+    const allItems = _bldMatched
+      .filter((m) => decPids.size === 0 || decPids.has(m.profile_id))
+      .map((m) => ({ profile_id: m.profile_id, profile_name: m.profile_name, source_dir: m.source_dir }));
+    const chunkSize = 25;
+    let created = 0, updated = 0, skipped = 0, undec = 0;
+    let stopped = false;
+    const baseText = ($("bldPwdSummary")?.textContent || "").replace(/\s*·\s*已导入保险箱.*$/, "");
+    for (let i = 0; i < allItems.length; i += chunkSize) {
+      if (_bldPwdStopFlag) { stopped = true; break; }
+      const batch = allItems.slice(i, i + chunkSize);
+      if ($("bldPwdSummary")) $("bldPwdSummary").textContent = `${baseText} · 正在导入密码 ${Math.min(i + batch.length, allItems.length)} / ${allItems.length}…`;
+      const res = await api("/import-local-dir/passwords/import", { method: "POST", body: JSON.stringify({ items: batch }) });
+      created += res.created || 0;
+      updated += res.updated || 0;
+      skipped += res.skipped || 0;
+      undec += res.undecryptable_skipped || 0;
+    }
+    const stopNote = stopped ? "（已停止）" : "";
+    toast(`密码保险箱导入完成${stopNote}：新增 ${created}，更新 ${updated}，跳过重复 ${skipped}，不可解密跳过 ${undec}`);
+    if ($("bldPwdSummary")) $("bldPwdSummary").textContent = `${baseText} · 已导入保险箱${stopNote}：新增 ${created}，更新 ${updated}，跳过重复 ${skipped}，不可解密跳过 ${undec}。`;
   } catch (err) {
     toast(err.message || "导入密码失败", true);
   } finally {
     btn.disabled = false;
+    if (stopBtn) stopBtn.hidden = true;
   }
 });
 

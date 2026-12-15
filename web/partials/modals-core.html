@@ -781,11 +781,11 @@
         </div>
         <div class="ti-local-dir-box" style="margin-top:10px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--panel-2);display:flex;flex-direction:column;gap:8px">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-            <strong style="font-size:12.5px">可选：同时关联 AdsPower 本地缓存总目录（一步导入存储 / 书签 / 历史）</strong>
-            <span class="hint">支持 source/cache 与 _ 前缀匹配 user_id，自动跳过已导入，不覆盖 TXT Cookie</span>
+            <strong style="font-size:12.5px">可选：同时关联本地浏览器缓存总目录（一步导入存储 / 书签 / 历史）</strong>
+            <span class="hint">自动跳过已导入项，不覆盖表格/TXT 导入的 Cookie</span>
           </div>
           <div class="field-row" style="gap:6px">
-            <input class="input mono" id="tiLocalRootDir" type="text" dir="ltr" spellcheck="false" style="flex:1;font-size:12px" placeholder="例如 ~/Library/Application Support/adspower_global/cwd_global/source/cache">
+            <input class="input mono" id="tiLocalRootDir" type="text" dir="ltr" spellcheck="false" style="flex:1;font-size:12px" placeholder="选择各环境缓存总目录（支持 BitBrowser / AdsPower / Dolphin / Chrome 等）">
             <button class="btn small" type="button" id="tiPickLocalRootBtn">选择文件夹</button>
             <button class="btn small ghost" type="button" id="tiClearLocalRootBtn" hidden>清除</button>
           </div>
@@ -1927,7 +1927,7 @@
       <div class="field">
         <label for="localDirPath">本地浏览器配置目录（AdsPower / Chrome / Chromium）</label>
         <div class="field-row" style="gap:6px">
-          <input class="input mono" id="localDirPath" type="text" dir="ltr" spellcheck="false" style="flex:1;font-size:12px" placeholder="例如 ~/Library/Application Support/adspower_global/cwd_global/source/cache/xxx">
+          <input class="input mono" id="localDirPath" type="text" dir="ltr" spellcheck="false" style="flex:1;font-size:12px" placeholder="例如单个环境配置目录（含 Default/）或直接指向 Default/">
           <button type="button" class="btn small" id="localDirPickBtn">选择文件夹</button>
           <button type="button" class="btn small primary" id="localDirScanBtn">扫描目录</button>
         </div>
@@ -2011,25 +2011,26 @@
   <div class="modal ti-modal" style="width:min(780px, 96vw)">
     <div class="head">
       <svg class="i" aria-hidden="true"><use href="#i-import"/></svg>
-      <span id="batchLocalDirTitle">批量导入本地目录（AdsPower 缓存补录）</span>
+      <span id="batchLocalDirTitle">批量导入本地浏览器目录</span>
       <button type="button" class="x" data-close="batchLocalDirMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
     </div>
     <div class="body single" style="display:flex;flex-direction:column;gap:12px;max-height:76vh;overflow-y:auto">
       <div class="field">
-        <label for="bldRootPath">AdsPower / Chromium 缓存总目录</label>
+        <label for="bldRootPath">本地浏览器缓存总目录（Chromium / AdsPower / BitBrowser / Dolphin 等）</label>
         <div class="field-row" style="gap:6px">
-          <input class="input mono" id="bldRootPath" type="text" dir="ltr" spellcheck="false" style="flex:1;font-size:12px" placeholder="例如 ~/Library/Application Support/adspower_global/cwd_global/source/cache">
+          <input class="input mono" id="bldRootPath" type="text" dir="ltr" spellcheck="false" style="flex:1;font-size:12px" placeholder="选择包含各环境子目录的文件夹（如 cache、browser_profiles 或 cwd_global/source/cache）">
           <button type="button" class="btn small" id="bldPickBtn">选择文件夹</button>
           <button type="button" class="btn small primary" id="bldScanBtn">扫描匹配</button>
         </div>
-        <span class="hint">自动识别 cwd_global/source/cache、source/cache 与 cache；优先完整名精确匹配，其次按第一个下划线前段匹配 user_id（兼容 _flower 标注与 FlowerBrowser/Firefox 提示），重名/歧义全部跳过防串号。</span>
+        <span class="hint">优先扫描当前目录下的环境子文件夹，并自动兼容 cache、browser_profiles（含 data_dir）与 AdsPower 的 cwd_global/source/cache；默认按外部编号/名称严格精确匹配，同级重名/歧义全部跳过防串号。</span>
       </div>
 
-      <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:12px">
+      <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;font-size:12px">
         <label class="ti-check"><input type="checkbox" id="bldPartStorage" checked><span>网站存储</span></label>
         <label class="ti-check"><input type="checkbox" id="bldPartBookmarks" checked><span>书签</span></label>
         <label class="ti-check"><input type="checkbox" id="bldPartHistory" checked><span>浏览历史</span></label>
-        <label class="ti-check" style="margin-left:auto"><input type="checkbox" id="bldSkipImported" checked><span>跳过已导入成功（断点续跑）</span></label>
+        <label class="ti-check" style="margin-left:auto"><input type="checkbox" id="bldAllowPrefix"><span>允许 _ 前缀匹配编号</span></label>
+        <label class="ti-check"><input type="checkbox" id="bldSkipImported" checked><span>跳过已导入（断点续跑）</span></label>
         <label class="ti-check"><input type="checkbox" id="bldForceRunning"><span>忽略源目录运行锁</span></label>
       </div>
 
@@ -2054,7 +2055,7 @@
       </div>
 
       <div id="bldExtrasBar" hidden style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-        <button type="button" class="btn small" id="bldScanPwdBtn">扫描密码 / 检测解密</button>
+        <button type="button" class="btn small" id="bldScanPwdBtn">扫描密码清单</button>
         <button type="button" class="btn small" id="bldScanExtBtn">扫描扩展 ID 清单</button>
         <button type="button" class="btn small ghost" id="bldExportCsvBtn">导出结果报告 CSV</button>
         <button type="button" class="btn small" id="bldRetryFailedBtn" hidden style="margin-left:auto;border-color:#d97706;color:#b45309">仅重试失败项</button>
@@ -2067,8 +2068,9 @@
 
       <div id="bldPwdPanel" hidden style="padding:10px 12px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--panel-2);display:flex;flex-direction:column;gap:8px;flex-shrink:0">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-          <strong style="font-size:12.5px">密码离线检测与清单</strong>
+          <strong style="font-size:12.5px">密码网站清单与兼容检测</strong>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn small ghost" id="bldPwdStopBtn" hidden>停止</button>
             <button type="button" class="btn small ghost" id="bldExportPwdCsvBtn" hidden>导出网站清单 CSV（不含密码）</button>
             <button type="button" class="btn small primary" id="bldImportPwdBtn" hidden>导入可解密密码到保险箱</button>
           </div>

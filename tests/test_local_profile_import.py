@@ -923,3 +923,88 @@ def test_issue36_adspower_source_cache_prefix_flower_resume_passwords_and_extens
         assert by_cid["a" * 32]["profile_count"] == 2
         assert by_cid["c" * 32]["display_name"] == "AdGuard"
         assert by_cid["c" * 32]["profile_count"] == 1
+
+
+def test_batch_import_generalization_guards_and_unrecognized_passwords(data_dir, tmp_path, monkeypatch):
+    import sqlite3 as _sq
+    from moltskin.services.core import vault as _vault
+
+    monkeypatch.setenv("MOLTSKIN_KEY_BACKEND", "file")
+    db.init_db()
+
+    # 1) Generic folder (not AdsPower): prefix match OFF by default, _flower not flagged
+    gen_root = tmp_path / "my_profiles"
+    src_pref = _make_fake_adspower_profile(gen_root / "shop_12345")
+    _make_fake_adspower_profile(gen_root / "shop_backup")
+    _make_fake_adspower_profile(gen_root / "myshop_flower")
+    for fn in ("Login Data", "Login Data-wal", "Login Data-shm"):
+        (src_pref / "Default" / fn).unlink(missing_ok=True)
+    # Proprietary Base64 ciphertext without v10/v11/v20 prefix MUST NOT be imported as plaintext
+    with _sq.connect(str(src_pref / "Default" / "Login Data")) as conn:
+        conn.execute(
+            "CREATE TABLE logins (origin_url TEXT, action_url TEXT, signon_realm TEXT, "
+            "username_value TEXT, password_value BLOB, blacklisted_by_user INTEGER DEFAULT 0)"
+        )
+        conn.execute(
+            "INSERT INTO logins VALUES (?, '', '', ?, ?, 0)",
+            ("https://vault.example.test", "carol", b"U2FsdGVkX1+abc123ciphertext=="),
+        )
+
+    # 2) Dolphin Anty nested data_dir/Default layout
+    dolphin_top = tmp_path / "dolphin_anty"
+    dolphin_prof = dolphin_top / "browser_profiles" / "dp_99" / "data_dir"
+    _make_fake_adspower_profile(dolphin_prof)
+    udd, sub = lpi.resolve_chromium_profile_dir(str(dolphin_top / "browser_profiles" / "dp_99"))
+    assert udd == dolphin_prof.resolve() and sub == (dolphin_prof / "Default").resolve()
+
+    hdr = {"Authorization": f"Bearer {security.get_token()}"}
+    with TestClient(app, headers=hdr) as client:
+        def _mk(name, ext_id):
+            p = client.post("/api/v1/profiles", json={"name": name}).raise_for_status().json()["data"]
+            with db.session() as conn:
+                conn.execute("UPDATE profiles SET external_id=? WHERE id=?", (ext_id, p["id"]))
+            return p
+
+        p_shop = _mk("ShopGeneric", "shop")
+        p_fl = _mk("MyShopFlower", "myshop_flower")
+        p_dp = _mk("DolphinWin", "dp_99")
+
+        # Default generic scan: prefix_match_enabled=False -> shop_12345 unmatched, myshop_flower exact without is_flower
+        sc_default = client.post("/api/v1/import-local-dir/batch-scan", json={"root_dir": str(gen_root)}).raise_for_status().json()["data"]
+        assert sc_default["source_hint"] == "generic"
+        assert sc_default["prefix_match_enabled"] is False
+        assert [m["profile_id"] for m in sc_default["matched"]] == [p_fl["id"]]
+        assert sc_default["matched"][0]["is_flower"] is False
+
+        # Explicit allow_prefix_match=True: matches shop_12345, still ignores shop_backup
+        sc_pref = client.post(
+            "/api/v1/import-local-dir/batch-scan",
+            json={"root_dir": str(gen_root), "allow_prefix_match": True},
+        ).raise_for_status().json()["data"]
+        assert sc_pref["prefix_match_enabled"] is True
+        by_pid = {m["profile_id"]: m for m in sc_pref["matched"]}
+        assert by_pid[p_shop["id"]]["folder_name"] == "shop_12345"
+        assert {u["folder_name"] for u in sc_pref["unmatched_dirs"]} == {"shop_backup"}
+
+        # Dolphin Anty auto-resolution
+        sc_dp = client.post("/api/v1/import-local-dir/batch-scan", json={"root_dir": str(dolphin_top)}).raise_for_status().json()["data"]
+        assert sc_dp["source_hint"] == "dolphin_anty"
+        assert [m["profile_id"] for m in sc_dp["matched"]] == [p_dp["id"]]
+
+        # Unprefixed Base64 ciphertext is rejected from Vault import & kept in inventory
+        pwd_items = [{"profile_id": p_shop["id"], "profile_name": "ShopGeneric", "source_dir": str(src_pref)}]
+        pscan = client.post("/api/v1/import-local-dir/passwords/scan", json={"items": pwd_items}).raise_for_status().json()["data"]
+        assert pscan["summary"]["decryptable_entries"] == 0
+        assert pscan["summary"]["undecryptable_entries"] == 1
+        assert pscan["inventory"][0]["encryption_kind"] == "unrecognized_format"
+        pimp = client.post("/api/v1/import-local-dir/passwords/import", json={"items": pwd_items}).raise_for_status().json()["data"]
+        assert pimp["created"] == 0 and pimp["undecryptable_skipped"] == 1
+        assert _vault.list_items(profile_id=p_shop["id"]) == []
+
+        # Per-part resume union tracking
+        client.post(f"/api/v1/profiles/{p_shop['id']}/import-local-dir", json={"source_dir": str(src_pref), "parts": ["bookmarks"]}).raise_for_status()
+        sc_r1 = client.post("/api/v1/import-local-dir/batch-scan", json={"root_dir": str(gen_root), "allow_prefix_match": True}).raise_for_status().json()["data"]
+        assert next(m for m in sc_r1["matched"] if m["profile_id"] == p_shop["id"])["last_imported_parts"] == ["bookmarks"]
+        client.post(f"/api/v1/profiles/{p_shop['id']}/import-local-dir", json={"source_dir": str(src_pref), "parts": ["storage"]}).raise_for_status()
+        sc_r2 = client.post("/api/v1/import-local-dir/batch-scan", json={"root_dir": str(gen_root), "allow_prefix_match": True}).raise_for_status().json()["data"]
+        assert next(m for m in sc_r2["matched"] if m["profile_id"] == p_shop["id"])["last_imported_parts"] == ["bookmarks", "storage"]
