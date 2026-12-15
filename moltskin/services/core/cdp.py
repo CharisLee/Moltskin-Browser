@@ -1004,8 +1004,20 @@ def apply_session_cookies_and_open(
             entry["expires"] = exp
         params.append(entry)
     with CDPBrowserSession(profile_dir, timeout=timeout) as session:
+        applied = 0
         if params:
-            session.call("Storage.setCookies", {"cookies": params})
+            try:
+                session.call("Storage.setCookies", {"cookies": params})
+                applied = len(params)
+            except CDPError:
+                if len(params) == 1:
+                    raise
+                for single in params:
+                    try:
+                        session.call("Storage.setCookies", {"cookies": [single]})
+                        applied += 1
+                    except CDPError:
+                        continue
         if urls:
             deadline = time.monotonic() + 3.0
             sid = None
@@ -1022,5 +1034,5 @@ def apply_session_cookies_and_open(
             else:
                 for u in urls:
                     session.call("Target.createTarget", {"url": u, "background": True})
-    return len(params)
+    return applied
 

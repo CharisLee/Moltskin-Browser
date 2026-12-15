@@ -156,6 +156,11 @@ async def lifespan(app: FastAPI):
     get_token()
     launcher.cleanup_orphans()
     launcher.cleanup_browser_orphans()
+    migrated = cookie_store.migrate_all_plaintext_cookies(
+        config.PROFILES_DIR, is_running=launcher.chromium.chromium_owns_directory
+    )
+    if migrated["cookies_migrated"]:
+        db.log("security.cookies_migrated", None, migrated)
     extensions_loader.run_startup_hooks(app)
     stop_event = Event()
     health_thread = Thread(target=proxy_health_loop, args=(stop_event,), daemon=True)

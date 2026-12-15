@@ -903,6 +903,7 @@ def _launch_impl(
         if profile["startup_page"] == "custom"
         else restored_hib_urls
     )
+    cookie_store.scrub_plaintext_cookies(profile_dir)
     pending_session_cookies = cookie_store.read_pending_session_cookies(profile_dir)
     # Chromium rejects multiple command-line targets in headless mode. Reuse
     # the existing post-connect path for these and for larger saved tab sets.
@@ -1313,6 +1314,7 @@ def _save_portable_snapshot(profile_dir: Path, *, retry: bool) -> bool:
             live = cdp.export_live_cookies(profile_dir)
             persistent = [item for item in live if item["expires"] != -1]
             cookie_store.save_portable_chromium_cookies(profile_dir, persistent)
+            cookie_store.clear_pending_session_cookies(profile_dir)
             return True
         except Exception:  # noqa: BLE001 - shutdown must still work when CDP is gone
             continue

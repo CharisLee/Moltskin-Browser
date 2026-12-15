@@ -1,7 +1,10 @@
-"""Moltskin Chromium 环境 Cookie 的读写与跨平台便携迁移。
+"""Moltskin Chromium 环境 Cookie 的加密存储、读写与跨平台便携迁移。
 
-Cookie 写入 ``Default/Network/Cookies``（v24 明文迁移兼容格式）并同步加密保存
-``moltskin-portable-cookies.enc`` 便携快照，实现跨机器备份恢复与环境间复制。
+所有导入/同步/恢复的 Cookie 仅以主密钥 Fernet 加密格式保存于
+``moltskin-portable-cookies.enc`` 与 ``moltskin-pending-session-cookies.enc``，
+绝不向 ``Default/Network/Cookies`` 写入明文 ``value`` 行；环境启动时通过
+CDP ``Storage.setCookies`` 注入并由 Chromium 使用系统钥匙串 / DPAPI 原生加密落盘。
+历史版本遗留的明文 Cookie SQLite 行会在服务启动、环境启动或恢复时自动迁移并 ``VACUUM`` 清除。
 写入前必须确保环境已关闭。
 """
 
@@ -379,12 +382,16 @@ def _chromium_utc_to_unix(chrome_us: int) -> float:
     return max(0.0, chrome_us / 1_000_000 - CHROMIUM_EPOCH_DELTA)
 
 
+def _normalize_persisted(raw: dict[str, Any]) -> dict[str, Any]:
+    item = _normalize(raw)
+    if item["expires"] > 0:
+        item["expires"] = _chromium_utc_to_unix(_unix_to_chromium_utc(item["expires"]))
+    return item
+
+
 def normalize_snapshot(items: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     """Compare portable values at Chromium's persisted timestamp precision."""
-    result = [_normalize(item) for item in items]
-    for item in result:
-        if item["expires"] > 0:
-            item["expires"] = _chromium_utc_to_unix(_unix_to_chromium_utc(item["expires"]))
+    result = [_normalize_persisted(item) for item in items]
     return sorted(result, key=lambda item: (item["domain"], item["name"], item["path"]))
 
 
@@ -396,7 +403,7 @@ def save_portable_chromium_cookies(
 ) -> int:
     base = Path(user_data_dir)
     base.mkdir(mode=0o700, parents=True, exist_ok=True)
-    normalized = [_normalize(raw) for raw in cookies]
+    normalized = [_normalize_persisted(raw) for raw in cookies]
     target = base / CHROMIUM_PORTABLE_FILENAME
     if not normalized:
         target.unlink(missing_ok=True)
@@ -423,7 +430,7 @@ def _read_portable_chromium_cookies(
         parsed = json.loads(secret_store.decrypt(data, key=key) or "")
         if not isinstance(parsed, list):
             raise ValueError
-        return [_normalize(item) for item in parsed]
+        return [_normalize_persisted(item) for item in parsed]
     except (OSError, ValueError, TypeError, AttributeError) as exc:
         if strict:
             raise CookieSnapshotError("便携快照不可读或已损坏，请检查本机密钥和数据目录") from exc
@@ -436,24 +443,24 @@ def save_pending_session_cookies(
     *,
     key: bytes | None = None,
 ) -> int:
+    """Encrypt all cookies (persistent and session) awaiting CDP injection on launch."""
     base = Path(user_data_dir)
     base.mkdir(mode=0o700, parents=True, exist_ok=True)
-    session_items: list[dict[str, Any]] = []
+    pending_items: list[dict[str, Any]] = []
     for raw in cookies:
         try:
-            norm = _normalize(raw)
+            norm = _normalize_persisted(raw)
         except CookieImportError:
             continue
-        if norm["expires"] == -1:
-            session_items.append(norm)
+        pending_items.append(norm)
     target = base / PENDING_SESSION_FILENAME
-    if not session_items:
+    if not pending_items:
         target.unlink(missing_ok=True)
         return 0
-    encoded = secret_store.encrypt(json.dumps(session_items, ensure_ascii=False), key=key)
+    encoded = secret_store.encrypt(json.dumps(pending_items, ensure_ascii=False), key=key)
     assert encoded is not None
     secret_store._write_atomic_bytes(target, encoded.encode("utf-8"))
-    return len(session_items)
+    return len(pending_items)
 
 
 def read_pending_session_cookies(
@@ -472,10 +479,7 @@ def read_pending_session_cookies(
         parsed = json.loads(secret_store.decrypt(encoded, key=key) or "")
         if not isinstance(parsed, list):
             raise ValueError
-        items = [_normalize(item) for item in parsed]
-        if strict and any(c["expires"] != -1 for c in items):
-            raise ValueError
-        return [c for c in items if c["expires"] == -1]
+        return [_normalize_persisted(item) for item in parsed]
     except (OSError, ValueError, TypeError, AttributeError) as exc:
         if strict:
             raise CookieSnapshotError("待恢复的会话文件不可读或已损坏，请检查后重试") from exc
@@ -516,6 +520,13 @@ def read_chromium_cookies(user_data_dir: str | Path, domain: str = "", *, strict
     merged: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     for item in _read_portable_chromium_cookies(base, strict=strict):
         merged[(item["domain"], item["path"], item["name"], "")] = item
+    pending_items = read_pending_session_cookies(base, strict=strict)
+    pending_keys: set[tuple[str, str, str, str]] = set()
+    for item in pending_items:
+        pkey = (item["domain"], item["path"], item["name"], "")
+        pending_keys.add(pkey)
+        if not strict:
+            merged.setdefault(pkey, item)
     portable_time = _unix_to_chromium_utc((base / CHROMIUM_PORTABLE_FILENAME).stat().st_mtime) if strict and merged else 0
     seen = set()
     has_db = False
@@ -591,10 +602,13 @@ def read_chromium_cookies(user_data_dir: str | Path, domain: str = "", *, strict
             if conn is not None:
                 conn.close()
 
-    if strict and has_db and any(key not in seen and item["expires"] != -1 for key, item in merged.items()):
+    if strict and has_db and any(
+        key not in seen and key not in pending_keys and item["expires"] != -1
+        for key, item in merged.items()
+    ):
         raise CookieSnapshotError("便携快照与浏览器数据库不一致，请重新打开窗口并从面板关闭")
     if strict:
-        for item in read_pending_session_cookies(base, strict=True):
+        for item in pending_items:
             if merged.get((item["domain"], item["path"], item["name"], "")) != item:
                 raise CookieSnapshotError("待恢复的会话文件与窗口数据不一致，请检查后重试")
     needle = domain.lower().lstrip(".") if domain else ""
@@ -606,69 +620,270 @@ def read_chromium_cookies(user_data_dir: str | Path, domain: str = "", *, strict
     return sorted(items, key=lambda item: (item["domain"], item["name"], item["path"], item.get("partitionKey", "")))
 
 
-def _write_chromium_sqlite(
-    db_path: Path, items: list[dict[str, Any]], *, replace_all: bool
-) -> None:
-    db_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    # Let SQLite recover or checkpoint the WAL. Removing it before opening
-    # the database can discard the last committed transaction.
-    conn = sqlite3.connect(db_path, timeout=10)
+def _row_to_cookie(row: sqlite3.Row) -> dict[str, Any] | None:
+    val = row["value"] or ""
+    if not val:
+        return None
+    is_session = not row["has_expires"] or not row["is_persistent"]
+    expires = -1 if is_session else _chromium_utc_to_unix(int(row["expires_utc"] or 0))
+    raw = {
+        "name": row["name"],
+        "value": val,
+        "domain": row["host_key"],
+        "path": row["path"] or "/",
+        "expires": expires,
+        "secure": bool(row["is_secure"]),
+        "httpOnly": bool(row["is_httponly"]),
+        "sameSite": CHROMIUM_INT_TO_SAME_SITE.get(row["samesite"], "unspecified"),
+    }
     try:
-        conn.execute("PRAGMA journal_mode=DELETE")
-        conn.executescript(CHROMIUM_SCHEMA)
+        return _normalize_persisted(raw)
+    except CookieImportError:
+        return None
+
+
+def _read_plaintext_rows_from_sqlite(db_path: Path) -> list[dict[str, Any]]:
+    """Read unpartitioned legacy plaintext rows (``value != ''``) from a Chromium Cookies SQLite DB."""
+    if not db_path.is_file() or db_path.is_symlink():
+        return []
+    conn = None
+    try:
+        try:
+            conn = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+        except sqlite3.Error:
+            conn = sqlite3.connect(db_path, timeout=5)
+        conn.row_factory = sqlite3.Row
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cookies'").fetchone() is None:
+            return []
+        rows = conn.execute(
+            "SELECT host_key, name, value, path, expires_utc, is_secure, is_httponly, "
+            "has_expires, is_persistent, samesite "
+            "FROM cookies WHERE value != '' AND top_frame_site_key = ''"
+        ).fetchall()
+        items: list[dict[str, Any]] = []
+        for row in rows:
+            parsed = _row_to_cookie(row)
+            if parsed is not None:
+                items.append(parsed)
+        return items
+    except sqlite3.Error:
+        return []
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _has_plaintext_rows_fast(db_path: Path) -> bool:
+    if not db_path.is_file() or db_path.is_symlink():
+        return False
+    conn = None
+    try:
+        conn = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cookies'").fetchone() is None:
+            return False
+        return (
+            conn.execute(
+                "SELECT 1 FROM cookies WHERE value != '' AND top_frame_site_key = '' LIMIT 1"
+            ).fetchone()
+            is not None
+        )
+    except sqlite3.Error:
+        # e.g. WAL file present without -shm; fall back to full check
+        return Path(str(db_path) + "-wal").is_file()
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _scrub_sqlite_file(
+    db_path: Path,
+    *,
+    delete_all: bool = False,
+    delete_keys: Iterable[tuple[str, str, str]] = (),
+    ensure_schema: bool = False,
+    scrub_all_plaintext: bool = True,
+    scrub_partitioned_plaintext: bool = False,
+) -> tuple[list[dict[str, Any]], int]:
+    """Maintain Chromium's v24 cookie SQLite container without ever storing plaintext cookie values.
+
+    When rows are deleted, checkpoints any WAL, switches ``journal_mode=DELETE``, and
+    runs ``VACUUM`` so deleted plaintext strings do not linger in SQLite free pages.
+    """
+    if not db_path.exists() and not ensure_schema:
+        return [], 0
+    if ensure_schema:
+        db_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Open normally so SQLite recovers/checkpoints any committed WAL frames first.
+    conn = sqlite3.connect(db_path, timeout=10)
+    extracted: list[dict[str, Any]] = []
+    deleted = 0
+    try:
+        conn.row_factory = sqlite3.Row
+        has_table = (
+            conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cookies'").fetchone()
+            is not None
+        )
+        if not has_table:
+            if not ensure_schema:
+                return [], 0
+            conn.execute("PRAGMA journal_mode=DELETE")
+            conn.executescript(CHROMIUM_SCHEMA)
+        if ensure_schema:
+            conn.execute("PRAGMA journal_mode=DELETE")
+            conn.executescript(CHROMIUM_SCHEMA)
+        rows = conn.execute(
+            "SELECT host_key, name, value, path, expires_utc, is_secure, is_httponly, "
+            "has_expires, is_persistent, samesite "
+            "FROM cookies WHERE value != '' AND top_frame_site_key = ''"
+        ).fetchall()
+        for row in rows:
+            parsed = _row_to_cookie(row)
+            if parsed is not None:
+                extracted.append(parsed)
+
+        keys = list(delete_keys)
+        needs_write = ensure_schema or delete_all or bool(keys) or (scrub_all_plaintext and bool(rows))
+        if scrub_partitioned_plaintext and not needs_write:
+            needs_write = (
+                conn.execute("SELECT 1 FROM cookies WHERE value != '' LIMIT 1").fetchone() is not None
+            )
+        if not needs_write:
+            return extracted, 0
+
         conn.execute("BEGIN IMMEDIATE")
-        for meta_key, meta_val in (
-            ("mmap_status", "-1"),
-            ("version", "24"),
-            ("last_compatible_version", "24"),
-        ):
-            conn.execute(
-                "INSERT OR IGNORE INTO meta(key, value) VALUES (?, ?)",
-                (meta_key, meta_val),
-            )
-        if replace_all:
-            conn.execute("DELETE FROM cookies")
-        now_utc = _chromium_now_utc()
-        for cookie in items:
-            conn.execute(
-                "DELETE FROM cookies WHERE host_key=? AND path=? AND name=? AND top_frame_site_key=''",
-                (cookie["domain"], cookie["path"], cookie["name"]),
-            )
-            is_persistent = 1 if cookie["expires"] != -1 else 0
-            expires_utc = _unix_to_chromium_utc(cookie["expires"]) if is_persistent else 0
-            source_scheme = 2 if cookie["secure"] else 1
-            source_port = 443 if cookie["secure"] else 80
-            conn.execute(
-                "INSERT INTO cookies ("
-                "creation_utc, host_key, top_frame_site_key, name, value, encrypted_value, "
-                "path, expires_utc, is_secure, is_httponly, last_access_utc, has_expires, "
-                "is_persistent, priority, samesite, source_scheme, source_port, "
-                "last_update_utc, source_type, has_cross_site_ancestor"
-                ") VALUES (?, ?, '', ?, ?, X'', ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 1, 0)",
-                (
-                    now_utc,
-                    cookie["domain"],
-                    cookie["name"],
-                    cookie["value"],
-                    cookie["path"],
-                    expires_utc,
-                    int(cookie["secure"]),
-                    int(cookie["httpOnly"]),
-                    now_utc,
-                    is_persistent,
-                    is_persistent,
-                    CHROMIUM_SAME_SITE_TO_INT[cookie["sameSite"]],
-                    source_scheme,
-                    source_port,
-                    now_utc,
-                ),
-            )
+        if ensure_schema:
+            for meta_key, meta_val in (
+                ("mmap_status", "-1"),
+                ("version", "24"),
+                ("last_compatible_version", "24"),
+            ):
+                conn.execute(
+                    "INSERT OR IGNORE INTO meta(key, value) VALUES (?, ?)",
+                    (meta_key, meta_val),
+                )
+        if delete_all:
+            deleted += conn.execute("DELETE FROM cookies").rowcount or 0
+        else:
+            for domain, path, name in keys:
+                deleted += (
+                    conn.execute(
+                        "DELETE FROM cookies WHERE host_key=? AND path=? AND name=? AND top_frame_site_key=''",
+                        (domain, path, name),
+                    ).rowcount
+                    or 0
+                )
+            if scrub_partitioned_plaintext:
+                deleted += conn.execute("DELETE FROM cookies WHERE value != ''").rowcount or 0
+            elif scrub_all_plaintext:
+                deleted += (
+                    conn.execute("DELETE FROM cookies WHERE value != '' AND top_frame_site_key = ''").rowcount
+                    or 0
+                )
         conn.commit()
+        if deleted > 0:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            conn.execute("PRAGMA journal_mode=DELETE")
+            conn.execute("VACUUM")
+        return extracted, deleted
     except Exception:
-        conn.rollback()
+        if conn.in_transaction:
+            conn.rollback()
         raise
     finally:
         conn.close()
+
+
+def scrub_cookie_db_copy(db_path: Path) -> tuple[list[dict[str, Any]], int]:
+    """Scrub ALL plaintext cookie rows (``value != ''``) from a temporary backup SQLite copy.
+
+    Returns ``(extracted_unpartitioned_cookies, deleted_row_count)`` after ``VACUUM``.
+    """
+    return _scrub_sqlite_file(
+        db_path,
+        delete_all=False,
+        ensure_schema=False,
+        scrub_all_plaintext=True,
+        scrub_partitioned_plaintext=True,
+    )
+
+
+def scrub_plaintext_cookies(user_data_dir: str | Path) -> int:
+    """Migrate any legacy plaintext SQLite cookies into Fernet-encrypted snapshots and wipe them via VACUUM.
+
+    Fast-paths without mutating files or mtimes when no plaintext rows exist.
+    Fail-closed: encrypts and persists the snapshots BEFORE deleting SQLite rows.
+    """
+    base = Path(user_data_dir)
+    if not base.is_dir() or base.is_symlink():
+        return 0
+    candidates = [
+        base / rel
+        for rel in CHROMIUM_COOKIE_DATABASES
+        if (base / rel).is_file() and not (base / rel).is_symlink()
+    ]
+    if not candidates or not any(_has_plaintext_rows_fast(c) for c in candidates):
+        return 0
+
+    extracted: list[dict[str, Any]] = []
+    dirty_candidates: list[Path] = []
+    for candidate in candidates:
+        rows = _read_plaintext_rows_from_sqlite(candidate)
+        if rows:
+            extracted.extend(rows)
+            dirty_candidates.append(candidate)
+    if not extracted:
+        return 0
+
+    portable_by_key = {
+        (c["domain"], c["path"], c["name"]): c for c in _read_portable_chromium_cookies(base)
+    }
+    pending_by_key = {
+        (c["domain"], c["path"], c["name"]): c for c in read_pending_session_cookies(base)
+    }
+    for item in extracted:
+        key = (item["domain"], item["path"], item["name"])
+        portable_by_key[key] = item
+        pending_by_key[key] = item
+
+    # Fail-closed: persist encrypted snapshots first so master-key failure never drops cookies.
+    save_portable_chromium_cookies(base, list(portable_by_key.values()))
+    save_pending_session_cookies(base, list(pending_by_key.values()))
+
+    removed = 0
+    for candidate in dirty_candidates:
+        _, count = _scrub_sqlite_file(candidate, ensure_schema=False, scrub_all_plaintext=True)
+        removed += count
+    return removed
+
+
+def migrate_all_plaintext_cookies(
+    profiles_dir: str | Path,
+    *,
+    is_running: Any | None = None,
+) -> dict[str, int]:
+    """Startup sweep: migrate and VACUUM-wipe legacy plaintext cookie DBs for all stopped profiles."""
+    root = Path(profiles_dir)
+    migrated_profiles = 0
+    migrated_cookies = 0
+    if not root.is_dir() or root.is_symlink():
+        return {"profiles_migrated": 0, "cookies_migrated": 0}
+    for entry in root.iterdir():
+        if not entry.is_dir() or entry.is_symlink():
+            continue
+        if is_running is not None:
+            try:
+                if is_running(entry):
+                    continue
+            except Exception:  # noqa: BLE001
+                continue
+        try:
+            count = scrub_plaintext_cookies(entry)
+        except Exception:  # noqa: BLE001 - never let one locked/broken profile block startup
+            continue
+        if count > 0:
+            migrated_profiles += 1
+            migrated_cookies += count
+    return {"profiles_migrated": migrated_profiles, "cookies_migrated": migrated_cookies}
 
 
 def write_chromium_cookies(
@@ -677,37 +892,87 @@ def write_chromium_cookies(
     mode: str = "merge",
 ) -> dict[str, int | str]:
     base = Path(user_data_dir)
-    items = [_normalize(raw) for raw in cookies]
+    items = [_normalize_persisted(raw) for raw in cookies]
     for item in items:
         if item.get("partitionKey") or item.get("isPartitionedAttributeSet") or item.get("originAttributes"):
             raise CookieImportError("此批 Cookie 含有分区、容器或第一方限制，暂不支持导入或复制")
     replace_all = mode == "replace"
     db_path = chromium_cookies_path(base)
-    _write_chromium_sqlite(db_path, items, replace_all=replace_all)
+
+    if replace_all:
+        dedup = {(c["domain"], c["path"], c["name"]): c for c in items}
+        portable = list(dedup.values())
+        pending = list(dedup.values())
+    else:
+        by_key = {(c["domain"], c["path"], c["name"]): c for c in _read_portable_chromium_cookies(base)}
+        pending_by_key = {(c["domain"], c["path"], c["name"]): c for c in read_pending_session_cookies(base)}
+        for candidate in (base / rel for rel in CHROMIUM_COOKIE_DATABASES):
+            if candidate.is_file() and not candidate.is_symlink():
+                for legacy_item in _read_plaintext_rows_from_sqlite(candidate):
+                    lkey = (legacy_item["domain"], legacy_item["path"], legacy_item["name"])
+                    by_key.setdefault(lkey, legacy_item)
+                    pending_by_key.setdefault(lkey, legacy_item)
+        for c in items:
+            key = (c["domain"], c["path"], c["name"])
+            by_key[key] = c
+            pending_by_key[key] = c
+        portable = list(by_key.values())
+        pending = list(pending_by_key.values())
+
+    # Encrypt payloads in memory FIRST (fail-closed) before touching SQLite or snapshots.
+    portable_encoded = (
+        secret_store.encrypt(json.dumps(portable, ensure_ascii=False))
+        if portable
+        else None
+    )
+    pending_encoded = (
+        secret_store.encrypt(json.dumps(pending, ensure_ascii=False))
+        if pending
+        else None
+    )
+
+    # Maintain an empty/scrubbed v24 SQLite container with ZERO plaintext cookie rows.
+    incoming_keys = [(c["domain"], c["path"], c["name"]) for c in items]
+    _scrub_sqlite_file(
+        db_path,
+        delete_all=replace_all,
+        delete_keys=() if replace_all else incoming_keys,
+        ensure_schema=True,
+        scrub_all_plaintext=True,
+    )
     if replace_all and db_path.parent.name == "Network":
         # An older database can coexist after an upgrade. Never discard it
         # before the replacement transaction succeeds.
         legacy = base / "Default" / "Cookies"
         for suffix in ("", "-journal", "-shm", "-wal"):
             Path(str(legacy) + suffix).unlink(missing_ok=True)
+    elif not replace_all:
+        other = (
+            (base / "Default" / "Cookies")
+            if db_path.parent.name == "Network"
+            else (base / "Default" / "Network" / "Cookies")
+        )
+        if other.is_file() and not other.is_symlink():
+            _scrub_sqlite_file(
+                other,
+                delete_keys=incoming_keys,
+                ensure_schema=False,
+                scrub_all_plaintext=True,
+            )
 
-    if replace_all:
-        portable = items
-        pending = [c for c in items if c["expires"] == -1]
+    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    portable_target = base / CHROMIUM_PORTABLE_FILENAME
+    if portable_encoded is None:
+        portable_target.unlink(missing_ok=True)
     else:
-        by_key = {(c["domain"], c["path"], c["name"]): c for c in _read_portable_chromium_cookies(base)}
-        pending_by_key = {(c["domain"], c["path"], c["name"]): c for c in read_pending_session_cookies(base)}
-        for c in items:
-            key = (c["domain"], c["path"], c["name"])
-            by_key[key] = c
-            if c["expires"] == -1:
-                pending_by_key[key] = c
-            else:
-                pending_by_key.pop(key, None)
-        portable = list(by_key.values())
-        pending = list(pending_by_key.values())
-    save_portable_chromium_cookies(base, portable)
-    save_pending_session_cookies(base, pending)
+        secret_store._write_atomic_bytes(portable_target, portable_encoded.encode("utf-8"))
+
+    pending_target = base / PENDING_SESSION_FILENAME
+    if pending_encoded is None:
+        pending_target.unlink(missing_ok=True)
+    else:
+        secret_store._write_atomic_bytes(pending_target, pending_encoded.encode("utf-8"))
+
     return {"applied": len(items), "mode": mode}
 
 
@@ -730,22 +995,61 @@ def write_cookies(
 def hydrate_portable_chromium_cookies(
     user_data_dir: str | Path, *, backup_key: bytes | None = None
 ) -> int:
-    """Re-encrypt portable Chromium cookies after backup restore and materialize
-    plaintext v24 SQLite rows so cross-machine restores work without the source
-    machine's OS Keychain/DPAPI secret.
+    """Re-encrypt portable & pending Chromium cookies after backup restore with the
+    destination master key and queue them for CDP injection on launch — never
+    writing plaintext cookie values into SQLite. Also scrubs any legacy plaintext
+    rows from pre-#25 backups.
     """
     base = Path(user_data_dir)
     pending_path = base / PENDING_SESSION_FILENAME
+    portable_path = base / CHROMIUM_PORTABLE_FILENAME
+
+    pending_items: list[dict[str, Any]] = []
     if pending_path.is_file() and not pending_path.is_symlink():
         pending_items = read_pending_session_cookies(base, key=backup_key, strict=True)
-        save_pending_session_cookies(base, pending_items)
-    portable_path = base / CHROMIUM_PORTABLE_FILENAME
-    if not portable_path.is_file() or portable_path.is_symlink():
-        return 0
-    items = _read_portable_chromium_cookies(base, key=backup_key, strict=True)
-    if not items:
-        return 0
-    save_portable_chromium_cookies(base, items)
-    db_path = chromium_cookies_path(base)
-    _write_chromium_sqlite(db_path, items, replace_all=False)
-    return len(items)
+
+    portable_items: list[dict[str, Any]] = []
+    if portable_path.is_file() and not portable_path.is_symlink():
+        portable_items = _read_portable_chromium_cookies(base, key=backup_key, strict=True)
+
+    legacy_plaintext: list[dict[str, Any]] = []
+    for candidate in (base / rel for rel in CHROMIUM_COOKIE_DATABASES):
+        if candidate.is_file() and not candidate.is_symlink():
+            legacy_plaintext.extend(_read_plaintext_rows_from_sqlite(candidate))
+
+    by_key: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for item in portable_items:
+        by_key[(item["domain"], item["path"], item["name"])] = item
+    for item in legacy_plaintext:
+        by_key[(item["domain"], item["path"], item["name"])] = item
+
+    pending_by_key: dict[tuple[str, str, str], dict[str, Any]] = dict(by_key)
+    for item in pending_items:
+        key = (item["domain"], item["path"], item["name"])
+        pending_by_key[key] = item
+        by_key.setdefault(key, item)
+
+    merged_portable = list(by_key.values())
+    merged_pending = list(pending_by_key.values())
+
+    if merged_portable:
+        save_portable_chromium_cookies(base, merged_portable)
+    elif portable_path.exists():
+        portable_path.unlink(missing_ok=True)
+
+    if merged_pending:
+        save_pending_session_cookies(base, merged_pending)
+    elif pending_path.exists():
+        pending_path.unlink(missing_ok=True)
+
+    delete_keys = list(by_key.keys())
+    for candidate in (base / rel for rel in CHROMIUM_COOKIE_DATABASES):
+        if candidate.is_file() and not candidate.is_symlink():
+            _scrub_sqlite_file(
+                candidate,
+                delete_keys=delete_keys,
+                ensure_schema=False,
+                scrub_all_plaintext=True,
+            )
+
+    return len(merged_portable)

@@ -421,6 +421,12 @@ req.onsuccess = () => {
     thread.start()
 
     def _run_and_read_title(profile_dir: Path, url: str, extra_args: tuple[str, ...] = ()) -> str:
+        from moltskin.services.core import cdp
+
+        port_file = profile_dir / "DevToolsActivePort"
+        port_file.unlink(missing_ok=True)
+        pending_cookies = cookie_store.read_pending_session_cookies(profile_dir)
+        initial_url = "about:blank" if pending_cookies else url
         proc = subprocess.Popen(
             [
                 str(binary),
@@ -431,14 +437,16 @@ req.onsuccess = () => {
                 "--use-mock-keychain",
                 "--remote-debugging-port=0",
                 *extra_args,
-                url,
+                initial_url,
             ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        port_file = profile_dir / "DevToolsActivePort"
         title = ""
         try:
+            if pending_cookies:
+                cdp.apply_session_cookies_and_open(profile_dir, pending_cookies, [url], timeout=15.0)
+                cookie_store.clear_pending_session_cookies(profile_dir)
             for _ in range(50):
                 if port_file.is_file():
                     cdp_port = int(port_file.read_text(encoding="utf-8").splitlines()[0])

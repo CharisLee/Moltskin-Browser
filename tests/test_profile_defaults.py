@@ -666,7 +666,8 @@ def test_bookmark_bar_default_enabled_and_respects_manual_hide(data_dir: Path, t
     prefs3 = json.loads((p_manual / "Default" / "Preferences").read_text(encoding="utf-8"))
     assert prefs3["bookmark_bar"]["show_on_all_tabs"] is False
 
-    # 4) Importing Bookmarks via local_profile_import also enables bookmark bar by default
+    # 4) Importing Bookmarks via local_profile_import enables bookmark bar when Preferences exists,
+    # while leaving a brand-new target clean until prepare_launch() writes Moltskin's Preferences.
     src = tmp_path / "src_bm"
     (src / "Default").mkdir(parents=True)
     (src / "Default" / "Bookmarks").write_text(
@@ -674,6 +675,8 @@ def test_bookmark_bar_default_enabled_and_respects_manual_hide(data_dir: Path, t
         encoding="utf-8",
     )
     dst = tmp_path / "dst_bm"
+    (dst / "Default").mkdir(parents=True)
+    (dst / "Default" / "Preferences").write_text('{"profile":{"name":"Moltskin"}}', encoding="utf-8")
     res = lpi.import_local_profile_dir(dst, str(src), parts=("bookmarks",))
     assert "bookmarks" in res["imported_parts"]
     dst_prefs = json.loads((dst / "Default" / "Preferences").read_text(encoding="utf-8"))

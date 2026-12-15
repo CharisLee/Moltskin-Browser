@@ -45,6 +45,7 @@ def _read_profile_cookies(row: sqlite3.Row, domain: str = "") -> list[dict[str, 
                 config.stored_profile_directory(row["id"], row["user_data_dir"])
             )
             cookie_store.save_portable_chromium_cookies(row["user_data_dir"], live)
+            cookie_store.clear_pending_session_cookies(row["user_data_dir"])
             if domain:
                 needle = domain.lower().lstrip(".")
                 return [c for c in live if needle in c["domain"].lower()]

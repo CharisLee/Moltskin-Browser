@@ -234,12 +234,24 @@ def _write_archive(workdir: Path, include_profiles: bool, *, passphrase: str | N
                         cookie_store.read_cookies(base, strict=True)
                 except cookie_store.CookieSnapshotError as exc:
                     raise cookie_store.CookieSnapshotError(f"窗口「{profile['name']}」无法生成完整备份。{exc}", exc.code) from exc
+                extracted_plaintext: list[dict[str, Any]] = []
+                deferred_enc_files: dict[str, Path] = {}
                 for file_path, rel_arc in _iter_chromium_state_files(base):
+                    if rel_arc in (
+                        cookie_store.CHROMIUM_PORTABLE_FILENAME,
+                        cookie_store.PENDING_SESSION_FILENAME,
+                    ):
+                        deferred_enc_files[rel_arc] = file_path
+                        continue
                     if rel_arc in cookie_store.CHROMIUM_COOKIE_DATABASES:
                         # A byte copy can miss committed WAL frames. Use the
-                        # SQLite backup API and never pair it with an old journal.
+                        # SQLite backup API, then scrub any legacy plaintext rows
+                        # and VACUUM so the backup archive never carries plaintext
+                        # cookie values.
                         file_copy = workdir / "cookies.sqlite"
                         _copy_database(file_path, file_copy)
+                        plain_rows, _ = cookie_store.scrub_cookie_db_copy(file_copy)
+                        extracted_plaintext.extend(plain_rows)
                         zf.write(file_copy, f"profiles/{profile['id']}/{rel_arc}")
                         file_copy.unlink()
                         cookie_profiles.add(profile["id"])
@@ -247,6 +259,34 @@ def _write_archive(workdir: Path, include_profiles: bool, *, passphrase: str | N
                     if rel_arc in cookie_store.CHROMIUM_COOKIE_FILES and rel_arc.endswith("-journal"):
                         continue
                     zf.write(file_path, f"profiles/{profile['id']}/{rel_arc}")
+
+                if extracted_plaintext:
+                    portable_by_key = {
+                        (c["domain"], c["path"], c["name"]): c
+                        for c in cookie_store._read_portable_chromium_cookies(base)
+                    }
+                    pending_by_key = {
+                        (c["domain"], c["path"], c["name"]): c
+                        for c in cookie_store.read_pending_session_cookies(base)
+                    }
+                    for item in extracted_plaintext:
+                        ckey = (item["domain"], item["path"], item["name"])
+                        portable_by_key[ckey] = item
+                        pending_by_key[ckey] = item
+                    enc_portable = encrypt(json.dumps(list(portable_by_key.values()), ensure_ascii=False))
+                    enc_pending = encrypt(json.dumps(list(pending_by_key.values()), ensure_ascii=False))
+                    assert enc_portable is not None and enc_pending is not None
+                    zf.writestr(
+                        f"profiles/{profile['id']}/{cookie_store.CHROMIUM_PORTABLE_FILENAME}",
+                        enc_portable.encode("utf-8"),
+                    )
+                    zf.writestr(
+                        f"profiles/{profile['id']}/{cookie_store.PENDING_SESSION_FILENAME}",
+                        enc_pending.encode("utf-8"),
+                    )
+                else:
+                    for rel_arc, file_path in deferred_enc_files.items():
+                        zf.write(file_path, f"profiles/{profile['id']}/{rel_arc}")
 
         zf.writestr(
             MANIFEST,
@@ -257,6 +297,8 @@ def _write_archive(workdir: Path, include_profiles: bool, *, passphrase: str | N
                     "created_at": datetime.now(timezone.utc).isoformat(),
                     "include_profiles": include_profiles,
                     "cookie_profiles": sorted(cookie_profiles),
+                    "cookie_storage": "encrypted-only",
+                    "plaintext_cookies_scrubbed": True,
                     "key_mode": "passphrase" if (passphrase and passphrase.strip()) else key_storage_mode(),
                     "profiles": profiles,
                     "trashed_profiles": trashed,

@@ -10,7 +10,7 @@ import subprocess
 import sys
 from typing import Any
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
@@ -156,7 +156,10 @@ def pick_local_directory(payload: dict[str, Any] | None = None):
 
 
 @router.get("/api/v1/backup")
-def download_backup(include_profiles: bool = False):
+def download_backup(
+    include_profiles: bool = False,
+    x_backup_passphrase: str | None = Header(default=None, alias="X-Backup-Passphrase"),
+):
     if include_profiles:
         with db.session() as conn:
             running = conn.execute(
@@ -171,13 +174,20 @@ def download_backup(include_profiles: bool = False):
                 },
             )
     try:
-        path = backup_store.create(include_profiles=include_profiles)
+        path = backup_store.create(
+            include_profiles=include_profiles,
+            passphrase=x_backup_passphrase,
+        )
     except CookieSnapshotError as exc:
         raise HTTPException(409, detail={"code": exc.code, "message": str(exc)}) from exc
     except ValueError as exc:
         raise HTTPException(409, detail={"code": "INVALID_PROFILE_DIRECTORY", "message": str(exc)}) from exc
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    db.log("backup.create", None, {"include_profiles": include_profiles})
+    db.log(
+        "backup.create",
+        None,
+        {"include_profiles": include_profiles, "passphrase_protected": bool(x_backup_passphrase and x_backup_passphrase.strip())},
+    )
     return FileResponse(
         path,
         media_type="application/zip",
@@ -187,7 +197,11 @@ def download_backup(include_profiles: bool = False):
 
 
 @router.post("/api/v1/backup/restore")
-def restore_backup(file: UploadFile = File(...)):
+def restore_backup(
+    file: UploadFile = File(...),
+    passphrase: str | None = Form(default=None),
+    x_backup_passphrase: str | None = Header(default=None, alias="X-Backup-Passphrase"),
+):
     with db.session() as conn:
         running = conn.execute("SELECT COUNT(*) AS n FROM profiles WHERE status='running'").fetchone()["n"]
     if running:
@@ -197,8 +211,9 @@ def restore_backup(file: UploadFile = File(...)):
     archive = file.file.read()
     if len(archive) > 2 * 1024 * 1024 * 1024:
         raise HTTPException(413, detail={"code": "TOO_LARGE", "message": "备份文件过大"})
+    effective_passphrase = passphrase if (passphrase is not None and passphrase != "") else x_backup_passphrase
     try:
-        result = backup_store.restore(archive)
+        result = backup_store.restore(archive, passphrase=effective_passphrase)
     except ValueError as exc:
         raise HTTPException(422, detail={"code": "BAD_BACKUP", "message": str(exc)})
     except backup_store.BackupRestoreError as exc:

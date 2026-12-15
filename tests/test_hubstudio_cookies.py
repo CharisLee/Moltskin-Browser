@@ -210,7 +210,15 @@ def test_chromium_sqlite_trigger_error_rolls_back_without_corrupting_cookies(tmp
     db_path = cookies.chromium_cookies_path(tmp_path)
     with closing(sqlite3.connect(db_path)) as db, db:
         db.execute(
-            "CREATE TRIGGER fail_insert BEFORE INSERT ON cookies BEGIN "
+            "INSERT INTO cookies ("
+            "creation_utc, host_key, top_frame_site_key, name, value, encrypted_value, "
+            "path, expires_utc, is_secure, is_httponly, last_access_utc, has_expires, "
+            "is_persistent, priority, samesite, source_scheme, source_port, "
+            "last_update_utc, source_type, has_cross_site_ancestor"
+            ") VALUES (1, 'example.test', '', 'sid', '', X'763130beef', '/', 0, 1, 1, 1, 0, 0, 1, 0, 2, 443, 1, 1, 0)"
+        )
+        db.execute(
+            "CREATE TRIGGER fail_delete BEFORE DELETE ON cookies BEGIN "
             "SELECT RAISE(ABORT, 'simulated partial write failure'); END"
         )
     replacement, _ = cookies.parse_payload([hub_cookie("replacement")])
@@ -236,18 +244,26 @@ def test_import_matches_chromium_v24_cookie_storage(tmp_path):
         )
     items, _ = cookies.parse_payload([record])
     cookies.write_cookies(tmp_path, items)
+    # Zero plaintext rows written to SQLite for imported unpartitioned cookies!
+    assert b"test-only" not in db_path.read_bytes()
     with closing(sqlite3.connect(db_path)) as db:
         version = db.execute("SELECT value FROM meta WHERE key='version'").fetchone()
         assert version == ("24",)
-        expires_utc, same_site = db.execute(
-            "SELECT expires_utc, samesite FROM cookies WHERE top_frame_site_key=''"
-        ).fetchone()
-        expected_seconds = datetime.fromisoformat(record["Expires"]).timestamp()
-        assert expires_utc == round((expected_seconds + cookies.CHROMIUM_EPOCH_DELTA) * 1_000_000)
-        assert same_site == 0
+        assert db.execute(
+            "SELECT COUNT(*) FROM cookies WHERE top_frame_site_key=''"
+        ).fetchone()[0] == 0
         assert db.execute(
             "SELECT value FROM cookies WHERE top_frame_site_key!=''"
         ).fetchall() == [("partition fixture",)]
+    # Exact Chromium microsecond expiry & SameSite preserved in Fernet-encrypted storage
+    pending = cookies.read_pending_session_cookies(tmp_path, strict=True)
+    assert len(pending) == 1
+    expected_seconds = datetime.fromisoformat(record["Expires"]).timestamp()
+    assert cookies._unix_to_chromium_utc(pending[0]["expires"]) == round(
+        (expected_seconds + cookies.CHROMIUM_EPOCH_DELTA) * 1_000_000
+    )
+    assert pending[0]["sameSite"] == "no_restriction"
+    assert pending[0]["value"] == "test-only"
 
 
 def test_session_cookie_persists_with_minus_one_expiry_in_selected_profile(tmp_path):

@@ -216,16 +216,30 @@ def test_chromium_login_state_backup_excludes_caches_and_restores_across_machine
             fp.write_bytes(content)
 
         # Simulate foreign OS Keychain encrypted_value in SQLite that a new machine cannot decrypt:
-        # hydrate_portable_chromium_cookies must materialize plaintext v24 rows on the new machine!
+        # hydrate_portable_chromium_cookies must re-encrypt into encrypted pending injection
+        # WITHOUT ever writing plaintext rows into SQLite!
         with closing(sqlite3.connect(pdir / "Default" / "Network" / "Cookies")) as c, c:
-            c.execute("UPDATE cookies SET value='', encrypted_value=X'763130deadbeef'")
+            c.execute(
+                "INSERT INTO cookies ("
+                "creation_utc, host_key, top_frame_site_key, name, value, encrypted_value, "
+                "path, expires_utc, is_secure, is_httponly, last_access_utc, has_expires, "
+                "is_persistent, priority, samesite, source_scheme, source_port, "
+                "last_update_utc, source_type, has_cross_site_ancestor"
+                ") VALUES (1, '.shop.example', '', 'session_token', '', X'763130deadbeef', "
+                "'/', 13537900800000000, 1, 1, 1, 1, 1, 1, 1, 2, 443, 1, 1, 0)"
+            )
 
         archive = source.get("/api/v1/backup?include_profiles=true").raise_for_status().content
 
     with zipfile.ZipFile(io.BytesIO(archive)) as zf:
         names = set(zf.namelist())
         manifest = json.loads(zf.read("manifest.json"))
+        # Zero plaintext cookie secret bytes anywhere inside the backup archive!
+        for member in names:
+            assert b"sec_998877" not in zf.read(member), f"plaintext cookie leaked in zip member {member}"
     assert manifest["profile_data_excluded"] == []
+    assert manifest["plaintext_cookies_scrubbed"] is True
+    assert manifest["cookie_storage"] == "encrypted-only"
     assert f"profiles/{pid}/Default/LocalStorage/leveldb/000003.log" in names
     assert f"profiles/{pid}/Default/IndexedDB/https_shop.example_0.indexeddb.leveldb/CURRENT" in names
     assert f"profiles/{pid}/Default/Local Extension Settings/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/000005.ldb" in names
@@ -251,15 +265,23 @@ def test_chromium_login_state_backup_excludes_caches_and_restores_across_machine
         assert (restored_dir / "Default/Local Extension Settings/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/000005.ldb").read_bytes() == b"wallet-vault"
         assert not (restored_dir / "Default/Cache").exists()
 
-        # Cookies API on Machine B reads decrypted portable cookies cleanly, and SQLite has hydrated plaintext for Chromium!
+        # Cookies API on Machine B reads decrypted portable cookies cleanly, while SQLite
+        # contains ZERO plaintext rows and cookies are queued in Fernet-encrypted pending file!
         cookies_resp = dest.get(f"/api/v1/profiles/{pid}/cookies").raise_for_status().json()["data"]
         assert len(cookies_resp["cookies"]) == 1
         assert cookies_resp["cookies"][0]["name"] == "session_token"
         assert cookies_resp["cookies"][0]["value"] == "sec_998877"
 
-        with closing(sqlite3.connect(restored_dir / "Default" / "Network" / "Cookies")) as c:
-            row = c.execute("SELECT value, encrypted_value FROM cookies WHERE name='session_token'").fetchone()
-        assert row == ("sec_998877", b"")
+        restored_sqlite = restored_dir / "Default" / "Network" / "Cookies"
+        assert b"sec_998877" not in restored_sqlite.read_bytes()
+        with closing(sqlite3.connect(restored_sqlite)) as c:
+            assert c.execute("SELECT COUNT(*) FROM cookies WHERE value != ''").fetchone()[0] == 0
+        from moltskin.services.core import cookies as cookie_store, secret_store
+        pending_file = restored_dir / cookie_store.PENDING_SESSION_FILENAME
+        assert secret_store.is_encrypted(pending_file.read_text(encoding="utf-8").strip())
+        assert b"sec_998877" not in pending_file.read_bytes()
+        pending = cookie_store.read_pending_session_cookies(restored_dir, strict=True)
+        assert [c["value"] for c in pending] == ["sec_998877"]
 
         # Verify Chromium state-size and sync-from between two Chromium profiles.
         clone = dest.post(f"/api/v1/profiles/{pid}/duplicate").raise_for_status().json()["data"]
@@ -378,20 +400,25 @@ def test_native_chromium_loads_hydrated_cookies_and_restored_storage_across_root
                         pass
                     time.sleep(0.05)
                 url = f"http://127.0.0.1:{port}{path}"
-                last_nav_err: Exception | None = None
-                for attempt in range(3):
-                    try:
-                        cdp.navigate(target_dir, url, wait_until="load", timeout=15.0)
-                        last_nav_err = None
-                        break
-                    except cdp.CDPError as exc:
-                        last_nav_err = exc
-                        if "ERR_ABORTED" in str(exc) and attempt < 2:
-                            time.sleep(0.35)
-                            continue
-                        raise
-                if last_nav_err is not None:
-                    raise last_nav_err
+                pending_cookies = cookie_store.read_pending_session_cookies(target_dir)
+                if pending_cookies:
+                    cdp.apply_session_cookies_and_open(target_dir, pending_cookies, [url], timeout=15.0)
+                    cookie_store.clear_pending_session_cookies(target_dir)
+                else:
+                    last_nav_err: Exception | None = None
+                    for attempt in range(3):
+                        try:
+                            cdp.navigate(target_dir, url, wait_until="load", timeout=15.0)
+                            last_nav_err = None
+                            break
+                        except cdp.CDPError as exc:
+                            last_nav_err = exc
+                            if "ERR_ABORTED" in str(exc) and attempt < 2:
+                                time.sleep(0.35)
+                                continue
+                            raise
+                    if last_nav_err is not None:
+                        raise last_nav_err
                 assert done.wait(timeout=20), (
                     f"timed out waiting for POST /report on {path}; "
                     f"stderr={stderr_log.read_text(encoding='utf-8', errors='replace')[-1200:]}"
@@ -442,6 +469,9 @@ def test_native_chromium_loads_hydrated_cookies_and_restored_storage_across_root
         archive_path = backup.create(include_profiles=True)
         archive_bytes = archive_path.read_bytes()
         __import__("shutil").rmtree(archive_path.parent, ignore_errors=True)
+        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as zf:
+            for member in zf.namelist():
+                assert b"portable_cookie_777" not in zf.read(member)
 
         # Restore into a new data directory and launch Chromium to verify Cookie + LocalStorage + IndexedDB!
         dest_root = tmp_path / "restored-root"
@@ -454,8 +484,10 @@ def test_native_chromium_loads_hydrated_cookies_and_restored_storage_across_root
         config.SELFTEST_DIR = dest_root / "selftest"
         config.TOKEN_PATH = dest_root / "api.token"
         backup.restore(archive_bytes)
+        restored_pdir = config.profile_directory(pid)
+        assert b"portable_cookie_777" not in (restored_pdir / "Default" / "Network" / "Cookies").read_bytes()
 
-        verify = run_browser(config.profile_directory(pid), "/verify")
+        verify = run_browser(restored_pdir, "/verify")
         assert "auth_sid=portable_cookie_777" in verify["cookie"]
         assert verify["ls"] == "persist_ls_42"
         assert verify["idb"] == "persist_idb_99"

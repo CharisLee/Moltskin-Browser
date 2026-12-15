@@ -852,7 +852,7 @@ def import_local_profile_dir(
                 rolled_back=rollback_ok,
             ) from exc
 
-        if "bookmarks" in imported_parts:
+        if "bookmarks" in imported_parts and (target_path / "Default" / "Preferences").is_file():
             try:
                 from . import chromium, profile_defaults
 

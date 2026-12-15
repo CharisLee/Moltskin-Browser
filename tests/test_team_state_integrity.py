@@ -82,8 +82,24 @@ def test_incomplete_source_never_advances_revision_or_exports(published, monkeyp
     elif failure == "sqlite":
         db_path.write_bytes(b"bad database")
     elif failure in ("encrypted", "updated"):
+        future_utc = cookies._chromium_now_utc() + 60_000_000
         with closing(sqlite3.connect(db_path)) as conn:
-            conn.execute("UPDATE cookies SET value='', encrypted_value=X'0102', last_update_utc=last_update_utc+60000000")
+            conn.execute(
+                "INSERT INTO cookies ("
+                "creation_utc, host_key, top_frame_site_key, name, value, encrypted_value, "
+                "path, expires_utc, is_secure, is_httponly, last_access_utc, has_expires, "
+                "is_persistent, priority, samesite, source_scheme, source_port, "
+                "last_update_utc, source_type, has_cross_site_ancestor"
+                ") VALUES (?, ?, '', ?, '', X'0102', '/', ?, 0, 0, ?, 1, 1, 1, -1, 1, 80, ?, 1, 0)",
+                (
+                    future_utc,
+                    THEME["domain"],
+                    THEME["name"],
+                    cookies._unix_to_chromium_utc(THEME["expires"]),
+                    future_utc,
+                    future_utc,
+                ),
+            )
             conn.commit()
         if failure == "encrypted":
             snapshot.unlink()
@@ -550,17 +566,34 @@ def test_full_restore_replaces_cookie_files_as_one_set(published):
 
 def test_full_backup_includes_committed_wal_changes(published):
     root = config.profile_directory(published)
+    cookies.clear_pending_session_cookies(root)
     with closing(sqlite3.connect(cookies.chromium_cookies_path(root))) as conn:
         assert conn.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
-        conn.execute("UPDATE cookies SET value='amber'")
+        now_utc = cookies._chromium_now_utc()
+        conn.execute(
+            "INSERT INTO cookies ("
+            "creation_utc, host_key, top_frame_site_key, name, value, encrypted_value, "
+            "path, expires_utc, is_secure, is_httponly, last_access_utc, has_expires, "
+            "is_persistent, priority, samesite, source_scheme, source_port, "
+            "last_update_utc, source_type, has_cross_site_ancestor"
+            ") VALUES (?, ?, '', ?, 'amber', X'', '/', ?, 0, 0, ?, 1, 1, 1, -1, 1, 80, ?, 1, 0)",
+            (now_utc, THEME["domain"], THEME["name"], cookies._unix_to_chromium_utc(THEME["expires"]), now_utc, now_utc),
+        )
         conn.commit()
         cookies.save_portable_chromium_cookies(root, [dict(THEME, value="amber")])
         archive = backup.create(include_profiles=True)
     try:
         with zipfile.ZipFile(archive) as src:
+            # Backup must scrub plaintext WAL rows from archived SQLite (0 plaintext bytes!)
+            for member in src.namelist():
+                assert b"amber" not in src.read(member), f"plaintext cookie leaked in {member}"
             extracted = src.extract(f"profiles/{published}/Default/Network/Cookies", archive.parent)
         with closing(sqlite3.connect(extracted)) as conn:
-            assert conn.execute("SELECT value FROM cookies").fetchone() == ("amber",)
+            assert conn.execute("SELECT COUNT(*) FROM cookies WHERE value != ''").fetchone()[0] == 0
+        # Yet restoring the archive faithfully recovers the committed WAL value via encrypted snapshots!
+        cookies.write_cookies(root, [], mode="replace")
+        backup.restore(archive.read_bytes())
+        assert [c["value"] for c in cookies.read_cookies(root, strict=True)] == ["amber"]
     finally:
         shutil.rmtree(archive.parent)
 
@@ -597,9 +630,18 @@ def test_native_chips_partitioned_cookies_do_not_block_snapshot_sync_or_backup(p
     assert launcher._save_portable_snapshot(root, retry=False)
 
     # Simulate real Chromium storing a native encrypted CHIPS row alongside the
-    # updated unpartitioned cookie in Default/Network/Cookies.
+    # updated OS-encrypted unpartitioned cookie in Default/Network/Cookies.
     with closing(sqlite3.connect(cookies.chromium_cookies_path(root))) as conn, conn:
-        conn.execute("UPDATE cookies SET value='cobalt'")
+        conn.execute(
+            "INSERT INTO cookies ("
+            "creation_utc, host_key, top_frame_site_key, name, value, encrypted_value, "
+            "path, expires_utc, is_secure, is_httponly, last_access_utc, has_expires, "
+            "is_persistent, priority, samesite, source_scheme, source_port, "
+            "last_update_utc, source_type, has_cross_site_ancestor"
+            ") VALUES (1, ?, '', ?, '', X'763130cafebabe', "
+            "'/', ?, 0, 0, 1, 1, 1, 1, -1, 1, 80, 1, 1, 0)",
+            (THEME["domain"], THEME["name"], cookies._unix_to_chromium_utc(THEME["expires"])),
+        )
         conn.execute(
             "INSERT INTO cookies ("
             "creation_utc, host_key, top_frame_site_key, name, value, encrypted_value, "
