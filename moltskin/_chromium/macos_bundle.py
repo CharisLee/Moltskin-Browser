@@ -297,9 +297,12 @@ def ensure_panel_app(browser_binary: Path, data_dir: Path) -> Path:
             else:
                 staged.rename(panel_app)
 
+    # Keep the internal panel Chromium wrapper unregistered from LaunchServices so macOS
+    # Spotlight / Apps does not display a duplicate app icon alongside /Applications/Moltskin*.app.
+    # open_panel.py launches panel_exec directly via subprocess, which reads app.icns from the bundle.
     if _LSREGISTER.is_file():
         subprocess.run(
-            [str(_LSREGISTER), "-f", str(panel_app)],
+            [str(_LSREGISTER), "-u", str(panel_app)],
             check=False,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
