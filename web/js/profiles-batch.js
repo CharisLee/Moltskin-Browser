@@ -441,13 +441,26 @@ async function openModulePicker(ids) {
       if (!groups.has(key)) groups.set(key, { ids: [], modules: merged });
       groups.get(key).ids.push(id);
     }
+    let okTotal = 0, failedTotal = 0, firstErr = "";
     for (const grp of groups.values()) {
-      await api("/profiles/batch", {
+      const batchRes = await api("/profiles/batch", {
         method: "POST",
         body: JSON.stringify({ action: "module", ids: grp.ids, modules: grp.modules, module: grp.modules.join(",") }),
       });
+      okTotal += Number(batchRes?.ok || 0);
+      failedTotal += Number(batchRes?.failed || 0);
+      if (!firstErr) {
+        const f = (batchRes?.results || []).find((r) => !r.ok);
+        if (f?.error?.message) firstErr = f.error.message;
+      }
     }
-    toast(chosen.length ? `已设为「${moduleLabelsText(chosen)}」` : "已清除所属模块");
+    if (okTotal === 0) {
+      toast(`所属模块设置未生效（0 个窗口受影响）${firstErr ? `：${firstErr}` : ""}`, true);
+    } else if (failedTotal > 0) {
+      toast(`已更新 ${okTotal} 个窗口所属模块，失败 ${failedTotal} 个${firstErr ? `（${firstErr}）` : ""}`, true);
+    } else {
+      toast(chosen.length ? `已设为「${moduleLabelsText(chosen)}」（${okTotal} 个窗口）` : `已清除所属模块（${okTotal} 个窗口）`);
+    }
     await refresh({ silent: true });
   } catch (err) { toast(err.message, true); }
 }

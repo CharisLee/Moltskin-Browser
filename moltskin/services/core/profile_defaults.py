@@ -124,6 +124,7 @@ def normalize_profile_defaults(raw: Any) -> dict[str, Any]:
     out["chromium_mute_audio"] = bool(raw.get("chromium_mute_audio", False))
     out["chromium_canvas_noise"] = bool(raw.get("chromium_canvas_noise", False))
     out["chromium_audio_noise"] = bool(raw.get("chromium_audio_noise", False))
+    out["show_bookmark_bar"] = bool(raw.get("show_bookmark_bar", True))
     return out
 
 

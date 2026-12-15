@@ -9,6 +9,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import time
 from typing import Any
 import urllib.error
@@ -536,6 +537,7 @@ def get_settings():
     data.setdefault("background_resident", True)
     data.setdefault("quit_on_last_window_close", True)
     data.setdefault("direct_ip_probe_enabled", True)
+    data.setdefault("ui_mode", "light")
     data.setdefault("social_notify_desktop", True)
     data.setdefault("social_notify_on_success", False)
     data.setdefault("social_notify_webhook_url", "")
@@ -551,6 +553,38 @@ def _sync_background_resident_flag(enabled: bool) -> None:
         flag_path.write_text("1" if enabled else "0", encoding="utf-8")
     except OSError:
         pass
+
+
+def _post_macos_panel_theme_notification() -> None:
+    if sys.platform != "darwin":
+        return
+    try:
+        import ctypes
+
+        cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        cf.CFNotificationCenterGetDistributedCenter.restype = ctypes.c_void_p
+        cf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+        cf.CFStringCreateWithCString.restype = ctypes.c_void_p
+        cf.CFNotificationCenterPostNotification.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_bool
+        ]
+        cf.CFRelease.argtypes = [ctypes.c_void_p]
+        center = cf.CFNotificationCenterGetDistributedCenter()
+        name = cf.CFStringCreateWithCString(None, b"com.moltskin.panel.themeChanged", 0x08000100)
+        if center and name:
+            cf.CFNotificationCenterPostNotification(center, name, None, None, True)
+            cf.CFRelease(name)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _sync_panel_ui_mode(mode: str) -> None:
+    norm = "dark" if str(mode or "").strip().lower() == "dark" else "light"
+    try:
+        (config.DATA_DIR / "panel_ui_mode").write_text(norm, encoding="utf-8")
+    except OSError:
+        pass
+    _post_macos_panel_theme_notification()
 
 
 @router.put("/api/v1/settings")
@@ -576,9 +610,13 @@ def put_settings(payload: dict[str, Any]):
         if key in allowed:
             if key in ("quit_on_last_window_close", "direct_ip_probe_enabled"):
                 value = bool(value)
+            elif key == "ui_mode":
+                value = "dark" if str(value or "").strip().lower() == "dark" else "light"
             db.set_setting(key, value)
             if key == "background_resident":
                 _sync_background_resident_flag(bool(value))
+            elif key == "ui_mode":
+                _sync_panel_ui_mode(str(value))
     return get_settings()
 
 

@@ -1457,3 +1457,20 @@ def test_open_core_hides_extension_modules_in_table_import_and_preserves_them_on
     updated = panel.evaluate("(id) => api('/profiles/' + id)", created_id)
     assert updated["remark"] == "edited in open-core"
     assert set(updated["modules"]) == {"social", "sales"}
+
+
+def test_dark_mode_proxy_box_and_ui_mode_sync(panel, data_dir):
+    panel.wait_for_function("!state.loading && !dashboardLoading")
+    panel.evaluate("() => window.MoltskinAppearance.setMode('dark')")
+    panel.wait_for_function("() => document.documentElement.getAttribute('data-mode') === 'dark'")
+    panel.evaluate("() => openProfileModal(null, { section: 'profileNetwork' })")
+    expect(panel.locator("#profileMask")).to_be_visible()
+
+    bg = panel.eval_on_selector("#fCustomProxyBox", "el => getComputedStyle(el).backgroundColor")
+    # Must be dark panel-2 (#1b2431 -> rgb(27, 36, 49)), never white (#fafbfc -> rgb(250, 251, 252))
+    assert bg == "rgb(27, 36, 49)", f"Unexpected dark mode proxy box bg: {bg}"
+    meta_tc = panel.eval_on_selector('meta[name="theme-color"]', "el => el.getAttribute('content')")
+    assert meta_tc == "#0f141c"
+    # Verify panel_ui_mode file synced for macOS native titlebar shim
+    panel.wait_for_timeout(300)
+    assert (data_dir / "panel_ui_mode").read_text(encoding="utf-8").strip() == "dark"

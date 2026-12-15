@@ -80,11 +80,20 @@
     syncToggleButtons("data-fontsize-choice", currentFontSize);
   }
 
+  function syncNativeChromeMode(mode) {
+    if (typeof api !== "function") return;
+    api("/settings", {
+      method: "PUT",
+      body: JSON.stringify({ ui_mode: mode }),
+    }).catch(() => {});
+  }
+
   function setMode(mode) {
     if (!MODES.has(mode)) return;
     currentMode = mode;
     try { localStorage.setItem(MODE_STORAGE_KEY, mode); } catch (_) {}
     applyAppearance();
+    syncNativeChromeMode(mode);
   }
 
   function setAccent(accent) {
@@ -707,6 +716,7 @@
       renderUsageSummary(lastUsageData || { dates: [], windows: { daily_limit: 20000 }, tokens: {} });
     } catch (_) {}
     loadUsageSummary();
+    syncNativeChromeMode(currentMode);
   }
 
   window.MoltskinAppearance = {

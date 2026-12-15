@@ -201,8 +201,18 @@ def _service_env(port: int, data: Path) -> dict[str, str]:
                 MOLTSKIN_DATA_DIR=str(data), MOLTSKIN_MANAGER_URL=f"http://127.0.0.1:{port}")
 
 
-def _ensure_panel_preferences(profile: Path) -> None:
-    """Disable Chromium's built-in password manager & autofill on the local control panel profile."""
+def _read_panel_ui_mode(data: Path) -> str:
+    try:
+        raw = (data / "panel_ui_mode").read_text(encoding="utf-8").strip().lower()
+        if raw in ("light", "dark"):
+            return raw
+    except OSError:
+        pass
+    return "light"
+
+
+def _ensure_panel_preferences(profile: Path, data: Path | None = None) -> None:
+    """Disable Chromium's built-in password manager & sync panel color scheme."""
     try:
         default_dir = profile / "Default"
         default_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -223,6 +233,13 @@ def _ensure_panel_preferences(profile: Path) -> None:
         autofill_section = prefs.setdefault("autofill", {})
         if isinstance(autofill_section, dict):
             autofill_section["profile_enabled"] = False
+        if data is not None:
+            mode = _read_panel_ui_mode(data)
+            browser_section = prefs.setdefault("browser", {})
+            if isinstance(browser_section, dict):
+                theme_section = browser_section.setdefault("theme", {})
+                if isinstance(theme_section, dict):
+                    theme_section["color_scheme2"] = 2 if mode == "dark" else 1
         tmp_path = default_dir / "Preferences.tmp"
         tmp_path.write_text(json.dumps(prefs, ensure_ascii=False), encoding="utf-8")
         tmp_path.replace(prefs_path)
@@ -381,7 +398,7 @@ def open_manager(port: int, data: Path) -> None:
                 elif app_switch in _process_command(int(pid)).split():
                     profile = previous
             profile.mkdir(mode=0o700, exist_ok=True)
-            _ensure_panel_preferences(profile)
+            _ensure_panel_preferences(profile, data)
             pid = manager_pid(profile, port, saved_port)
             if pid and current_ver and saved_version.is_file():
                 try:
@@ -452,6 +469,7 @@ def open_manager(port: int, data: Path) -> None:
                     panel_env["DYLD_INSERT_LIBRARIES"] = str(dock_shim)
                     panel_env["MOLTSKIN_PANEL_UDD"] = str(profile)
                     panel_env["MOLTSKIN_PANEL_APP_URL"] = panel_url
+                    panel_env["MOLTSKIN_PANEL_THEME_FILE"] = str(data / "panel_ui_mode")
             child = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                      env=panel_env, **_detached_kwargs())
             # Release the launch lock once Chromium owns its user-data directory.

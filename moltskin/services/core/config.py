@@ -282,6 +282,7 @@ DEFAULTS = {
     "default_special_workspace": "social",
     "background_resident": True,
     "quit_on_last_window_close": True,
+    "ui_mode": "light",
     "social_notify_desktop": True,
     "social_notify_on_success": False,
     "social_notify_webhook_url": "",
@@ -305,6 +306,7 @@ DEFAULTS = {
         "chromium_mute_audio": False,
         "chromium_canvas_noise": False,
         "chromium_audio_noise": False,
+        "show_bookmark_bar": True,
     },
 }
 

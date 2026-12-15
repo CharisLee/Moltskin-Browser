@@ -210,8 +210,18 @@ async function runBatch(action) {
       if (failure) msg += `，失败 ${data.failed} 个。${failure.error?.message || "请重试"}`;
       toast(msg, Boolean(failure));
     } else {
-      toast(`完成 ${data.ok} 个${data.failed ? `，失败 ${data.failed} 个` : ""}`, data.failed > 0);
-      if (!data.failed) state.selected.clear();
+      const failure = (data.results || []).find((r) => !r.ok);
+      for (const result of (data.results || [])) if (result.ok) state.selected.delete(result.id);
+      if (!data.ok) {
+        const reason = failure?.error?.message ? `：${failure.error.message}` : "";
+        toast(`操作未生效（0 个窗口受影响）${reason}`, true);
+      } else if (data.failed > 0) {
+        const reason = failure?.error?.message ? `（${failure.error.message}）` : "";
+        toast(`完成 ${data.ok} 个，失败 ${data.failed} 个${reason}`, true);
+      } else {
+        toast(`完成 ${data.ok} 个`);
+        state.selected.clear();
+      }
     }
     await refresh();
   } catch (err) { toast(err.message, true); }

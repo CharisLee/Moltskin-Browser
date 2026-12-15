@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 import hashlib
 import ipaddress
+import json
 import math
 import os
 import re
@@ -59,6 +60,46 @@ def check_preset_capabilities(capabilities: frozenset[str], **options: object) -
             raise ValueError(f"当前内核缺少 {required} 补丁，请更新内核以使用{label}")
 
 
+def ensure_bookmark_bar_preference(
+    profile_dir: Path,
+    *,
+    enabled: bool = True,
+    overwrite_existing: bool = False,
+) -> bool:
+    """Ensure Chromium ``Default/Preferences`` sets ``bookmark_bar.show_on_all_tabs``.
+
+    When ``overwrite_existing=False``, leaves an already-present explicit user value untouched
+    (so manually pressing Cmd/Ctrl+Shift+B to hide the bar is preserved across relaunches).
+    """
+    try:
+        default_dir = Path(profile_dir) / "Default"
+        default_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        prefs_path = default_dir / "Preferences"
+        prefs: dict[str, object] = {}
+        if prefs_path.is_file():
+            try:
+                loaded = json.loads(prefs_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    prefs = loaded
+            except (OSError, ValueError):
+                return False
+        bm_bar = prefs.get("bookmark_bar")
+        if not isinstance(bm_bar, dict):
+            bm_bar = {}
+            prefs["bookmark_bar"] = bm_bar
+        if not overwrite_existing and "show_on_all_tabs" in bm_bar:
+            return False
+        if bm_bar.get("show_on_all_tabs") is bool(enabled):
+            return False
+        bm_bar["show_on_all_tabs"] = bool(enabled)
+        tmp_path = default_dir / f".Preferences.bm.{os.getpid()}.tmp"
+        tmp_path.write_text(json.dumps(prefs, ensure_ascii=False), encoding="utf-8")
+        tmp_path.replace(prefs_path)
+        return True
+    except OSError:
+        return False
+
+
 def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
                    chromium_version: str = "", chromium_user_agent: str = "",
                    proxy_server: str | None = None,
@@ -85,7 +126,8 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
                    badge_color: str = "",
                    port_scan_protection: bool = True,
                    port_scan_allowlist: str = "",
-                   quit_on_last_window_close: bool = True) -> tuple[list[str], str]:
+                   quit_on_last_window_close: bool = True,
+                   show_bookmark_bar: bool = True) -> tuple[list[str], str]:
     if not host_platform.supports_chromium:
         raise ValueError(host_platform.unsupported_chromium_message)
     if local_fonts not in ("standard", "restricted"):
@@ -160,6 +202,8 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
     )
     if chromium_owns_directory(profile_dir):
         raise BlockingIOError("此 Chromium 环境已被其他进程打开")
+    if show_bookmark_bar:
+        ensure_bookmark_bar_preference(profile_dir, enabled=True, overwrite_existing=False)
     if not headless and _host_platform_family() == "macos":
         macos_bundle.ensure_browser_app_branded(binary)
     args = [str(binary), f"--user-data-dir={profile_dir.absolute()}", "--no-first-run", "--no-default-browser-check"]

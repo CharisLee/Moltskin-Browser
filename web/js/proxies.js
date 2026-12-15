@@ -901,11 +901,27 @@ $("quickGroupSaveBtn")?.addEventListener("click", async (e) => {
         body: JSON.stringify({ group_id: targetGroupId }),
       });
     } else {
-      await api("/profiles/batch", {
+      const moveRes = await api("/profiles/batch", {
         method: "POST",
         body: JSON.stringify({ action: "move", ids, group_id: targetGroupId }),
       });
-      if (quickGroupState.fromBatch) state.selected.clear();
+      const okCnt = Number(moveRes?.ok || 0);
+      const failCnt = Number(moveRes?.failed || 0);
+      const firstFail = (moveRes?.results || []).find((r) => !r.ok)?.error?.message || "";
+      if (quickGroupState.fromBatch) {
+        for (const r of (moveRes?.results || [])) if (r.ok) state.selected.delete(r.id);
+      }
+      const gName = targetGroupId ? ((state.groups || []).find((g) => g.id === targetGroupId)?.name || "目标分组") : "未分组";
+      closeModal("quickGroupMask");
+      if (okCnt === 0) {
+        toast(`移动分组未生效（0 个窗口受影响）${firstFail ? `：${firstFail}` : ""}`, true);
+      } else if (failCnt > 0) {
+        toast(`已移入「${gName}」${okCnt} 个，失败 ${failCnt} 个${firstFail ? `（${firstFail}）` : ""}`, true);
+      } else {
+        toast(targetGroupId ? `已归入分组「${gName}」（${okCnt} 个窗口）` : `已移出分组（${okCnt} 个窗口）`);
+      }
+      await refresh({ silent: true });
+      return;
     }
     const gName = targetGroupId ? ((state.groups || []).find((g) => g.id === targetGroupId)?.name || "目标分组") : "未分组";
     closeModal("quickGroupMask");

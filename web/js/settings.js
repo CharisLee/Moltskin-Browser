@@ -663,6 +663,7 @@ function hydrateProfileDefaultsForm(pd, engine) {
   if ($("pdMuteAudio")) $("pdMuteAudio").checked = Boolean(d.chromium_mute_audio);
   if ($("pdCanvasNoise")) $("pdCanvasNoise").checked = Boolean(d.chromium_canvas_noise);
   if ($("pdAudioNoise")) $("pdAudioNoise").checked = Boolean(d.chromium_audio_noise);
+  if ($("pdShowBookmarkBar")) $("pdShowBookmarkBar").checked = d.show_bookmark_bar !== false;
   syncProfileDefaultsLangState();
   syncProfileDefaultsHardwareState();
 }
@@ -711,6 +712,7 @@ function collectProfileDefaultsForm() {
     chromium_mute_audio: Boolean($("pdMuteAudio")?.checked),
     chromium_canvas_noise: Boolean($("pdCanvasNoise")?.checked),
     chromium_audio_noise: Boolean($("pdAudioNoise")?.checked),
+    show_bookmark_bar: Boolean($("pdShowBookmarkBar") ? $("pdShowBookmarkBar").checked : true),
   };
 }
 

@@ -5287,7 +5287,8 @@
     "随机模式下，新建、批量创建与表格导入会自动整套无放回抽取平台版本、显卡、核数、内存、屏幕与窗口尺寸，同时保持下方的字体受限、噪声、WebRTC、UA 留空与按 IP 语言时区固定配方不变。": "Dalam mode acak, pembuatan tunggal, massal, dan impor tabel otomatis mengambil satu paket perangkat keras yang konsisten tanpa pengulangan (versi OS, GPU, core, memori, layar, jendela) sambil mempertahankan setelan tetap di bawah (font terbatas, noise, WebRTC, UA kosong, dan bahasa/zona waktu sesuai IP).",
     "忽略运行锁强制导入（不推荐）": "Paksa impor meski kunci proses aktif (tidak disarankan)",
     "源浏览器尚未关闭时强制拷贝可能导致 LevelDB / SQLite 写入不完整；强烈建议先关闭原窗口": "Menyalin saat browser sumber masih terbuka dapat membuat data LevelDB / SQLite tidak lengkap; sangat disarankan menutup jendela sumber terlebih dahulu.",
-    "前台使用中": "Aktif di latar depan"
+    "前台使用中": "Aktif di latar depan",
+    "默认始终显示书签栏": "Selalu tampilkan bilah markah secara default"
   },
   "tpl": [
     [

@@ -852,6 +852,15 @@ def import_local_profile_dir(
                 rolled_back=rollback_ok,
             ) from exc
 
+        if "bookmarks" in imported_parts:
+            try:
+                from . import chromium, profile_defaults
+
+                if profile_defaults.get_profile_defaults().get("show_bookmark_bar", True):
+                    chromium.ensure_bookmark_bar_preference(target_path, enabled=True, overwrite_existing=False)
+            except Exception:  # noqa: BLE001
+                pass
+
         return {
             "source_dir": str(src_profile),
             "requested_parts": sorted(wanted_set),

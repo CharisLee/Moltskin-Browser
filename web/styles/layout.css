@@ -1224,8 +1224,8 @@ table.grid { width: 100%; min-width: 1000px; border-collapse: separate; border-s
 .ip-edit-btn .i { width: 13.5px; height: 13.5px; }
 
 .proxy-smart-box {
-  border: 1px solid var(--border); border-radius: var(--r-md); background: #fafbfc;
-  padding: 12px; display: grid; gap: 10px;
+  border: 1px solid var(--border); border-radius: var(--r-md); background: var(--panel-2);
+  padding: 12px; display: grid; gap: 10px; color: var(--text);
 }
 .proxy-mode-tabs { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; font-size: 13px; }
 .proxy-mode-tabs label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 500; }

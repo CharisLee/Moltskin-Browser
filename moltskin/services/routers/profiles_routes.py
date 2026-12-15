@@ -846,27 +846,52 @@ def batch_profiles(payload: BatchRequest, request: Request):
             if target_gid and not conn.execute("SELECT 1 FROM groups WHERE id=?", (target_gid,)).fetchone():
                 raise HTTPException(404, detail={"code": "GROUP_NOT_FOUND", "message": "目标分组不存在"})
             for profile_id in payload.ids:
-                conn.execute(
+                cur = conn.execute(
                     "UPDATE profiles SET group_id=?, updated_at=? WHERE id=?",
                     (target_gid, db.now(), profile_id),
                 )
-                results.append({"id": profile_id, "ok": True})
+                if cur.rowcount > 0:
+                    results.append({"id": profile_id, "ok": True, "affected": cur.rowcount})
+                else:
+                    results.append({
+                        "id": profile_id,
+                        "ok": False,
+                        "affected": 0,
+                        "error": {"code": "PROFILE_NOT_FOUND", "message": "环境不存在或已移除"},
+                    })
 
     elif action == "module":
         target_module = _normalize_modules(payload.modules, payload.module)
         with db.session() as conn:
             for profile_id in payload.ids:
+                exists = conn.execute("SELECT 1 FROM profiles WHERE id=?", (profile_id,)).fetchone()
+                if exists is None:
+                    results.append({
+                        "id": profile_id,
+                        "ok": False,
+                        "affected": 0,
+                        "error": {"code": "PROFILE_NOT_FOUND", "message": "环境不存在或已移除"},
+                    })
+                    continue
                 _set_profile_module(conn, profile_id, target_module)
-                results.append({"id": profile_id, "ok": True})
+                results.append({"id": profile_id, "ok": True, "affected": 1})
 
     elif action == "tag":
         with db.session() as conn:
             for profile_id in payload.ids:
-                conn.execute(
+                cur = conn.execute(
                     "UPDATE profiles SET tags=?, updated_at=? WHERE id=?",
                     (json.dumps(payload.tags or [], ensure_ascii=False), db.now(), profile_id),
                 )
-                results.append({"id": profile_id, "ok": True})
+                if cur.rowcount > 0:
+                    results.append({"id": profile_id, "ok": True, "affected": cur.rowcount})
+                else:
+                    results.append({
+                        "id": profile_id,
+                        "ok": False,
+                        "affected": 0,
+                        "error": {"code": "PROFILE_NOT_FOUND", "message": "环境不存在或已移除"},
+                    })
 
     elif action == "trash":
         for profile_id in payload.ids:
@@ -890,7 +915,17 @@ def batch_profiles(payload: BatchRequest, request: Request):
                         shutil.rmtree(directory, ignore_errors=True)
                     results.append({"id": profile_id, "ok": True})
 
-    db.log("profiles.batch", None, {"action": action, "count": len(payload.ids), "ok": sum(1 for r in results if r["ok"])})
-    return {"data": {"results": results, "ok": sum(1 for r in results if r["ok"]), "failed": sum(1 for r in results if not r["ok"])}}
+    ok_count = sum(1 for r in results if r["ok"])
+    failed_items = [r for r in results if not r["ok"]]
+    db.log("profiles.batch", None, {"action": action, "count": len(payload.ids), "ok": ok_count, "failed": len(failed_items)})
+    return {
+        "data": {
+            "results": results,
+            "ok": ok_count,
+            "affected": ok_count,
+            "failed": len(failed_items),
+            "failed_ids": [r["id"] for r in failed_items],
+        }
+    }
 
 

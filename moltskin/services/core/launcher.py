@@ -978,6 +978,7 @@ def _launch_impl(
             port_scan_protection=bool(launch_settings["port_scan_protection"]),
             port_scan_allowlist=str(launch_settings["port_scan_allowlist"] or ""),
             quit_on_last_window_close=bool(launch_settings["quit_on_last_window_close"]),
+            show_bookmark_bar=bool(profile_defaults.get_profile_defaults().get("show_bookmark_bar", True)),
         )
     except BlockingIOError as exc:
         _close_bridge(session_id)

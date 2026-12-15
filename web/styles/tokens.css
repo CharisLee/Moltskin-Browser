@@ -1057,6 +1057,41 @@ tr:hover .group-edit-btn, .group-cell:focus-within .group-edit-btn { opacity: 1;
 :root[data-mode="dark"] .proxy-risk-pill {
   background: #291d0e; color: #fbbf24; border-color: #78350f;
 }
+.local-dir-warn {
+  padding: 9px 11px; border: 1px solid #f59e0b; border-radius: var(--r-md);
+  background: #fffbeb; color: #92400e; font-size: 12px; line-height: 1.55;
+}
+:root[data-mode="dark"] .local-dir-warn {
+  border-color: #92400e; background: #291d0e; color: #fcd34d;
+}
+:root[data-mode="dark"] .proxy-smart-box {
+  background: var(--panel-2); border-color: var(--border); color: var(--text);
+}
+:root[data-mode="dark"] .proxy-smart-box .input,
+:root[data-mode="dark"] .proxy-smart-box .select,
+:root[data-mode="dark"] .proxy-smart-box textarea {
+  background: var(--panel); border-color: var(--border); color: var(--text);
+}
+:root[data-mode="dark"] .proxy-check-pill {
+  background: var(--raised); color: var(--muted); border: 1px solid var(--border);
+}
+:root[data-mode="dark"] .proxy-check-pill.ok {
+  background: #0d2b1f; color: #4ade80; border-color: #166534;
+}
+:root[data-mode="dark"] .proxy-check-pill.err {
+  background: #2f1417; color: #fca5a5; border-color: #7f1d1d;
+}
+:root[data-mode="dark"] .ip-edit-btn:hover {
+  background: var(--accent-soft); color: var(--accent-strong);
+}
+:root[data-mode="dark"] .tag.gray {
+  background: var(--raised); color: var(--muted);
+}
+:root[data-mode="dark"] .ws-pop-item:hover,
+:root[data-mode="dark"] .pop button:hover,
+:root[data-mode="dark"] .pop label.opt:hover {
+  background: var(--raised);
+}
 
 /* Linear / macOS-style Appearance Preference Rows */
 .pref-list { display: flex; flex-direction: column; }

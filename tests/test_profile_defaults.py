@@ -634,3 +634,47 @@ def test_profile_defaults_hardware_mode_random_coherent_and_preserves_fixed_reci
         assert win_p["chromium_audio_noise"] is False
         if host_platform.family != "windows":
             assert "Windows NT 10.0" in win_p["chromium_user_agent"]
+
+
+def test_bookmark_bar_default_enabled_and_respects_manual_hide(data_dir: Path, tmp_path: Path):
+    import json
+    from moltskin.services.core import chromium, local_profile_import as lpi, profile_defaults
+
+    db.init_db()
+    defs = profile_defaults.get_profile_defaults()
+    assert defs["show_bookmark_bar"] is True
+
+    # 1) Brand-new profile gets bookmark_bar.show_on_all_tabs = True
+    p_new = tmp_path / "p_new"
+    assert chromium.ensure_bookmark_bar_preference(p_new, enabled=True, overwrite_existing=False) is True
+    prefs = json.loads((p_new / "Default" / "Preferences").read_text(encoding="utf-8"))
+    assert prefs["bookmark_bar"]["show_on_all_tabs"] is True
+
+    # 2) Existing profile with no bookmark_bar key gets it enabled automatically
+    p_existing = tmp_path / "p_existing"
+    (p_existing / "Default").mkdir(parents=True)
+    (p_existing / "Default" / "Preferences").write_text('{"browser":{"window_placement":{}}}', encoding="utf-8")
+    assert chromium.ensure_bookmark_bar_preference(p_existing, enabled=True, overwrite_existing=False) is True
+    prefs2 = json.loads((p_existing / "Default" / "Preferences").read_text(encoding="utf-8"))
+    assert prefs2["bookmark_bar"]["show_on_all_tabs"] is True
+
+    # 3) Profile where user manually pressed Cmd/Ctrl+Shift+B (show_on_all_tabs=False) is NOT overwritten
+    p_manual = tmp_path / "p_manual"
+    (p_manual / "Default").mkdir(parents=True)
+    (p_manual / "Default" / "Preferences").write_text('{"bookmark_bar":{"show_on_all_tabs":false}}', encoding="utf-8")
+    assert chromium.ensure_bookmark_bar_preference(p_manual, enabled=True, overwrite_existing=False) is False
+    prefs3 = json.loads((p_manual / "Default" / "Preferences").read_text(encoding="utf-8"))
+    assert prefs3["bookmark_bar"]["show_on_all_tabs"] is False
+
+    # 4) Importing Bookmarks via local_profile_import also enables bookmark bar by default
+    src = tmp_path / "src_bm"
+    (src / "Default").mkdir(parents=True)
+    (src / "Default" / "Bookmarks").write_text(
+        json.dumps({"version": 1, "roots": {"bookmark_bar": {"children": [{"type": "url", "name": "eBay", "url": "https://ebay.com"}]}}}),
+        encoding="utf-8",
+    )
+    dst = tmp_path / "dst_bm"
+    res = lpi.import_local_profile_dir(dst, str(src), parts=("bookmarks",))
+    assert "bookmarks" in res["imported_parts"]
+    dst_prefs = json.loads((dst / "Default" / "Preferences").read_text(encoding="utf-8"))
+    assert dst_prefs["bookmark_bar"]["show_on_all_tabs"] is True

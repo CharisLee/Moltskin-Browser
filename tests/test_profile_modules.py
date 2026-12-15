@@ -407,3 +407,41 @@ def test_profile_status_only_is_lightweight_and_scoped_to_listing_filters(api):
     result = api.get("/api/v1/profiles?status_only=true&q=Poll-example").json()["data"]
     assert result["total"] == 1
     assert result["items"] == [{k: profile[k] for k in ("id", "status", "updated_at")}]
+
+
+def test_batch_move_tag_and_module_report_real_affected_rows_and_failures(api):
+    real_prof = _make(api, "RealWin", module="social")
+    grp = api.post("/api/v1/groups", json={"name": "TargetGroup"}).json()["data"]
+
+    # 1) All nonexistent IDs -> ok=0, affected=0, failed=2
+    for action, extra in (
+        ("move", {"group_id": grp["id"]}),
+        ("tag", {"tags": ["vip"]}),
+        ("module", {"modules": ["scraper"]}),
+    ):
+        res = api.post(
+            "/api/v1/profiles/batch",
+            json={"action": action, "ids": ["pf_ghost_1", "pf_ghost_2"], **extra},
+        )
+        assert res.status_code == 200
+        d = res.json()["data"]
+        assert d["ok"] == 0 and d["affected"] == 0 and d["failed"] == 2
+        assert d["failed_ids"] == ["pf_ghost_1", "pf_ghost_2"]
+        assert all(not r["ok"] and r["error"]["code"] == "PROFILE_NOT_FOUND" for r in d["results"])
+
+    # 2) Mixed existing + nonexistent -> ok=1, affected=1, failed=1
+    mixed = api.post(
+        "/api/v1/profiles/batch",
+        json={"action": "move", "ids": [real_prof["id"], "pf_missing"], "group_id": grp["id"]},
+    ).json()["data"]
+    assert mixed["ok"] == 1 and mixed["affected"] == 1 and mixed["failed"] == 1
+    assert mixed["failed_ids"] == ["pf_missing"]
+    with db.session() as conn:
+        assert conn.execute("SELECT group_id FROM profiles WHERE id=?", (real_prof["id"],)).fetchone()["group_id"] == grp["id"]
+
+    mixed_tag = api.post(
+        "/api/v1/profiles/batch",
+        json={"action": "tag", "ids": [real_prof["id"], "pf_missing"], "tags": ["ebay", "us"]},
+    ).json()["data"]
+    assert mixed_tag["ok"] == 1 and mixed_tag["affected"] == 1 and mixed_tag["failed"] == 1
+    assert api.get(f"/api/v1/profiles/{real_prof['id']}").json()["data"]["tags"] == ["ebay", "us"]
