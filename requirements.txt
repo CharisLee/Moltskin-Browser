@@ -7,3 +7,4 @@ platformdirs>=4.0,<5
 psutil>=6.1,<8
 pillow>=10.4
 mcp>=2.0,<3
+tzdata>=2024.1; sys_platform == "win32"
