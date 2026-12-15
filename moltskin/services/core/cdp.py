@@ -972,52 +972,115 @@ def export_live_cookies(profile_dir: str | Path) -> list[dict[str, Any]]:
     return result
 
 
-def apply_session_cookies_and_open(
-    profile_dir: str | Path,
-    cookies: list[dict[str, Any]],
-    urls: list[str] | tuple[str, ...] = (),
-    *,
-    timeout: float = 8.0,
-) -> int:
-    """Inject pending imported session cookies via Storage.setCookies before opening startup URLs."""
+def _to_cdp_cookie_param(c: dict[str, Any]) -> dict[str, Any]:
+    """Convert a normalized Moltskin cookie dict into a CDP CookieParam."""
     cdp_same_site = {
         "no_restriction": "None",
         "none": "None",
         "lax": "Lax",
         "strict": "Strict",
     }
-    params: list[dict[str, Any]] = []
-    for c in cookies:
-        entry: dict[str, Any] = {
-            "name": c["name"],
-            "value": c.get("value", ""),
-            "domain": c["domain"],
-            "path": c.get("path") or "/",
-            "secure": bool(c.get("secure")),
-            "httpOnly": bool(c.get("httpOnly")),
-        }
-        ss = cdp_same_site.get(str(c.get("sameSite") or "").lower())
-        if ss:
-            entry["sameSite"] = ss
-        exp = float(c.get("expires") or -1)
-        if exp > 0:
-            entry["expires"] = exp
-        params.append(entry)
+    name = str(c["name"])
+    domain = str(c["domain"])
+    path = str(c.get("path") or "/")
+    secure = bool(c.get("secure"))
+    entry: dict[str, Any] = {
+        "name": name,
+        "value": c.get("value", ""),
+        "path": path,
+        "secure": secure,
+        "httpOnly": bool(c.get("httpOnly")),
+    }
+    # CDP requires host-only __Host- cookies to be scoped via `url` (without `domain`).
+    # Keep invalid __Host- cookies (missing Secure, leading dot, or non-"/" path) un-mutated
+    # so Chromium rejects them strictly and the caller retains them in pending with diagnostics.
+    if name.startswith("__Host-") and secure and path == "/" and domain and not domain.startswith("."):
+        entry["url"] = f"https://{domain}/"
+    elif name.startswith("__Secure-") and secure and domain and not domain.startswith("."):
+        entry["url"] = f"https://{domain}{path if path.startswith('/') else '/' + path}"
+    else:
+        entry["domain"] = domain
+    ss = cdp_same_site.get(str(c.get("sameSite") or "").lower())
+    if ss:
+        entry["sameSite"] = ss
+    exp = float(c.get("expires") or -1)
+    if exp > 0:
+        entry["expires"] = exp
+    return entry
+
+
+def apply_session_cookies_and_open(
+    profile_dir: str | Path,
+    cookies: list[dict[str, Any]],
+    urls: list[str] | tuple[str, ...] = (),
+    *,
+    timeout: float = 15.0,
+) -> dict[str, Any]:
+    """Inject pending imported cookies via Storage.setCookies before opening startup URLs.
+
+    Returns ``{"applied": int, "failed": [{"cookie": dict, "reason": str}, ...]}`` so callers
+    never clear cookies that Chromium rejected.
+    """
+    pairs: list[tuple[dict[str, Any], dict[str, Any]]] = [
+        (c, _to_cdp_cookie_param(c)) for c in cookies
+    ]
+    applied = 0
+    failed: list[dict[str, Any]] = []
     with CDPBrowserSession(profile_dir, timeout=timeout) as session:
-        applied = 0
-        if params:
+        if pairs:
+            params = [param for _, param in pairs]
+            accepted: list[dict[str, Any]] = []
             try:
                 session.call("Storage.setCookies", {"cookies": params})
-                applied = len(params)
-            except CDPError:
-                if len(params) == 1:
-                    raise
-                for single in params:
-                    try:
-                        session.call("Storage.setCookies", {"cookies": [single]})
-                        applied += 1
-                    except CDPError:
+                accepted = [orig for orig, _ in pairs]
+            except CDPError as batch_exc:
+                if len(pairs) == 1:
+                    failed.append({"cookie": pairs[0][0], "reason": str(batch_exc) or "CDP rejected cookie"})
+                else:
+                    for orig, single in pairs:
+                        try:
+                            session.call("Storage.setCookies", {"cookies": [single]})
+                            accepted.append(orig)
+                        except CDPError as exc:
+                            failed.append({"cookie": orig, "reason": str(exc) or "CDP rejected cookie"})
+            if accepted:
+                # Chromium's Storage.setCookies only throws CDPError on schema/field-parse errors
+                # (e.g. invalid __Host- prefix); CookieMonster rejections such as SameSite=None
+                # without Secure return `{}` and silently drop the cookie. Verify via readback
+                # before opening startup URLs so silently dropped cookies are kept in pending too.
+                after_resp = session.call("Storage.getCookies")
+                raw_after = after_resp.get("cookies") if isinstance(after_resp, dict) else None
+                if not isinstance(raw_after, list):
+                    raise CDPError("INCOMPLETE_SNAPSHOT", "Cookie 注入后回读失败，未返回完整列表", 409)
+                stored_values: dict[tuple[str, str, str], str] = {}
+                for sc in raw_after:
+                    if not isinstance(sc, dict) or not all(k in sc for k in ("name", "value", "domain")):
                         continue
+                    if sc.get("partitionKey") is not None or sc.get("partitionKeyOpaque"):
+                        continue
+                    stored_values[
+                        (str(sc["domain"]).lower(), str(sc.get("path") or "/"), str(sc["name"]))
+                    ] = str(sc["value"])
+                now_ts = time.time()
+                # Deduplicate by (domain, path, name) keeping the last written entry.
+                latest_by_key: dict[tuple[str, str, str], dict[str, Any]] = {}
+                for orig in accepted:
+                    key = (str(orig["domain"]).lower(), str(orig.get("path") or "/"), str(orig["name"]))
+                    latest_by_key[key] = orig
+                for key, orig in latest_by_key.items():
+                    exp = float(orig.get("expires") or -1)
+                    if 0 < exp <= now_ts:
+                        # Already-expired cookies are legitimately discarded by Chromium.
+                        continue
+                    expected_val = str(orig.get("value", ""))
+                    if stored_values.get(key) == expected_val:
+                        applied += 1
+                    else:
+                        if not orig.get("secure") and str(orig.get("sameSite") or "").lower() in ("no_restriction", "none"):
+                            reason = "Chromium rejected cookie silently: SameSite=None requires Secure"
+                        else:
+                            reason = "Chromium silently dropped cookie during Storage.setCookies (missing on readback)"
+                        failed.append({"cookie": orig, "reason": reason})
         if urls:
             deadline = time.monotonic() + 3.0
             sid = None
@@ -1034,5 +1097,5 @@ def apply_session_cookies_and_open(
             else:
                 for u in urls:
                     session.call("Target.createTarget", {"url": u, "background": True})
-    return applied
+    return {"applied": applied, "failed": failed}
 

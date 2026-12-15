@@ -99,6 +99,7 @@ def import_local_profile_dir_route(profile_id: str, payload: dict[str, Any]):
                 "code": "LOCAL_DIR_IMPORT_FAILED",
                 "step": exc.step,
                 "rolled_back": exc.rolled_back,
+                "rollback_path": exc.rollback_path,
                 "message": str(exc),
             },
         ) from exc
@@ -223,6 +224,8 @@ def restore_backup(
                 "code": "BACKUP_RESTORE_FAILED",
                 "step": exc.step,
                 "rolled_back": exc.rolled_back,
+                "rollback_path": exc.rollback_path,
+                "backup_path": exc.backup_path,
                 "message": str(exc),
             },
         ) from exc

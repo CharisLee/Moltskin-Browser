@@ -1252,24 +1252,68 @@ def _launch_impl(
 
         Thread(target=_bring_to_foreground, args=(profile_dir, proc.pid), daemon=True).start()
 
+    cookie_warnings: list[str] = []
+    failed_cookie_count = 0
     if pending_session_cookies or deferred_startup_urls:
         try:
-            cdp.apply_session_cookies_and_open(
+            inject_res = cdp.apply_session_cookies_and_open(
                 profile_dir,
                 pending_session_cookies,
                 deferred_startup_urls,
-                timeout=8.0,
+                timeout=15.0,
             )
             if pending_session_cookies:
-                cookie_store.clear_pending_session_cookies(profile_dir)
+                failed_entries = inject_res.get("failed", []) if isinstance(inject_res, dict) else []
+                applied_cnt = int(inject_res.get("applied", len(pending_session_cookies))) if isinstance(inject_res, dict) else len(pending_session_cookies)
+                if not failed_entries:
+                    cookie_store.clear_pending_session_cookies(profile_dir)
+                else:
+                    # Retain ONLY rejected cookies in encrypted pending storage so successful ones
+                    # are not re-injected while rejected ones remain retryable & visible to the user.
+                    cookie_store.save_pending_session_cookies(
+                        profile_dir, [entry["cookie"] for entry in failed_entries]
+                    )
+                    failed_cookie_count = len(failed_entries)
+                    samples = [
+                        f"{e['cookie'].get('domain', '')}/{e['cookie'].get('name', '')}: {str(e.get('reason', ''))[:120]}"
+                        for e in failed_entries[:5]
+                    ]
+                    cookie_warnings.append(
+                        f"有 {failed_cookie_count} 条导入的 Cookie 注入失败（已成功 {applied_cnt} 条），已保留在待注入队列中防止丢失"
+                    )
+                    db.log(
+                        "profile.cookie_inject_partial",
+                        profile_id,
+                        {
+                            "session_id": session_id,
+                            "applied": applied_cnt,
+                            "failed": failed_cookie_count,
+                            "samples": samples,
+                        },
+                        actor=actor,
+                    )
             if restoring_saved_tabs:
                 with db.session() as conn:
                     conn.execute(
                         "UPDATE profiles SET hibernated_at=NULL, hibernated_tabs='[]' WHERE id=? AND last_session_id=?",
                         (profile_id, session_id),
                     )
-        except Exception:  # noqa: BLE001 - fake test binaries without CDP still start cleanly
-            pass
+        except Exception as exc:  # noqa: BLE001 - fake test binaries without CDP still start cleanly
+            if pending_session_cookies:
+                failed_cookie_count = len(pending_session_cookies)
+                cookie_warnings.append(
+                    f"Cookie 注入失败（{failed_cookie_count} 条待注入 Cookie 已保留，关窗不会覆盖原快照）：{str(exc)[:160]}"
+                )
+                db.log(
+                    "profile.cookie_inject_failed",
+                    profile_id,
+                    {
+                        "session_id": session_id,
+                        "pending": failed_cookie_count,
+                        "error": str(exc)[:240],
+                    },
+                    actor=actor,
+                )
 
     Thread(
         target=observation.capture_chromium,
@@ -1286,12 +1330,16 @@ def _launch_impl(
         ).start()
 
     db.log("profile.launch", profile_id, {"session_id": session_id}, actor=actor)
-    return {
+    payload: dict[str, Any] = {
         "session_id": session_id,
         "profile_id": profile_id,
         "state": "running",
         "browser_version": browser_version,
     }
+    if cookie_warnings:
+        payload["cookie_warnings"] = cookie_warnings
+        payload["failed_cookie_count"] = failed_cookie_count
+    return payload
 
 
 def stop_profile(profile_id: str, actor: str = "local") -> dict:
@@ -1308,6 +1356,10 @@ def stop_profile(profile_id: str, actor: str = "local") -> dict:
 
 
 def _save_portable_snapshot(profile_dir: Path, *, retry: bool) -> bool:
+    # Never overwrite the portable snapshot or drop pending cookies while an earlier
+    # launch's cookie injection failed or only partially succeeded (Issue #32).
+    if cookie_store.has_pending_session_cookies(profile_dir):
+        return False
     # Hibernation gets a second chance on failure, never two successful writes.
     for _ in range(2 if retry else 1):
         try:
@@ -1350,6 +1402,13 @@ def stop(session_id: str, actor: str = "local", *, retry_snapshot: bool = False)
         if _save_portable_snapshot(Path(session["user_data_dir"]), retry=retry_snapshot):
             with db.session() as conn:
                 conn.execute("UPDATE session_runtime SET snapshot_pending=0 WHERE session_id=?", (session_id,))
+        elif cookie_store.has_pending_session_cookies(Path(session["user_data_dir"])):
+            db.log(
+                "profile.cookie_snapshot_skipped",
+                session["profile_id"],
+                {"session_id": session_id, "reason": "pending_cookies_present"},
+                actor=actor,
+            )
         # CDP Browser.close is graceful on every platform and is the only
         # graceful option for headless profiles, which have no window to close.
         cdp.close_browser(Path(session["user_data_dir"]))

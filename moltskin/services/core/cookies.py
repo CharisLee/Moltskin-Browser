@@ -490,6 +490,12 @@ def clear_pending_session_cookies(user_data_dir: str | Path) -> None:
     (Path(user_data_dir) / PENDING_SESSION_FILENAME).unlink(missing_ok=True)
 
 
+def has_pending_session_cookies(user_data_dir: str | Path) -> bool:
+    """Return True if an encrypted pending-cookie queue still awaits CDP injection (fail-closed)."""
+    path = Path(user_data_dir) / PENDING_SESSION_FILENAME
+    return path.exists() or path.is_symlink()
+
+
 def confirm_empty_after_exit(base: Path, started_at: str) -> None:
     """Only a clean exit and a freshly committed empty store can confirm a clear."""
     snapshot = base / CHROMIUM_PORTABLE_FILENAME

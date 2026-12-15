@@ -1331,7 +1331,8 @@ def _exportable_profile_cookies(row: sqlite3.Row) -> list[dict[str, Any]]:
     if row["status"] == "running":
         try:
             raw_items = cdp.export_live_cookies(pdir)
-            cookie_store.save_portable_chromium_cookies(pdir, raw_items)
+            if not cookie_store.has_pending_session_cookies(pdir):
+                cookie_store.save_portable_chromium_cookies(pdir, raw_items)
         except Exception:  # noqa: BLE001
             raw_items = []
     if not raw_items:

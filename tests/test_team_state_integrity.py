@@ -613,6 +613,8 @@ def test_native_chips_partitioned_cookies_do_not_block_snapshot_sync_or_backup(p
     from unittest.mock import MagicMock
 
     root = config.profile_directory(published)
+    # Simulate a profile whose launch-time pending cookies were already injected cleanly (Issue #32).
+    cookies.clear_pending_session_cookies(root)
     chips_cookie = {
         "name": "__cf_bm",
         "value": "partitioned-embed",

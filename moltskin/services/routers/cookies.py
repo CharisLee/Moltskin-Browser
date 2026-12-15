@@ -41,15 +41,26 @@ def _cookie_write_target(profile_id: str, action: str):
 def _read_profile_cookies(row: sqlite3.Row, domain: str = "") -> list[dict[str, Any]]:
     if row["status"] == "running":
         try:
-            live = cdp.export_live_cookies(
-                config.stored_profile_directory(row["id"], row["user_data_dir"])
-            )
-            cookie_store.save_portable_chromium_cookies(row["user_data_dir"], live)
-            cookie_store.clear_pending_session_cookies(row["user_data_dir"])
+            pdir = config.stored_profile_directory(row["id"], row["user_data_dir"])
+            live = cdp.export_live_cookies(pdir)
+            if cookie_store.has_pending_session_cookies(pdir):
+                # Do not overwrite the portable snapshot or clear pending cookies on a read
+                # when launch-time injection did not finish cleanly (Issue #32).
+                merged: dict[tuple[str, str, str], dict[str, Any]] = {
+                    (c["domain"], c.get("path") or "/", c["name"]): c
+                    for c in cookie_store.read_pending_session_cookies(pdir)
+                }
+                for c in live:
+                    merged[(c["domain"], c.get("path") or "/", c["name"])] = c
+                items = list(merged.values())
+            else:
+                cookie_store.save_portable_chromium_cookies(pdir, live)
+                cookie_store.clear_pending_session_cookies(pdir)
+                items = live
             if domain:
                 needle = domain.lower().lstrip(".")
-                return [c for c in live if needle in c["domain"].lower()]
-            return live
+                return [c for c in items if needle in c["domain"].lower()]
+            return items
         except Exception:  # noqa: BLE001
             pass
     try:

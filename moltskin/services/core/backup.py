@@ -19,6 +19,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import tempfile
+import threading
 from typing import Any
 import uuid
 import zipfile
@@ -36,14 +37,25 @@ MANIFEST = "manifest.json"
 DB_NAME = "moltskin.db"
 WRAPPED_KEY_ARC = "secrets/master.key.enc"
 _PBKDF2_ITERS = 310_000
+_RESTORE_LOCK = threading.Lock()
 
 
 class BackupRestoreError(RuntimeError):
     """Raised when backup restore fails during staging or commit (after rollback)."""
 
-    def __init__(self, step: str, message: str, *, rolled_back: bool = True):
+    def __init__(
+        self,
+        step: str,
+        message: str,
+        *,
+        rolled_back: bool = True,
+        rollback_path: str | None = None,
+        backup_path: str | None = None,
+    ):
         self.step = step
         self.rolled_back = rolled_back
+        self.rollback_path = rollback_path
+        self.backup_path = backup_path
         super().__init__(message)
 
 
@@ -120,8 +132,8 @@ CHROMIUM_ALLOWED_DEFAULT_DIRS = frozenset(
 
 
 def _copy_database(source: Path, destination: Path) -> None:
-    with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as src:
-        with closing(sqlite3.connect(destination)) as dst:
+    with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=15.0)) as src:
+        with closing(sqlite3.connect(destination, timeout=15.0)) as dst:
             src.backup(dst)
 
 
@@ -571,6 +583,15 @@ def _prepare_incoming(incoming: Path, backup_key: bytes | None = None) -> set[st
 
 def restore(archive: bytes, *, passphrase: str | None = None) -> dict[str, Any]:
     """从备份包恢复。会先校验、再把当前数据库备份成 .bak。"""
+    if not _RESTORE_LOCK.acquire(blocking=False):
+        raise ValueError("当前已有备份恢复任务正在进行，请等待完成后重试")
+    try:
+        return _restore_locked(archive, passphrase=passphrase)
+    finally:
+        _RESTORE_LOCK.release()
+
+
+def _restore_locked(archive: bytes, *, passphrase: str | None = None) -> dict[str, Any]:
     try:
         zf = zipfile.ZipFile(io.BytesIO(archive))
     except zipfile.BadZipFile:
@@ -636,6 +657,7 @@ def restore(archive: bytes, *, passphrase: str | None = None) -> dict[str, Any]:
 
         backup_path = config.DB_PATH.with_suffix(".db.bak")
         step = "stage_db"
+        keep_rollback = False
         try:
             # Phase 1: Stage & verify every artifact on the same filesystem without mutating live data.
             staged_db = stage_root / "db" / config.DB_PATH.name
@@ -716,11 +738,16 @@ def restore(archive: bytes, *, passphrase: str | None = None) -> dict[str, Any]:
             # while remaining 100% rollbackable from ``rollback_db``.
             undo: list[tuple[Path, Path | None]] = []
             rb_seq = 0
-            db_committed = False
+            db_touched = False
             try:
                 step = "commit_db"
+                # Mark db_touched BEFORE writing so any mid-copy failure still triggers
+                # rollback + integrity check from ``rollback_db`` (Issue #34).
+                db_touched = True
                 _copy_database(staged_db.resolve(), config.DB_PATH)
-                db_committed = True
+                live_ok, live_detail = db.check_db_integrity(config.DB_PATH, quick=True)
+                if not live_ok:
+                    raise sqlite3.DatabaseError(f"写入后数据库完整性校验失败：{live_detail}")
 
                 for op_step, staged_src, live_dst in ops:
                     step = op_step
@@ -753,19 +780,35 @@ def restore(archive: bytes, *, passphrase: str | None = None) -> dict[str, Any]:
                             _atomic_move_file(rb_slot, live_dst)
                     except OSError:
                         rollback_ok = False
-                if db_committed:
+                if db_touched:
                     try:
                         if rollback_db is not None and rollback_db.is_file():
                             _copy_database(rollback_db.resolve(), config.DB_PATH)
+                            rb_ok, _ = db.check_db_integrity(config.DB_PATH, quick=True)
+                            if not rb_ok:
+                                rollback_ok = False
                         elif not had_live_db:
                             config.DB_PATH.unlink(missing_ok=True)
                     except (OSError, sqlite3.Error):
                         rollback_ok = False
-                suffix_msg = "已自动回滚保留原数据" if rollback_ok else "回滚过程中出现部分异常，请检查 .db.bak 备份"
+                preserved_rb: str | None = None
+                preserved_bak = str(backup_path) if backup_path.exists() else None
+                if rollback_ok:
+                    suffix_msg = "已自动回滚保留原数据"
+                else:
+                    # Preserve rollback_root when rollback itself failed so the last original copy
+                    # is never deleted by `finally` (Issue #33).
+                    keep_rollback = True
+                    preserved_rb = str(rollback_root)
+                    suffix_msg = f"回滚过程中出现部分异常，已保留原副本目录 {rollback_root}"
+                    if preserved_bak:
+                        suffix_msg += f" 与数据库备份 {preserved_bak}"
                 raise BackupRestoreError(
                     step,
                     f"恢复在「{step}」阶段失败（{suffix_msg}）：{exc}",
                     rolled_back=rollback_ok,
+                    rollback_path=preserved_rb,
+                    backup_path=preserved_bak,
                 ) from exc
 
             return {
@@ -786,6 +829,7 @@ def restore(archive: bytes, *, passphrase: str | None = None) -> dict[str, Any]:
             ) from exc
         finally:
             shutil.rmtree(stage_root, ignore_errors=True)
-            shutil.rmtree(rollback_root, ignore_errors=True)
+            if not keep_rollback:
+                shutil.rmtree(rollback_root, ignore_errors=True)
     finally:
         shutil.rmtree(workdir, ignore_errors=True)

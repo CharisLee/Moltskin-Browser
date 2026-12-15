@@ -32,9 +32,17 @@ class SourceProfileRunningError(ValueError):
 class LocalProfileImportError(OSError):
     """Raised when local profile import fails during staging or commit (with rollback status)."""
 
-    def __init__(self, step: str, message: str, *, rolled_back: bool = True):
+    def __init__(
+        self,
+        step: str,
+        message: str,
+        *,
+        rolled_back: bool = True,
+        rollback_path: str | None = None,
+    ):
         self.step = step
         self.rolled_back = rolled_back
+        self.rollback_path = rollback_path
         super().__init__(message)
 
 VALID_IMPORT_PARTS = frozenset(
@@ -638,6 +646,7 @@ def import_local_profile_dir(
     swaps: list[tuple[str, Path, Path]] = []
     removals: list[tuple[str, Path]] = []
     step = "stage_init"
+    keep_rollback = False
 
     try:
         # Phase 1: Stage & verify all selected items without modifying live dst_default.
@@ -845,11 +854,20 @@ def import_local_profile_dir(
                         _swap_entry(rb_slot, live_dst)
                 except OSError:
                     rollback_ok = False
-            suffix_msg = "已自动回滚保留原环境数据" if rollback_ok else "回滚过程中出现部分异常"
+            preserved_rb: str | None = None
+            if rollback_ok:
+                suffix_msg = "已自动回滚保留原环境数据"
+            else:
+                # Preserve rollback_root when rollback itself failed so the last original copy
+                # is never deleted by `finally` (Issue #33).
+                keep_rollback = True
+                preserved_rb = str(rollback_root)
+                suffix_msg = f"回滚过程中出现部分异常，已保留原副本目录 {rollback_root}"
             raise LocalProfileImportError(
                 step,
                 f"本地目录导入在「{step}」阶段失败（{suffix_msg}）：{exc}",
                 rolled_back=rollback_ok,
+                rollback_path=preserved_rb,
             ) from exc
 
         if "bookmarks" in imported_parts and (target_path / "Default" / "Preferences").is_file():
@@ -880,4 +898,5 @@ def import_local_profile_dir(
         ) from exc
     finally:
         shutil.rmtree(stage_root, ignore_errors=True)
-        shutil.rmtree(rollback_root, ignore_errors=True)
+        if not keep_rollback:
+            shutil.rmtree(rollback_root, ignore_errors=True)
