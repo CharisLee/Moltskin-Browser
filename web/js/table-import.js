@@ -375,6 +375,10 @@
         typeof refresh === "function" ? refresh({ silent: true }) : Promise.resolve(),
         typeof refreshProxies === "function" ? refreshProxies() : Promise.resolve(),
       ]);
+      const localRoot = ($("tiLocalRootDir")?.value || "").trim();
+      if (localRoot && typeof window.runBatchLocalDirImport === "function") {
+        await _runStep3LocalDirSync(localRoot, res);
+      }
     } catch (err) {
       _showError("tiStep2Error", err.message);
     } finally {
@@ -489,6 +493,67 @@
     setTimeout(() => URL.revokeObjectURL(url), 2500);
   }
 
+  let _tiBatchStop = false;
+  async function _runStep3LocalDirSync(rootDir, commitRes) {
+    const wrap = $("tiBatchLocalWrap");
+    const statusEl = $("tiBatchLocalStatus");
+    const barEl = $("tiBatchLocalProgress");
+    const stopBtn = $("tiBatchLocalStopBtn");
+    if (!wrap) return;
+    wrap.hidden = false;
+    if (barEl) barEl.style.width = "0%";
+    if (statusEl) statusEl.textContent = "正在扫描 AdsPower 本地缓存总目录并匹配刚导入的环境…";
+    _tiBatchStop = false;
+    const targetIds = [
+      ...((commitRes.created_profiles || []).map((p) => p.id)),
+      ...((commitRes.skipped_duplicate_rows || []).map((p) => p.existing_profile_id)),
+    ].filter(Boolean);
+    const parts = [];
+    if ($("tiLocalPartStorage")?.checked) parts.push("storage");
+    if ($("tiLocalPartBookmarks")?.checked) parts.push("bookmarks");
+    if ($("tiLocalPartHistory")?.checked) parts.push("history");
+    if (!parts.length) {
+      if (statusEl) statusEl.textContent = "未勾选任何本地目录导入项，已跳过目录补录。";
+      return;
+    }
+    if (!targetIds.length) {
+      if (statusEl) statusEl.textContent = "本次无新增或匹配的已有窗口，已跳过本地目录补录。";
+      return;
+    }
+    try {
+      const scan = await api("/import-local-dir/batch-scan", {
+        method: "POST",
+        body: JSON.stringify({ root_dir: rootDir, profile_ids: targetIds }),
+      });
+      const matched = (scan.matched || []).filter((m) => !m.target_running);
+      const s = scan.summary || {};
+      if (!matched.length) {
+        if (statusEl) statusEl.textContent = `未匹配到可导入的子目录（共扫描 ${s.total_dirs || 0} 个，未匹配 ${s.unmatched_count || 0}，歧义 ${s.ambiguous_count || 0}）。`;
+        return;
+      }
+      if (stopBtn) stopBtn.hidden = false;
+      const runRes = await window.runBatchLocalDirImport(matched, parts, {
+        force: false,
+        shouldStop: () => _tiBatchStop,
+        onProgress: ({ done, total, current, succeeded, failed }) => {
+          const pct = total ? Math.round((done * 100) / total) : 100;
+          if (barEl) barEl.style.width = `${pct}%`;
+          if (statusEl) statusEl.textContent = `正在同步本地目录 ${done} / ${total}（成功 ${succeeded} · 失败 ${failed}）：${current?.profile_name || ""}`;
+        },
+      });
+      const suffix = runRes.stopped ? "（已手动停止）" : "";
+      if (statusEl) {
+        statusEl.textContent = `本地目录同步完成${suffix}：匹配 ${matched.length}，成功 ${runRes.succeeded}，失败 ${runRes.failed}，未匹配 ${s.unmatched_count || 0}${s.ambiguous_count ? `，歧义跳过 ${s.ambiguous_count}` : ""}。`;
+      }
+      toast(`本地目录一步同步完成：成功 ${runRes.succeeded}，失败 ${runRes.failed}`, runRes.failed > 0);
+    } catch (err) {
+      if (statusEl) statusEl.textContent = `本地目录同步失败：${err?.message || err}`;
+      toast(err?.message || "本地目录同步失败", true);
+    } finally {
+      if (stopBtn) stopBtn.hidden = true;
+    }
+  }
+
   window.openTableImportModal = function openTableImportModal() {
     tiState.file = null;
     tiState.mapping = null;
@@ -496,8 +561,15 @@
     tiState.excluded.clear();
     tiState.result = null;
     tiState.busy = false;
+    _tiBatchStop = false;
     if ($("tiFileInput")) $("tiFileInput").value = "";
     if ($("tiPasteArea")) $("tiPasteArea").value = "";
+    if ($("tiLocalRootDir")) $("tiLocalRootDir").value = "";
+    if ($("tiClearLocalRootBtn")) $("tiClearLocalRootBtn").hidden = true;
+    if ($("tiLocalPartStorage")) $("tiLocalPartStorage").checked = true;
+    if ($("tiLocalPartBookmarks")) $("tiLocalPartBookmarks").checked = true;
+    if ($("tiLocalPartHistory")) $("tiLocalPartHistory").checked = true;
+    if ($("tiBatchLocalWrap")) $("tiBatchLocalWrap").hidden = true;
     if ($("tiReuseProxy")) $("tiReuseProxy").checked = true;
     if ($("tiSyncVault")) $("tiSyncVault").checked = true;
     if ($("tiRandFp")) $("tiRandFp").checked = true;
@@ -595,6 +667,40 @@
   if ($("tiBackStep1Btn")) $("tiBackStep1Btn").onclick = () => _setStep(1);
   if ($("tiCommitBtn")) $("tiCommitBtn").onclick = _runCommit;
   if ($("tiFinishBtn")) $("tiFinishBtn").onclick = () => closeModal("tableImportMask");
+  if ($("tiBatchLocalStopBtn")) $("tiBatchLocalStopBtn").onclick = () => { _tiBatchStop = true; };
+  if ($("tiLocalRootDir")) {
+    $("tiLocalRootDir").addEventListener("input", () => {
+      if ($("tiClearLocalRootBtn")) $("tiClearLocalRootBtn").hidden = !$("tiLocalRootDir").value.trim();
+    });
+  }
+  if ($("tiClearLocalRootBtn")) {
+    $("tiClearLocalRootBtn").onclick = () => {
+      if ($("tiLocalRootDir")) $("tiLocalRootDir").value = "";
+      $("tiClearLocalRootBtn").hidden = true;
+    };
+  }
+  if ($("tiPickLocalRootBtn")) {
+    $("tiPickLocalRootBtn").onclick = async () => {
+      const btn = $("tiPickLocalRootBtn");
+      btn.disabled = true;
+      try {
+        const res = await api("/system/pick-directory", {
+          method: "POST",
+          body: JSON.stringify({ prompt: "选择 AdsPower / Chromium 缓存总目录（如 cache）" }),
+        });
+        if (res && res.path && $("tiLocalRootDir")) {
+          $("tiLocalRootDir").value = res.path;
+          if ($("tiClearLocalRootBtn")) $("tiClearLocalRootBtn").hidden = false;
+        } else if (res && res.supported === false) {
+          toast("当前系统环境不支持弹窗选择文件夹，请直接粘贴总目录路径", true);
+        }
+      } catch (err) {
+        toast(err.message, true);
+      } finally {
+        btn.disabled = false;
+      }
+    };
+  }
   if ($("tiCheckNewProxiesBtn")) $("tiCheckNewProxiesBtn").onclick = _checkNewlyImportedProxies;
   if ($("tiDownloadFailedBtn")) $("tiDownloadFailedBtn").onclick = _downloadFailedCsv;
 

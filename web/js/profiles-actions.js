@@ -653,6 +653,7 @@ if ($("moreToolsBtn")) {
     const syncOn = Boolean(window.__teamSyncStatus?.enabled);
     openPop(e.currentTarget, `
       <button data-more-tool="table-import">${icon("import")}表格批量导入（Excel / CSV）</button>
+      <button data-more-tool="batch-local-dir">${icon("import")}批量导入本地目录（AdsPower 缓存）</button>
       <button data-more-tool="table-export">${icon("export")}导出表格（Excel / CSV）</button>
       <button data-more-tool="bundle-import">${icon("lock")}导入加密迁移包 (.mskin)</button>
       ${syncOn ? `<button data-more-tool="sync-now">${icon("refresh")}立即同步团队窗口</button>` : ""}
@@ -667,6 +668,7 @@ if ($("moreToolsBtn")) {
         closePop();
         const act = btn.dataset.moreTool;
         if (act === "table-import") window.openTableImportModal?.();
+        else if (act === "batch-local-dir") window.openBatchLocalDirModal?.();
         else if (act === "table-export") window.openTableExportModal?.();
         else if (act === "bundle-import") window.openBundleImportModal?.();
         else if (act === "sync-now") window.teamSyncNow?.();

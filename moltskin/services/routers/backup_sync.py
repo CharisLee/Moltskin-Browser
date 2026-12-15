@@ -14,7 +14,7 @@ from fastapi import APIRouter, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
-from ..core import backup as backup_store, chromium, config, db, local_profile_import, state_sync
+from ..core import backup as backup_store, chromium, config, cookies as cookie_store, db, local_profile_import, state_sync
 from ..core.cookies import CookieSnapshotError
 from .common import checked_copy_source, get_profile_basic
 
@@ -53,12 +53,17 @@ def sync_profile_state(profile_id: str, source_id: str, parts: str = "cookies,st
 @router.post("/api/v1/profiles/{profile_id}/import-local-dir/inspect")
 def inspect_local_profile_dir_route(profile_id: str, payload: dict[str, Any]):
     """只读扫描本地 AdsPower / Chrome / Chromium 配置目录，返回可导入数据摘要与兼容性诊断。"""
-    get_profile_basic(profile_id)
+    target = get_profile_basic(profile_id)
     source_dir = str(payload.get("source_dir") or "").strip()
     try:
         info = local_profile_import.inspect_local_profile_dir(source_dir)
     except ValueError as exc:
         raise HTTPException(422, detail={"code": "INVALID_LOCAL_PROFILE_DIR", "message": str(exc)}) from exc
+    target_dir = config.stored_profile_directory(target["id"], target["user_data_dir"])
+    info["target_has_cookies"] = bool(
+        cookie_store.has_pending_session_cookies(target_dir)
+        or (target_dir / cookie_store.CHROMIUM_PORTABLE_FILENAME).exists()
+    )
     return {"data": info}
 
 
@@ -112,6 +117,100 @@ def import_local_profile_dir_route(profile_id: str, payload: dict[str, Any]):
         {"imported_parts": result["imported_parts"], "bytes": result["bytes"], "counts": result["counts"]},
     )
     return {"data": result}
+
+
+@router.post("/api/v1/import-local-dir/batch-scan")
+def scan_local_profile_batch_route(payload: dict[str, Any]):
+    """只读扫描 AdsPower / Chromium 缓存总目录，按 external_id / 名称无歧义匹配已有环境（Issue #36）。"""
+    root_dir = str(payload.get("root_dir") or "").strip()
+    raw_ids = payload.get("profile_ids")
+    profile_ids = (
+        {str(x).strip() for x in raw_ids if str(x).strip()}
+        if isinstance(raw_ids, list)
+        else None
+    )
+    with db.session() as conn:
+        rows = conn.execute(
+            "SELECT id, name, external_id, user_data_dir, status FROM profiles"
+        ).fetchall()
+    profiles = [dict(r) for r in rows]
+    try:
+        result = local_profile_import.scan_local_profile_batch(root_dir, profiles, profile_ids=profile_ids)
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_LOCAL_PROFILE_DIR", "message": str(exc)}) from exc
+    return {"data": result}
+
+
+@router.post("/api/v1/import-local-dir/batch")
+def batch_import_local_profile_dir_route(payload: dict[str, Any]):
+    """批量逐个原子导入多个匹配好的本地浏览器目录（单环境失败不影响其余，Issue #36）。"""
+    raw_items = payload.get("items")
+    if not isinstance(raw_items, list) or not raw_items:
+        raise HTTPException(422, detail={"code": "EMPTY_BATCH", "message": "请提供至少一条待导入的目录匹配项"})
+    if len(raw_items) > 2000:
+        raise HTTPException(422, detail={"code": "BATCH_TOO_LARGE", "message": "单次批量导入最多支持 2000 个环境"})
+    raw_parts = payload.get("parts")
+    if isinstance(raw_parts, str):
+        parts = [p.strip() for p in raw_parts.split(",") if p.strip()]
+    elif isinstance(raw_parts, list):
+        parts = [str(p).strip() for p in raw_parts if str(p).strip()]
+    else:
+        parts = list(local_profile_import.DEFAULT_IMPORT_PARTS)
+    invalid = [p for p in parts if p not in local_profile_import.VALID_IMPORT_PARTS]
+    if invalid or not parts:
+        raise HTTPException(422, detail={"code": "INVALID_IMPORT_PARTS", "message": "导入项参数无效"})
+    force = bool(payload.get("force", False))
+
+    results: list[dict[str, Any]] = []
+    failed: list[dict[str, Any]] = []
+    for entry in raw_items:
+        if not isinstance(entry, dict):
+            failed.append({"profile_id": "", "source_dir": "", "reason": "无效的条目格式"})
+            continue
+        pid = str(entry.get("profile_id") or "").strip()
+        src_dir = str(entry.get("source_dir") or "").strip()
+        if not pid or not src_dir:
+            failed.append({"profile_id": pid, "source_dir": src_dir, "reason": "缺少 profile_id 或 source_dir"})
+            continue
+        try:
+            target = get_profile_basic(pid)
+            if target["status"] == "running":
+                raise HTTPException(409, detail={"message": f"目标环境「{target['name']}」正在运行，已跳过"})
+            target_dir = config.stored_profile_directory(target["id"], target["user_data_dir"])
+            if chromium.chromium_owns_directory(Path(target_dir)):
+                raise HTTPException(409, detail={"message": f"目标环境「{target['name']}」浏览器进程仍在运行，已跳过"})
+            res = local_profile_import.import_local_profile_dir(target_dir, src_dir, parts, force=force)
+            results.append({
+                "profile_id": pid,
+                "profile_name": target["name"],
+                "imported_parts": res["imported_parts"],
+                "bytes": res["bytes"],
+                "warnings": res["warnings"],
+            })
+        except HTTPException as exc:
+            msg = exc.detail.get("message") if isinstance(exc.detail, dict) else str(exc.detail)
+            failed.append({"profile_id": pid, "source_dir": src_dir, "reason": msg or "导入失败"})
+        except Exception as exc:  # noqa: BLE001
+            failed.append({
+                "profile_id": pid,
+                "source_dir": src_dir,
+                "reason": str(exc) or "导入失败",
+                "rollback_path": getattr(exc, "rollback_path", None),
+            })
+
+    summary = {
+        "total": len(raw_items),
+        "succeeded": len(results),
+        "failed_count": len(failed),
+        "results": results,
+        "failed": failed,
+    }
+    db.log(
+        "profile.import_local_dir_batch",
+        None,
+        {"total": len(raw_items), "succeeded": len(results), "failed": len(failed), "parts": parts},
+    )
+    return {"data": summary}
 
 
 @router.post("/api/v1/system/pick-directory")

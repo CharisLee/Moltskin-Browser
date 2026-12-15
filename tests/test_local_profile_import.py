@@ -622,3 +622,140 @@ def test_local_import_staging_and_commit_failures_preserve_original_login_state(
     assert "Orig" in orig_bm.read_text(encoding="utf-8")
     assert not list(target.glob(".import-stage-*"))
     assert not list(target.glob(".import-rollback-*"))
+
+
+def test_issue35_extension_state_excluded_and_adspower_warnings(data_dir, tmp_path, monkeypatch):
+    monkeypatch.setenv("MOLTSKIN_KEY_BACKEND", "file")
+    db.init_db()
+    src = _make_fake_adspower_profile(tmp_path / "adspower_global" / "cwd_global" / "cache" / "k9test1")
+    (src / "Default" / "Extension State").mkdir(parents=True, exist_ok=True)
+    (src / "Default" / "Extension State" / "000001.log").write_bytes(b"stale-adspower-keepalive")
+    (src / "Default" / "Local Extension Settings" / "ext_abc").mkdir(parents=True, exist_ok=True)
+    (src / "Default" / "Local Extension Settings" / "ext_abc" / "000001.log").write_bytes(b"user-ext-pref")
+
+    hdr = {"Authorization": f"Bearer {security.get_token()}"}
+    with TestClient(app, headers=hdr) as client:
+        prof = client.post("/api/v1/profiles", json={"name": "Issue35Guard"}).raise_for_status().json()["data"]
+        pid = prof["id"]
+        pdir = Path(prof["user_data_dir"])
+
+        # Before TXT cookies: target_has_cookies is False
+        ins1 = client.post(f"/api/v1/profiles/{pid}/import-local-dir/inspect", json={"source_dir": str(src)}).raise_for_status().json()["data"]
+        assert ins1["target_has_cookies"] is False
+        assert "Extension State" in ins1["extensions_data"]["skipped_internal_dirs"]
+        assert "Extension State" not in ins1["extensions_data"]["dirs"]
+        assert "AdsPower" in ins1["login_data"]["warning"]
+        assert "AdsPower" in ins1["cookies"]["warning"]
+
+        # macOS v10 diagnostic explicitly warns about AdsPower/SunBrowser while preserving compatibility key
+        diag = lpi._classify_os_crypt_blobs([b"v10" + b"x" * 24], host_platform="macos")
+        assert diag["compatibility"] == "same_keychain_only"
+        assert "AdsPower" in diag["warning"]
+
+        # After TXT cookie import: target_has_cookies is True
+        cookie_store.write_chromium_cookies(
+            pdir,
+            [{"name": "txt_sid", "value": "keep_me", "domain": ".example.test", "path": "/", "expires": int(time.time()) + 3600, "secure": True}],
+            mode="replace",
+        )
+        ins2 = client.post(f"/api/v1/profiles/{pid}/import-local-dir/inspect", json={"source_dir": str(src)}).raise_for_status().json()["data"]
+        assert ins2["target_has_cookies"] is True
+
+        # Importing extensions_data copies Local Extension Settings but skips Extension State
+        res = client.post(
+            f"/api/v1/profiles/{pid}/import-local-dir",
+            json={"source_dir": str(src), "parts": ["extensions_data"]},
+        ).raise_for_status().json()["data"]
+        assert "extensions_data" in res["imported_parts"]
+        assert (pdir / "Default" / "Local Extension Settings" / "ext_abc" / "000001.log").is_file()
+        assert not (pdir / "Default" / "Extension State").exists()
+
+        # Importing cookies explicitly emits an overwrite warning
+        res_ck = client.post(
+            f"/api/v1/profiles/{pid}/import-local-dir",
+            json={"source_dir": str(src), "parts": ["cookies"]},
+        ).raise_for_status().json()["data"]
+        assert any("覆盖" in w for w in res_ck["warnings"])
+
+
+def test_issue36_batch_scan_and_import_adspower_root(data_dir, tmp_path, monkeypatch):
+    monkeypatch.setenv("MOLTSKIN_KEY_BACKEND", "file")
+    db.init_db()
+
+    ads_top = tmp_path / "adspower_global"
+    cache = ads_top / "cwd_global" / "cache"
+    src1 = _make_fake_adspower_profile(cache / "k_ext_1")
+    (src1 / "Default" / "Extension State").mkdir(parents=True, exist_ok=True)
+    (src1 / "Default" / "Extension State" / "000001.log").write_bytes(b"must-not-copy")
+    # Duplicate folder pointing to profile 1 by name (profile 1 already matched by external_id k_ext_1)
+    _make_fake_adspower_profile(cache / "Shop One")
+    # Matches profile 2 by name, with active SingletonLock
+    src2 = _make_fake_adspower_profile(cache / "Shop Two")
+    (src2 / "SingletonLock").write_text("4321", encoding="utf-8")
+    # Unmatched folder
+    _make_fake_adspower_profile(cache / "k_unknown")
+    # Symlink folder (must be ignored)
+    (cache / "k_symlink").symlink_to(tmp_path)
+
+    hdr = {"Authorization": f"Bearer {security.get_token()}"}
+    with TestClient(app, headers=hdr) as client:
+        p1 = client.post("/api/v1/profiles", json={"name": "Shop One"}).raise_for_status().json()["data"]
+        p2 = client.post("/api/v1/profiles", json={"name": "Shop Two"}).raise_for_status().json()["data"]
+        with db.session() as conn:
+            conn.execute("UPDATE profiles SET external_id=? WHERE id=?", ("k_ext_1", p1["id"]))
+
+        # Seed TXT cookie on p1 to verify safe default batch import preserves it
+        p1_dir = Path(p1["user_data_dir"])
+        cookie_store.write_chromium_cookies(
+            p1_dir,
+            [{"name": "txt_keep", "value": "v1", "domain": ".shop.test", "path": "/", "expires": int(time.time()) + 3600, "secure": True}],
+            mode="replace",
+        )
+
+        # Non-admin scoped token must be blocked (403)
+        for scope in ("read-only", "browser-control", "cookies", "vault"):
+            tok = client.post("/api/v1/auth/tokens", json={"name": f"b-{scope}", "scopes": [scope]}).raise_for_status().json()["data"]["token"]
+            assert client.post("/api/v1/import-local-dir/batch-scan", json={"root_dir": str(ads_top)}, headers={"Authorization": f"Bearer {tok}"}).status_code == 403
+            assert client.post("/api/v1/import-local-dir/batch", json={"items": []}, headers={"Authorization": f"Bearer {tok}"}).status_code == 403
+
+        # Top-level adspower_global auto-resolves to cwd_global/cache
+        scan = client.post("/api/v1/import-local-dir/batch-scan", json={"root_dir": str(ads_top)}).raise_for_status().json()["data"]
+        assert Path(scan["root_dir"]) == cache.resolve()
+        s = scan["summary"]
+        assert s["matched_count"] == 2
+        assert s["unmatched_count"] == 1
+        assert s["ambiguous_count"] == 1
+        assert s["running_source_count"] == 1
+        assert s["total_dirs"] == 4  # symlink ignored
+
+        by_pid = {m["profile_id"]: m for m in scan["matched"]}
+        assert by_pid[p1["id"]]["match_by"] == "external_id"
+        assert by_pid[p1["id"]]["target_has_cookies"] is True
+        assert by_pid[p2["id"]]["match_by"] == "name"
+        assert by_pid[p2["id"]]["source_running"] is True
+
+        # Empty profile_ids filter is fail-closed (0 matches)
+        empty_scan = client.post("/api/v1/import-local-dir/batch-scan", json={"root_dir": str(ads_top), "profile_ids": []}).raise_for_status().json()["data"]
+        assert empty_scan["summary"]["matched_count"] == 0
+
+        # profile_ids scoping to [p1] returns only p1
+        scoped_scan = client.post("/api/v1/import-local-dir/batch-scan", json={"root_dir": str(ads_top), "profile_ids": [p1["id"]]}).raise_for_status().json()["data"]
+        assert [m["profile_id"] for m in scoped_scan["matched"]] == [p1["id"]]
+
+        # Batch import (force=False): p1 succeeds & preserves TXT cookie, p2 fails on SingletonLock without aborting p1
+        batch = client.post(
+            "/api/v1/import-local-dir/batch",
+            json={
+                "items": [{"profile_id": m["profile_id"], "source_dir": m["source_dir"]} for m in scan["matched"]],
+                "parts": ["storage", "bookmarks", "history"],
+                "force": False,
+            },
+        ).raise_for_status().json()["data"]
+        assert batch["succeeded"] == 1
+        assert batch["failed_count"] == 1
+        assert batch["results"][0]["profile_id"] == p1["id"]
+        assert batch["failed"][0]["profile_id"] == p2["id"]
+        assert "运行锁" in batch["failed"][0]["reason"]
+        assert (p1_dir / "Default" / "Local Storage" / "leveldb" / "000003.log").is_file()
+        assert not (p1_dir / "Default" / "Extension State").exists()
+        assert [c["name"] for c in cookie_store.read_cookies(p1_dir, strict=True)] == ["txt_keep"]

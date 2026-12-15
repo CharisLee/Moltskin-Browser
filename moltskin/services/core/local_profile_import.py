@@ -69,8 +69,12 @@ _EXTENSION_DATA_DIRS = (
     "Local Extension Settings",
     "Sync Extension Settings",
     "Managed Extension Settings",
-    "Extension State",
+    # Intentionally exclude `Extension State` (Chromium's internal ExtensionService
+    # StateStore LevelDB): copying it across browser versions/engines (e.g. AdsPower
+    # SunBrowser -> Moltskin Chromium 159) can leave stale keep-alive/background-page
+    # state for extensions that are not installed (Issue #35).
 )
+_EXCLUDED_INTERNAL_EXTENSION_DIRS = ("Extension State",)
 _LOCK_MARKER_NAMES = ("SingletonLock", "SingletonSocket", "SingletonCookie", "lockfile", "Lockfile")
 _MOCK_KEYCHAIN_KEY_MAC = hashlib.pbkdf2_hmac("sha1", b"peanuts", b"saltysalt", 1003, dklen=16)
 _MOCK_KEYCHAIN_KEY_LINUX = hashlib.pbkdf2_hmac("sha1", b"peanuts", b"saltysalt", 1, dklen=16)
@@ -363,7 +367,7 @@ def _classify_os_crypt_blobs(blobs: list[bytes], host_platform: str | None = Non
         return {
             "encryption_kind": "keychain_v10",
             "compatibility": "same_keychain_only",
-            "warning": "检测到 macOS Keychain (v10) 加密：若源浏览器与 Moltskin 同机且共用 Chromium Safe Storage 条目可直接解密；若源浏览器使用独立品牌钥匙串条目则会解不开，建议同时从原浏览器导出密码 CSV 导入密码保险箱。",
+            "warning": "检测到 macOS Keychain (v10) 加密：AdsPower / SunBrowser、Chrome、Edge 与 Moltskin 各自使用独立钥匙串条目，跨浏览器直接拷贝通常无法解密（仅同机且共用 Chromium Safe Storage 条目时可用）。建议 Cookie 通过表格/TXT 导入，密码导出 CSV 导入密码保险箱。",
         }
 
     if plat == "windows":
@@ -514,6 +518,7 @@ def inspect_local_profile_dir(raw_path: str, *, host_platform: str | None = None
     history = _inspect_history(profile_dir, root)
     ext_bytes = sum(_dir_size(profile_dir / d, root) for d in _EXTENSION_DATA_DIRS)
     ext_dirs = [d for d in _EXTENSION_DATA_DIRS if _dir_size(profile_dir / d, root) > 0]
+    skipped_ext_dirs = [d for d in _EXCLUDED_INTERNAL_EXTENSION_DIRS if (profile_dir / d).exists()]
     login_data = _inspect_login_data(profile_dir, root, host_platform=host_platform)
     cookies_db = _inspect_cookies_db(profile_dir, root, host_platform=host_platform)
     source_running = _detect_source_running(user_data_root, profile_dir)
@@ -521,6 +526,12 @@ def inspect_local_profile_dir(raw_path: str, *, host_platform: str | None = None
     warnings: list[str] = []
     if source_running:
         warnings.append("检测到源浏览器目录存在进程锁（SingletonLock），建议先关闭对应的 AdsPower / Chrome 窗口再导入，避免 LevelDB 或 SQLite 写入未落盘。")
+    src_low = str(user_data_root).lower()
+    if any(tok in src_low for tok in ("adspower", "sunbrowser")):
+        if login_data.get("available"):
+            login_data = {**login_data, "warning": "检测到 AdsPower / SunBrowser 源目录：直接拷贝密码库通常无法解密或存在内核 schema 差异，建议导出密码 CSV 导入密码保险箱。"}
+        if cookies_db.get("available"):
+            cookies_db = {**cookies_db, "warning": "检测到 AdsPower / SunBrowser 源目录：直接拷贝 Cookies 库会覆盖/删除已有 TXT 导入 Cookie，且跨内核通常无法解密；建议保持不勾选，仅通过 TXT/表格导入 Cookie。"}
 
     return {
         "source_root": str(user_data_root),
@@ -530,7 +541,12 @@ def inspect_local_profile_dir(raw_path: str, *, host_platform: str | None = None
         "storage": storage,
         "bookmarks": bookmarks,
         "history": history,
-        "extensions_data": {"available": ext_bytes > 0, "bytes": ext_bytes, "dirs": ext_dirs},
+        "extensions_data": {
+            "available": ext_bytes > 0,
+            "bytes": ext_bytes,
+            "dirs": ext_dirs,
+            "skipped_internal_dirs": skipped_ext_dirs,
+        },
         "login_data": login_data,
         "cookies": cookies_db,
         "recommended_parts": [
@@ -805,6 +821,10 @@ def import_local_profile_dir(
                 src_ck = src_profile / "Cookies"
             total = 0
             if _sqlite_bundle_size(src_ck, src_root) > 0:
+                had_existing_encrypted_cookies = (
+                    cookie_store.has_pending_session_cookies(target_path)
+                    or (target_path / cookie_store.CHROMIUM_PORTABLE_FILENAME).exists()
+                )
                 staged_ck = stage_default / "Network" / "Cookies"
                 total += copy_sqlite_wal_safe(src_ck, staged_ck, source_root=src_root)
                 _verify_staged_sqlite(staged_ck, "cookies/Cookies")
@@ -817,8 +837,11 @@ def import_local_profile_dir(
                 removals.append(("cookies", target_path / cookie_store.CHROMIUM_PORTABLE_FILENAME))
                 removals.append(("cookies", target_path / cookie_store.PENDING_SESSION_FILENAME))
                 imported_parts.append("cookies")
-                if ck_info.get("compatibility") in ("incompatible", "likely_incompatible"):
-                    warnings.append(ck_info["warning"])
+                if had_existing_encrypted_cookies:
+                    warnings.append("已覆盖并清除了该环境原有的 Cookie 快照/待注入队列（含之前通过 TXT/表格导入的 Cookie）。")
+                if ck_info.get("compatibility") in ("incompatible", "likely_incompatible", "same_keychain_only"):
+                    if ck_info.get("warning"):
+                        warnings.append(ck_info["warning"])
             bytes_by_part["cookies"] = total
             counts["cookies"] = ck_info["count"]
 
@@ -900,3 +923,173 @@ def import_local_profile_dir(
         shutil.rmtree(stage_root, ignore_errors=True)
         if not keep_rollback:
             shutil.rmtree(rollback_root, ignore_errors=True)
+
+
+def _list_direct_profile_subdirs(root: Path) -> list[tuple[str, Path, Path]]:
+    found: list[tuple[str, Path, Path]] = []
+    try:
+        children = sorted(root.iterdir(), key=lambda p: p.name.lower())
+    except OSError:
+        return found
+    for child in children:
+        if child.name.startswith(".") or child.is_symlink() or not child.is_dir():
+            continue
+        default_sub = child / "Default"
+        if default_sub.is_dir() and not default_sub.is_symlink() and _has_profile_markers(default_sub):
+            found.append((child.name, child, default_sub))
+        elif _has_profile_markers(child):
+            found.append((child.name, child, child))
+    return found
+
+
+def resolve_local_profile_batch_root(raw_path: str) -> tuple[Path, list[tuple[str, Path, Path]]]:
+    """Resolve an AdsPower / Chromium parent directory into ``(root, [(folder_name, udd, profile_sub), ...])``.
+
+    Checks direct child folders first; if none are Chromium profiles, also inspects
+    ``<root>/cache`` and ``<root>/cwd_global/cache`` so users can select the top-level
+    AdsPower folder directly (Issue #36).
+    """
+    text = (raw_path or "").strip()
+    if not text:
+        raise ValueError("请输入本地浏览器缓存总目录路径")
+    candidate = Path(text).expanduser()
+    if candidate.is_symlink():
+        raise ValueError("不支持符号链接目录，请选择真实的本地缓存总目录")
+    if not candidate.exists() or not candidate.is_dir():
+        raise ValueError("指定的总目录不存在或不是文件夹")
+
+    base = candidate.resolve(strict=True)
+    for rel in ((), ("cache",), ("cwd_global", "cache")):
+        probe = base.joinpath(*rel) if rel else base
+        if probe.is_symlink() or not probe.is_dir():
+            continue
+        items = _list_direct_profile_subdirs(probe)
+        if items:
+            return probe, items
+
+    raise ValueError(
+        "未在该目录下找到包含浏览器配置的子文件夹（请指向 AdsPower 的 cache 总目录，或包含各环境子目录的上级文件夹）。"
+    )
+
+
+def _fast_detect_available_parts(profile_dir: Path) -> list[str]:
+    """O(1) marker check for batch scanning hundreds of profile folders without opening SQLite or walking trees."""
+    avail: list[str] = []
+    if any((profile_dir / name).exists() for name in ("Local Storage", "LocalStorage", "Session Storage", "SessionStorage", "IndexedDB", "WebStorage")):
+        avail.append("storage")
+    if (profile_dir / "Bookmarks").is_file():
+        avail.append("bookmarks")
+    if (profile_dir / "History").is_file():
+        avail.append("history")
+    if any((profile_dir / d).is_dir() for d in _EXTENSION_DATA_DIRS):
+        avail.append("extensions_data")
+    if any((profile_dir / f).is_file() for f in ("Login Data", "Login Data For Account")):
+        avail.append("login_data")
+    if (profile_dir / "Network" / "Cookies").is_file() or (profile_dir / "Cookies").is_file():
+        avail.append("cookies")
+    return avail
+
+
+def scan_local_profile_batch(
+    raw_root: str,
+    profiles: Iterable[dict[str, Any]],
+    *,
+    profile_ids: set[str] | None = None,
+) -> dict[str, Any]:
+    """Match child profile folders under ``raw_root`` strictly & unambiguously to existing Moltskin profiles."""
+    resolved_root, entries = resolve_local_profile_batch_root(raw_root)
+    by_ext: dict[str, list[dict[str, Any]]] = {}
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    by_id: dict[str, list[dict[str, Any]]] = {}
+    for prof in profiles:
+        pid = str(prof.get("id") or "").strip()
+        if not pid:
+            continue
+        if profile_ids is not None and pid not in profile_ids:
+            continue
+        ext = str(prof.get("external_id") or "").strip().lower()
+        name = str(prof.get("name") or "").strip().lower()
+        if ext:
+            by_ext.setdefault(ext, []).append(prof)
+        if name:
+            by_name.setdefault(name, []).append(prof)
+        by_id.setdefault(pid.lower(), []).append(prof)
+
+    matched: list[dict[str, Any]] = []
+    unmatched_dirs: list[dict[str, str]] = []
+    ambiguous: list[dict[str, Any]] = []
+    assigned_pids: dict[str, str] = {}
+
+    for folder_name, udd_root, prof_sub in entries:
+        key = folder_name.strip().lower()
+        chosen: dict[str, Any] | None = None
+        match_by = ""
+        is_ambig = False
+        ambig_reason = ""
+        for label, index in (("external_id", by_ext), ("name", by_name), ("id", by_id)):
+            hits = index.get(key)
+            if not hits:
+                continue
+            if len(hits) > 1:
+                is_ambig = True
+                ambig_reason = f"同时匹配到 {len(hits)} 个环境（按 {label}），已跳过防止串号"
+                break
+            chosen = hits[0]
+            match_by = label
+            break
+
+        if is_ambig:
+            ambiguous.append({"folder_name": folder_name, "source_dir": str(udd_root), "reason": ambig_reason})
+            continue
+        if chosen is None:
+            unmatched_dirs.append({"folder_name": folder_name, "source_dir": str(udd_root)})
+            continue
+
+        pid = str(chosen["id"])
+        if pid in assigned_pids:
+            ambiguous.append({
+                "folder_name": folder_name,
+                "source_dir": str(udd_root),
+                "reason": f"目标环境「{chosen.get('name', pid)}」已被子目录 {assigned_pids[pid]} 匹配，已跳过防止覆盖",
+            })
+            continue
+        assigned_pids[pid] = folder_name
+
+        avail = _fast_detect_available_parts(prof_sub)
+        source_running = _detect_source_running(udd_root, prof_sub)
+        target_running = str(chosen.get("status") or "") == "running"
+        udd_target_raw = str(chosen.get("user_data_dir") or "").strip()
+        target_has_cookies = False
+        if udd_target_raw:
+            tpath = Path(udd_target_raw)
+            target_has_cookies = (
+                cookie_store.has_pending_session_cookies(tpath)
+                or (tpath / cookie_store.CHROMIUM_PORTABLE_FILENAME).exists()
+            )
+        matched.append({
+            "profile_id": pid,
+            "profile_name": str(chosen.get("name") or pid),
+            "external_id": str(chosen.get("external_id") or ""),
+            "folder_name": folder_name,
+            "source_dir": str(udd_root),
+            "match_by": match_by,
+            "available_parts": avail,
+            "source_running": source_running,
+            "target_running": target_running,
+            "target_has_cookies": target_has_cookies,
+        })
+
+    return {
+        "root_dir": str(resolved_root),
+        "matched": matched,
+        "unmatched_dirs": unmatched_dirs,
+        "ambiguous": ambiguous,
+        "summary": {
+            "total_dirs": len(entries),
+            "matched_count": len(matched),
+            "unmatched_count": len(unmatched_dirs),
+            "ambiguous_count": len(ambiguous),
+            "running_source_count": sum(1 for m in matched if m["source_running"]),
+            "running_target_count": sum(1 for m in matched if m["target_running"]),
+        },
+    }
