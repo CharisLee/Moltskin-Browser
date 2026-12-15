@@ -4,6 +4,7 @@ const _AI_BROWSER_TOOLS = new Set([
   "launch_profile", "batch_launch_profiles", "batch_dispatch_windows", "compare_windows_snapshots",
   "navigate_page", "snapshot_page", "screenshot_page", "wait_for_page", "autofill_login",
   "type_text_human", "click_element", "scroll_page", "press_key", "warmup_profile",
+  "run_browser_steps", "run_scrape", "read_verification_code",
 ]);
 
 const _AI_CURSOR_SVG = `<svg class="ai-cursor-svg" viewBox="0 0 24 24" aria-hidden="true">
@@ -16,11 +17,66 @@ const _monHeaderDecoder = new TextDecoder("utf-8");
 function isProfileAiActing(pid) {
   if (!pid) return false;
   if (agentState.awaitingConfirmPids.has(pid)) return true;
+  if (agentState.streaming && agentState.turnAiPids?.has(pid)) return true;
+  if (agentState.automationActivePids?.has(pid)) return true;
   for (const pids of agentMonitorActivePidsIter()) {
     if (pids.includes(pid)) return true;
   }
   const hold = agentState.aiHoldUntil.get(pid) || 0;
   return hold > Date.now();
+}
+
+function pulseProfileAiActing(pid, holdMs = 4500) {
+  if (!pid || pid === "default") return;
+  const dur = Math.max(0, Number(holdMs) || 0);
+  if (dur <= 0) return;
+  const wasActing = isProfileAiActing(pid);
+  const until = Date.now() + dur;
+  const prev = agentState.aiHoldUntil.get(pid) || 0;
+  if (until > prev) {
+    agentState.aiHoldUntil.set(pid, until);
+    clearTimeout(agentState.aiHoldTimers.get(pid));
+    agentState.aiHoldTimers.set(pid, setTimeout(() => {
+      if ((agentState.aiHoldUntil.get(pid) || 0) <= Date.now()) {
+        agentState.aiHoldUntil.delete(pid);
+        if (!isProfileAiActing(pid)) agentState.activeAiLabels.delete(pid);
+      }
+      syncAgentMonitorChrome();
+    }, dur + 40));
+  }
+  if (!wasActing) syncAgentMonitorChrome();
+}
+
+function stopProfileAiActing(pid) {
+  if (!pid) return;
+  agentState.turnAiPids?.delete(pid);
+  agentState.automationActivePids?.delete(pid);
+  clearTimeout(agentState.aiHoldTimers.get(pid));
+  agentState.aiHoldTimers.delete(pid);
+  agentState.aiHoldUntil.delete(pid);
+  agentState.activeAiLabels.delete(pid);
+  syncAgentMonitorChrome();
+}
+
+function syncAutomationActivePids(activeIds) {
+  const next = new Set(Array.isArray(activeIds) ? activeIds.filter(Boolean) : []);
+  const prev = agentState.automationActivePids || new Set();
+  let changed = next.size !== prev.size;
+  if (!changed) {
+    for (const id of next) {
+      if (!prev.has(id)) {
+        changed = true;
+        break;
+      }
+    }
+  }
+  agentState.automationActivePids = next;
+  if (!changed) return;
+  if (agentState.open && !agentState.monitorHiddenByUser) {
+    syncRunningWindowsToMonitor();
+  } else {
+    syncAgentMonitorChrome();
+  }
 }
 
 function* agentMonitorActivePidsIter() {
@@ -33,6 +89,8 @@ function hasAnyAiActing() {
   for (const [pid] of agentState.windowFrames) {
     if (isProfileAiActing(pid)) return true;
   }
+  if (agentState.streaming && agentState.turnAiPids?.size > 0) return true;
+  if (agentState.automationActivePids?.size > 0) return true;
   return agentState.activeAiCalls.size > 0;
 }
 
@@ -292,7 +350,8 @@ function _applyAiCursorToLayer(layerEl, stageEl, msg, mode = "cover", pid = "") 
     const { leftPct, topPct } = _stagePercentForCover(stageEl, msg.x, msg.y, msg.vw, msg.vh);
     leftStyle = `${leftPct.toFixed(2)}%`;
     topStyle = `${topPct.toFixed(2)}%`;
-    cur.classList.toggle("near-right", leftPct > 74);
+    const flipAt = stageEl.clientWidth && stageEl.clientWidth < 280 ? 52 : 74;
+    cur.classList.toggle("near-right", leftPct > flipAt);
   }
   cur.style.left = leftStyle;
   cur.style.top = topStyle;
@@ -332,6 +391,10 @@ function _handleAiCursorPacket(pid, msg) {
     agentMonitorStreams.set(pid, st);
   }
   st.lastCursor = { ...msg, ts: Date.now() };
+  // 0) Keep right-side monitor & fullscreen aura lit on live (non-replayed) CDP cursor packets
+  if (!msg.replay) {
+    pulseProfileAiActing(pid, 4500);
+  }
   // 1) Update Grid cell cursor layer if visible
   const grid = $("agentMonitorGrid");
   if (grid && !grid.hidden) {
@@ -350,7 +413,7 @@ function _handleAiCursorPacket(pid, msg) {
   // 3) Update Full Live Viewport modal cursor layer if open for pid
   if ($("liveViewMask")?.open && liveViewState.profileId === pid) {
     _applyAiCursorToLayer($("liveStageCursorLayer"), $("liveStage"), msg, "canvas", pid);
-    if (typeof window._syncLiveStageAiAura === "function") window._syncLiveStageAiAura(pid, 5200);
+    if (!msg.replay && typeof window._syncLiveStageAiAura === "function") window._syncLiveStageAiAura(pid, 5200);
   }
 }
 
@@ -462,6 +525,12 @@ async function ensureMonitorLiveStream(pid) {
           const msg = JSON.parse(ev.data);
           if (msg.type === "cursor") {
             _handleAiCursorPacket(pid, msg);
+          } else if (msg.type === "activity") {
+            const holdMs = Math.max(500, Math.min(8000, Number(msg.hold_ms) || 4500));
+            pulseProfileAiActing(pid, holdMs);
+            if ($("liveViewMask")?.open && liveViewState.profileId === pid && typeof window._syncLiveStageAiAura === "function") {
+              window._syncLiveStageAiAura(pid, holdMs);
+            }
           }
         } catch (_) {}
       }
@@ -494,6 +563,9 @@ function markAiStepStart(callId, toolName, evProfile, evProfiles, stepTitle = ""
   const shortLbl = String(stepTitle || "").replace(/\s*·\s*#\d+\s+.+$/, "").trim().slice(0, 18);
   agentState.monitorHiddenByUser = false;
   agentState.activeAiCalls.set(callId, pids);
+  if (agentState.streaming && agentState.turnAiPids) {
+    for (const pid of pids) agentState.turnAiPids.add(pid);
+  }
   if (shortLbl) {
     for (const pid of pids) agentState.activeAiLabels.set(pid, shortLbl);
   }
@@ -551,10 +623,35 @@ function markAiStepDone(callId, holdMs = 1150) {
   syncAgentMonitorChrome();
 }
 
-function clearAllAiActing() {
-  for (const callId of [...agentState.activeAiCalls.keys()]) {
-    markAiStepDone(callId, 650);
+function clearAllAiActing(holdMs = 650) {
+  const touched = new Set();
+  for (const pids of agentState.activeAiCalls.values()) {
+    for (const pid of pids) touched.add(pid);
   }
+  if (agentState.turnAiPids) {
+    for (const pid of agentState.turnAiPids) touched.add(pid);
+    agentState.turnAiPids.clear();
+  }
+  agentState.activeAiCalls.clear();
+  for (const pid of touched) {
+    clearTimeout(agentState.aiHoldTimers.get(pid));
+    if (holdMs > 0) {
+      agentState.aiHoldUntil.set(pid, Date.now() + holdMs);
+      agentState.aiHoldTimers.set(pid, setTimeout(() => {
+        if ((agentState.aiHoldUntil.get(pid) || 0) <= Date.now()) {
+          agentState.aiHoldUntil.delete(pid);
+          if (!isProfileAiActing(pid)) agentState.activeAiLabels.delete(pid);
+        }
+        syncAgentMonitorChrome();
+      }, holdMs + 40));
+    } else {
+      agentState.automationActivePids?.delete(pid);
+      agentState.aiHoldTimers.delete(pid);
+      agentState.aiHoldUntil.delete(pid);
+      if (!isProfileAiActing(pid)) agentState.activeAiLabels.delete(pid);
+    }
+  }
+  syncAgentMonitorChrome();
 }
 
 function upsertMonitorFrame(prof, imgDataUrl) {
@@ -657,10 +754,22 @@ function syncRunningWindowsToMonitor() {
     }
   }
 
-  // 2) Only auto-add windows when AI is actively operating them (never force idle windows open)
+  // 2) Only auto-add windows when AI/automation is actively operating them (capped at 4 frames)
   if (!agentState.monitorHiddenByUser) {
     for (const p of state.profiles) {
       if (p.status === "running" && isProfileAiActing(p.id) && !agentState.windowFrames.has(p.id)) {
+        if (agentState.windowFrames.size >= 4) {
+          let evicted = false;
+          for (const [oldPid] of agentState.windowFrames) {
+            if (!isProfileAiActing(oldPid) && !agentState.pinnedIds.includes(oldPid)) {
+              teardownMonitorStream(oldPid);
+              agentState.windowFrames.delete(oldPid);
+              evicted = true;
+              break;
+            }
+          }
+          if (!evicted) break;
+        }
         agentState.windowFrames.set(p.id, {
           profile: { ...p, seq: profileSeq(p.id) },
           preview_image: "",
@@ -690,6 +799,9 @@ function syncRunningWindowsToMonitor() {
 }
 
 function syncAgentMonitorChrome() {
+  if ($("liveViewMask")?.open && typeof liveViewState !== "undefined" && typeof window._syncLiveStageAiAura === "function") {
+    window._syncLiveStageAiAura(liveViewState.profileId, 0);
+  }
   const wrap = $("agentLiveMonitor");
   if (!wrap || wrap.hidden) return;
   const anyActing = hasAnyAiActing();
@@ -728,9 +840,6 @@ function syncAgentMonitorChrome() {
     single.classList.toggle("ai-acting", acting);
     single.classList.toggle("ai-anim", acting);
     window.syncAiFluidAura($("agentMonitorSingleStage"), acting);
-  }
-  if ($("liveViewMask")?.open && typeof liveViewState !== "undefined" && typeof window._syncLiveStageAiAura === "function") {
-    window._syncLiveStageAiAura(liveViewState.profileId, 0);
   }
 }
 

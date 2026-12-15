@@ -16,6 +16,7 @@ from ..core import (
     db,
     launcher,
     live_view,
+    memory_governor,
     observation,
     proxy_checker,
     recycle,
@@ -124,6 +125,7 @@ def stop_profile(profile_id: str):
     if row is None:
         raise HTTPException(409, detail={"code": "NOT_RUNNING", "message": "该环境未在运行"})
     live_view.live_manager.stop(profile_id)
+    memory_governor.clear_agent_control(profile_id)
     try:
         result = launcher.stop(row["id"])
     except launcher.LaunchError as exc:

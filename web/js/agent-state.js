@@ -142,6 +142,8 @@ const agentState = {
   monitorGrid: false,
   userChoseSingle: false,
   activeAiCalls: new Map(), // call_id -> string[] (profile_ids)
+  turnAiPids: new Set(),    // profile_ids touched during the current streaming AI turn
+  automationActivePids: new Set(), // profile_ids with live backend CDP/agent automation
   activeAiLabels: new Map(), // profile_id -> concise action label string
   aiHoldUntil: new Map(),   // profile_id -> timestamp ms
   aiHoldTimers: new Map(),  // profile_id -> timeout id

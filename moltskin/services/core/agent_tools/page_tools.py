@@ -73,6 +73,7 @@ def _tool_navigate_page(args: dict[str, Any]) -> dict[str, Any]:
             "reused_existing_tab": True,
         }
     else:
+        live_view.live_manager.ensure_passive_ready(pid, pdir, wait_client_ms=120)
         nav_kw: dict[str, Any] = {"wait_until": "domcontentloaded", "timeout": 22.0}
         if target_id:
             nav_kw["target_id"] = target_id

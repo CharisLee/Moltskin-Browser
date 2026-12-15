@@ -1,8 +1,10 @@
 /* Side Agent stream & boot: SSE consumer, prompt dispatch, drop zone & startup initialization. */
 async function consumeAgentSSE(path, payload, botContainer) {
+  if (agentState.turnAiPids) agentState.turnAiPids.clear();
   setAgentStreaming(true);
   const ctrl = new AbortController();
   agentState.abortCtrl = ctrl;
+  let aborted = false;
 
   let reasoningEl = null;
   let textEl = null;
@@ -98,6 +100,7 @@ async function consumeAgentSSE(path, payload, botContainer) {
             if (sub) sub.textContent = agentStepSummary(ev);
           }
           if (ev.tool === "stop_profile" && ev.profile?.id) {
+            if (typeof stopProfileAiActing === "function") stopProfileAiActing(ev.profile.id);
             teardownMonitorStream(ev.profile.id);
           }
           if (Array.isArray(ev.window_frames) && ev.window_frames.length) {
@@ -114,7 +117,7 @@ async function consumeAgentSSE(path, payload, botContainer) {
           }
           if (ev.cursors && typeof ev.cursors === "object") {
             for (const [cpid, cmsg] of Object.entries(ev.cursors)) {
-              if (cmsg) _handleAiCursorPacket(cpid, cmsg);
+              if (cmsg) _handleAiCursorPacket(cpid, { ...cmsg, replay: true });
             }
           }
           if (ev.card) {
@@ -167,7 +170,7 @@ async function consumeAgentSSE(path, payload, botContainer) {
           }
           if (ev.cursors && typeof ev.cursors === "object") {
             for (const [cpid, cmsg] of Object.entries(ev.cursors)) {
-              if (cmsg) _handleAiCursorPacket(cpid, cmsg);
+              if (cmsg) _handleAiCursorPacket(cpid, { ...cmsg, replay: true });
             }
           }
           syncAgentMonitorChrome();
@@ -197,7 +200,9 @@ async function consumeAgentSSE(path, payload, botContainer) {
       }
     }
   } catch (err) {
-    if (err.name !== "AbortError") {
+    if (err.name === "AbortError") {
+      aborted = true;
+    } else {
       const errBox = document.createElement("div");
       errBox.className = "agent-bot-err";
       errBox.textContent = err.message;
@@ -213,8 +218,8 @@ async function consumeAgentSSE(path, payload, botContainer) {
         if (sub && (!sub.textContent || sub.textContent === "执行中…")) sub.textContent = "已中断";
       }
     }
-    clearAllAiActing();
     setAgentStreaming(false);
+    clearAllAiActing(aborted ? 0 : 650);
     scrollAgentBottom();
   }
 }

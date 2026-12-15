@@ -28,6 +28,7 @@ from .cdp_common import (  # noqa: F401
     _WS_GUID,
     CDPError,
     _button_mask,
+    _emit_activity,
     _emit_cursor,
     _find_element_iife,
     _locate_selector_js,
@@ -37,6 +38,7 @@ from .cdp_common import (  # noqa: F401
     _select_option_js,
     _set_value_fallback_js,
     normalize_snapshot_fields,
+    register_activity_listener,
     register_cursor_listener,
 )
 

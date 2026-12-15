@@ -11,6 +11,32 @@ from typing import Any
 
 _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 _cursor_listeners: list[Any] = []
+_activity_listeners: list[Any] = []
+
+# High-level CDP generator names that represent active automation rather than
+# passive panel/governor polling (list_pages_op, screenshot_op, set_download_dir_op).
+AUTOMATION_ACTIVITY_OPS = frozenset({
+    "click_op",
+    "fill_op",
+    "move_mouse_op",
+    "hover_op",
+    "drag_op",
+    "scroll_op",
+    "press_key_op",
+    "navigate_op",
+    "navigate_history_op",
+    "new_page_op",
+    "close_page_op",
+    "activate_page_op",
+    "handle_dialog_op",
+    "download_click_op",
+    "set_file_input_op",
+    "wait_for_op",
+    "snapshot_op",
+    "evaluate_op",
+    "capture_network_json_op",
+    "raw_cdp_op",
+})
 
 
 _navigation_lock = Lock()
@@ -53,6 +79,23 @@ def _mask_ws_payload(payload: bytes, key: bytes) -> bytearray:
 def register_cursor_listener(fn: Any) -> None:
     if fn not in _cursor_listeners:
         _cursor_listeners.append(fn)
+
+
+def register_activity_listener(fn: Any) -> None:
+    if fn not in _activity_listeners:
+        _activity_listeners.append(fn)
+
+
+def _emit_activity(profile_dir: str | Path, op_name: str = "") -> None:
+    if not _activity_listeners:
+        return
+    p_str = str(profile_dir)
+    op = str(op_name or "")
+    for fn in list(_activity_listeners):
+        try:
+            fn(p_str, op)
+        except Exception:
+            pass
 
 
 def _emit_cursor(

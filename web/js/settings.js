@@ -2848,6 +2848,9 @@ function pollDashboard() {
       try {
         const result = await loadDashboardProfiles(true);
         if (revision !== dashboardRevision) return;
+        if (Array.isArray(result.automation_active_ids) && typeof syncAutomationActivePids === "function") {
+          syncAutomationActivePids(result.automation_active_ids);
+        }
         const known = new Map(state.profiles.map(p => [p.id, p]));
         if (result.total === known.size && result.items.length === known.size && result.items.every(p => {
           const old = known.get(p.id);
@@ -2885,6 +2888,11 @@ async function refresh({ silent = false, background = false } = {}) {
     dashboardLastFull = Date.now();
     $("errorBanner").style.display = "none";
     state.profiles = profiles.value.items;
+    if (typeof syncAutomationActivePids === "function") {
+      syncAutomationActivePids(
+        state.profiles.filter(p => p.status === "running" && p.automation_active).map(p => p.id)
+      );
+    }
     const failed = [];
     sections.forEach((key, index) => {
       const result = results[index];

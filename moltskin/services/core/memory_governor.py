@@ -35,6 +35,7 @@ ESTIMATED_PER_EXTRA_TAB_MB = 55
 
 _lock = threading.Lock()
 _last_activity: dict[str, float] = {}
+_automation_activity: dict[str, float] = {}
 _last_tab_signatures: dict[str, tuple[tuple[str, str], ...]] = {}
 _active_leases: dict[str, dict[str, Any]] = {}
 _agent_controls: dict[str, dict[str, Any]] = {}
@@ -42,6 +43,10 @@ _recent_events: deque[dict[str, Any]] = deque(maxlen=20)
 _event_seq = 0
 _UNSET: Any = object()
 AGENT_ACTIVE_WINDOW_SEC = 30.0
+AUTOMATION_ACTIVE_WINDOW_SEC = 6.0
+_PASSIVE_AGENT_ACTIONS = frozenset({
+    "status", "pages", "cdp", "cookies", "live", "live/session", "live/input", "live/control",
+})
 _KNOWN_AGENTS = frozenset({"antigravity", "claude", "codex", "cursor", "moltskin", "cli"})
 _stats: dict[str, Any] = {
     "total_hibernations": 0,
@@ -68,6 +73,59 @@ def touch_activity_by_dir(profile_dir: str | Path) -> None:
             touch_activity(name)
     except Exception:  # noqa: BLE001
         pass
+
+
+def touch_automation(profile_id: str | None) -> None:
+    if not profile_id:
+        return
+    with _lock:
+        _automation_activity[profile_id] = time.monotonic()
+        _last_activity[profile_id] = time.time()
+
+
+def touch_automation_by_dir(profile_dir: str | Path) -> None:
+    try:
+        name = Path(profile_dir).name
+        if name.startswith("pf_"):
+            touch_automation(name)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def clear_automation_activity(profile_id: str | None) -> None:
+    if not profile_id:
+        return
+    with _lock:
+        _automation_activity.pop(profile_id, None)
+
+
+def is_automation_active(profile_id: str | None, *, window_sec: float = AUTOMATION_ACTIVE_WINDOW_SEC) -> bool:
+    if not profile_id:
+        return False
+    now_mono = time.monotonic()
+    with _lock:
+        ts = _automation_activity.get(profile_id)
+        if ts is None:
+            return False
+        if (now_mono - ts) <= window_sec:
+            return True
+        _automation_activity.pop(profile_id, None)
+        return False
+
+
+def active_automation_profile_ids(*, window_sec: float = AUTOMATION_ACTIVE_WINDOW_SEC) -> list[str]:
+    now_mono = time.monotonic()
+    active: list[str] = []
+    with _lock:
+        expired: list[str] = []
+        for pid, ts in _automation_activity.items():
+            if (now_mono - ts) <= window_sec:
+                active.append(pid)
+            else:
+                expired.append(pid)
+        for pid in expired:
+            _automation_activity.pop(pid, None)
+    return active
 
 
 def acquire_lease(profile_id: str, reason: str = "timeslice") -> None:
@@ -143,6 +201,8 @@ def record_agent_control(profile_id: str | None, agent: str, action: str = "") -
                 "last_action": action[:48] if action else "",
             }
         _last_activity[profile_id] = now_ts
+        if action not in _PASSIVE_AGENT_ACTIONS:
+            _automation_activity[profile_id] = time.monotonic()
 
 
 def clear_agent_control(profile_id: str | None) -> None:
@@ -150,6 +210,7 @@ def clear_agent_control(profile_id: str | None) -> None:
         return
     with _lock:
         _agent_controls.pop(profile_id, None)
+        _automation_activity.pop(profile_id, None)
 
 
 def get_agent_control(profile_id: str | None) -> dict[str, Any] | None:
@@ -813,4 +874,5 @@ def stop() -> None:
     _stop_event.set()
 
 
-cdp.register_cursor_listener(lambda d, *_: touch_activity_by_dir(d))
+cdp.register_cursor_listener(lambda d, *_: touch_automation_by_dir(d))
+cdp.register_activity_listener(lambda d, *_: touch_automation_by_dir(d))

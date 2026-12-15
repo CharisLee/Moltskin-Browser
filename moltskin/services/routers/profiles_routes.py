@@ -21,6 +21,7 @@ from ..core import (
     config,
     db,
     launcher,
+    memory_governor,
     profile_defaults,
     recycle,
     security,
@@ -168,14 +169,18 @@ def list_profiles(request: Request, q: str = "", status: str = "", group_id: str
         items = [dict(row) for row in rows]
     else:
         items = [serialize_profile(row, plat_accounts=accounts[row["id"]]) for row in rows]
-    return {
-        "data": {
-            "items": items,
-            "page": page,
-            "page_size": page_size,
-            "total": total,
-        }
+    data: dict[str, Any] = {
+        "items": items,
+        "page": page,
+        "page_size": page_size,
+        "total": total,
     }
+    if status_only:
+        running_ids = {row["id"] for row in rows if row["status"] == "running"}
+        data["automation_active_ids"] = sorted(
+            pid for pid in memory_governor.active_automation_profile_ids() if pid in running_ids
+        )
+    return {"data": data}
 
 
 def _draft_cutoff() -> str:

@@ -126,16 +126,21 @@ def dispatch_click_op(
     )
     clicks = max(1, min(int(click_count), 3))
     if not humanized:
-        yield call(
-            "Input.dispatchMouseEvent",
-            {"type": "mousePressed", "x": x, "y": y, "button": btn, "buttons": mask, "clickCount": clicks},
-            session_id=sid,
-        )
-        yield call(
-            "Input.dispatchMouseEvent",
-            {"type": "mouseReleased", "x": x, "y": y, "button": btn, "buttons": 0, "clickCount": clicks},
-            session_id=sid,
-        )
+        pdir = yield profile_dir()
+        _emit_cursor(pdir, x, y, viewport_w, viewport_h, pressed=True)
+        try:
+            yield call(
+                "Input.dispatchMouseEvent",
+                {"type": "mousePressed", "x": x, "y": y, "button": btn, "buttons": mask, "clickCount": clicks},
+                session_id=sid,
+            )
+            yield call(
+                "Input.dispatchMouseEvent",
+                {"type": "mouseReleased", "x": x, "y": y, "button": btn, "buttons": 0, "clickCount": clicks},
+                session_id=sid,
+            )
+        finally:
+            _emit_cursor(pdir, x, y, viewport_w, viewport_h, pressed=False)
         return moves
 
     pdir = yield profile_dir()
@@ -593,6 +598,8 @@ def scroll_op(
         cx, cy = humanize.get_or_seed_cursor(str(pdir), target["target_id"], vw, vh)
         if not (8.0 <= cx <= vw - 8.0 and 8.0 <= cy <= vh - 8.0):
             cx, cy = vw / 2.0, vh / 2.0
+        humanize.update_cursor(str(pdir), target["target_id"], cx, cy)
+        _emit_cursor(pdir, cx, cy, vw, vh, pressed=False)
 
     before = (
         yield eval_isolated(sid, "({x: Math.round(window.scrollX), y: Math.round(window.scrollY)})")

@@ -662,6 +662,7 @@ def _tool_warmup_profile(args: dict[str, Any]) -> dict[str, Any]:
     preset = str(args.get("preset") or "social_global")
     urls = bookmarks_warmup.WARMUP_PRESETS.get(preset, bookmarks_warmup.WARMUP_PRESETS["social_global"])[:3]
     pdir = _hook("_running_profile_dir", _running_profile_dir)(pid)
+    live_view.live_manager.ensure_passive_ready(pid, pdir, wait_client_ms=120)
     rep = bookmarks_warmup.run_cookie_robot_on_directory(pdir, urls, dwell_seconds=1.2, scroll_rounds=1)
     ts = db.now()
     with db.session() as conn:

@@ -100,6 +100,20 @@ def _extract_target_profile_ids(tool_name: str, args: dict[str, Any]) -> list[st
                 sx = str(task.get("profile_id") or "").strip()
                 if sx and sx not in pids:
                     pids.append(sx)
+    if tool_name == "run_scrape":
+        prof_ref = str(args.get("profile") or "").strip()
+        if prof_ref:
+            if prof_ref.startswith("pf_"):
+                if prof_ref not in pids:
+                    pids.append(prof_ref)
+            else:
+                try:
+                    with db.session() as conn:
+                        row = conn.execute("SELECT id FROM profiles WHERE name=?", (prof_ref,)).fetchone()
+                    if row and row["id"] and row["id"] not in pids:
+                        pids.append(str(row["id"]))
+                except Exception:  # noqa: BLE001
+                    pass
     return list(dict.fromkeys(pids))
 
 _PUBLISH_HINT_RE = re.compile(

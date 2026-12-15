@@ -266,7 +266,11 @@ async function _liveConnectStream(profileId, isReconnect = false) {
           if (msg.type === "meta") _liveApplyMeta(msg);
           else if (msg.type === "cursor") {
             _applyAiCursorToLayer($("liveStageCursorLayer"), $("liveStage"), msg, "canvas", profileId);
-            if (typeof window._syncLiveStageAiAura === "function") window._syncLiveStageAiAura(profileId, 5200);
+            if (!msg.replay && typeof window._syncLiveStageAiAura === "function") window._syncLiveStageAiAura(profileId, 5200);
+          }
+          else if (msg.type === "activity") {
+            const holdMs = Math.max(500, Math.min(8000, Number(msg.hold_ms) || 5200));
+            if (typeof window._syncLiveStageAiAura === "function") window._syncLiveStageAiAura(profileId, holdMs);
           }
           else if (msg.type === "error" && msg.message) toast(msg.message, true);
         } catch (_) {}
@@ -326,7 +330,10 @@ window._syncLiveStageAiAura = function _syncLiveStageAiAura(profileId, pulseMs =
   const txt = $("liveStageAiText");
   const takeBtn = $("liveAiTakeoverBtn");
   const stopBtn = $("liveAiStopBtn");
-  const acting = Boolean(pulseMs > 0) || (typeof isProfileAiActing === "function" && isProfileAiActing(profileId));
+  if (pulseMs > 0) {
+    stg._aiAuraUntil = Math.max(stg._aiAuraUntil || 0, Date.now() + pulseMs);
+  }
+  const acting = (stg._aiAuraUntil || 0) > Date.now() || (typeof isProfileAiActing === "function" && isProfileAiActing(profileId));
   stg.classList.toggle("ai-acting", acting);
   if (typeof window.syncAiFluidAura === "function") window.syncAiFluidAura(stg, acting);
   if (pill) {
@@ -351,6 +358,7 @@ $("liveAiTakeoverBtn")?.addEventListener("click", () => {
   const stg = $("liveStage");
   if (stg) {
     clearTimeout(stg._aiAuraTimer);
+    stg._aiAuraUntil = 0;
     stg.classList.remove("ai-acting");
     if (typeof window.syncAiFluidAura === "function") window.syncAiFluidAura(stg, false);
   }
@@ -366,6 +374,7 @@ $("liveAiStopBtn")?.addEventListener("click", () => {
   const stg = $("liveStage");
   if (stg) {
     clearTimeout(stg._aiAuraTimer);
+    stg._aiAuraUntil = 0;
     stg.classList.remove("ai-acting");
     if (typeof window.syncAiFluidAura === "function") window.syncAiFluidAura(stg, false);
   }
@@ -386,6 +395,7 @@ function openLiveViewport(profileId) {
   $("liveMinHostBtn").hidden = true;
   $("liveRestoreHostBtn").hidden = false;
   openModal("liveViewMask", $("liveViewCanvas"));
+  if ($("liveStage")) $("liveStage")._aiAuraUntil = 0;
   window._syncLiveStageAiAura(profileId, 0);
   _liveConnectStream(profileId, false);
   setTimeout(() => $("liveViewCanvas").focus({ preventScroll: true }), 80);

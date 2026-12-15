@@ -175,6 +175,7 @@ class LiveViewportRelay:
         self._latest_frame: dict[str, Any] | None = None
         self._latest_jpeg: bytes = b""
         self._last_cursor: tuple[dict[str, Any], float] | None = None
+        self._last_activity_event: tuple[dict[str, Any], float] | None = None
 
         self._cdp_session_id = ""
         self._target_id = target_id
@@ -248,6 +249,7 @@ class LiveViewportRelay:
                 lf = dict(self._latest_frame) if self._latest_frame else None
                 jb = self._latest_jpeg
                 lc = self._last_cursor
+                la = getattr(self, "_last_activity_event", None)
             if lf and jb:
                 client.send_binary_frame(
                     {
@@ -259,8 +261,12 @@ class LiveViewportRelay:
                     },
                     jb,
                 )
-            if lc is not None and (time.monotonic() - lc[1]) < 15.0:
-                client.send_json(lc[0])
+            now_mono = time.monotonic()
+            if lc is not None and (now_mono - lc[1]) < 15.0:
+                client.send_json({**lc[0], "replay": True})
+            if la is not None and (now_mono - la[1]) < 4.0:
+                rem_ms = max(500, int((4.0 - (now_mono - la[1])) * 1000))
+                client.send_json({**la[0], "hold_ms": rem_ms})
         except Exception:
             self.remove_ws_client(client)
 
@@ -298,6 +304,26 @@ class LiveViewportRelay:
         }
         with self._frame_cond:
             self._last_cursor = (msg, time.monotonic())
+        with self._clients_lock:
+            clients = list(self._ws_clients)
+        if not clients:
+            return
+        for c in clients:
+            try:
+                c.send_json(msg)
+            except Exception:
+                self.remove_ws_client(c)
+
+    def broadcast_activity(self, op: str = "") -> None:
+        if self._closed:
+            return
+        now_mono = time.monotonic()
+        msg = {"type": "activity", "op": str(op or "")}
+        with self._frame_cond:
+            prev = getattr(self, "_last_activity_event", None)
+            if prev is not None and (now_mono - prev[1]) < 0.6 and prev[0].get("op") == msg["op"]:
+                return
+            self._last_activity_event = (msg, now_mono)
         with self._clients_lock:
             clients = list(self._ws_clients)
         if not clients:
@@ -1256,6 +1282,20 @@ class LiveViewportManager:
             if r.is_alive and r.profile_dir.resolve() == target_path:
                 r.broadcast_cursor(x, y, vw, vh, pressed)
 
+    def on_cdp_activity(self, profile_dir_str: str, op_name: str = "") -> None:
+        try:
+            target_path = Path(profile_dir_str).resolve()
+        except Exception:
+            return
+        with self._lock:
+            relays = list(self._relays.values())
+        for r in relays:
+            if r.is_alive and r.profile_dir.resolve() == target_path:
+                fn = getattr(r, "broadcast_activity", None)
+                if callable(fn):
+                    fn(op_name)
+
 
 live_manager = LiveViewportManager()
 cdp.register_cursor_listener(live_manager.on_cdp_cursor)
+cdp.register_activity_listener(live_manager.on_cdp_activity)

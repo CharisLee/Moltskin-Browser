@@ -247,6 +247,11 @@ def serialize_profile(
             if row["status"] == "running"
             else None
         ),
+        "automation_active": (
+            memory_governor.is_automation_active(row["id"])
+            if row["status"] == "running"
+            else False
+        ),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
