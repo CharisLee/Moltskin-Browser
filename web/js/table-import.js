@@ -494,6 +494,42 @@
   }
 
   let _tiBatchStop = false;
+  let _tiBatchReportRows = [];
+  function _renderTiBatchDetails(scan, errors) {
+    const det = $("tiBatchLocalDetails");
+    const listEl = $("tiBatchLocalDetailsList");
+    const titleEl = $("tiBatchLocalDetailsTitle");
+    const expBtn = $("tiBatchLocalExportBtn");
+    const rows = [];
+    const html = [];
+    for (const e of (errors || [])) {
+      rows.push(["失败", e.folder_name || "", e.profile_name || "", e.profile_id || "", e.reason || "", e.source_dir || ""]);
+      html.push(`<div><span style="color:#dc2626">[失败]</span> ${esc(e.folder_name || e.profile_name)} — ${esc(e.reason)}</div>`);
+    }
+    for (const u of (scan?.unsupported_dirs || [])) {
+      rows.push(["不支持内核", u.folder_name, "", "", u.reason, u.source_dir]);
+      html.push(`<div><span style="color:#7c3aed">[不支持内核]</span> ${esc(u.folder_name)} — ${esc(u.reason)}</div>`);
+    }
+    for (const a of (scan?.ambiguous || [])) {
+      rows.push(["歧义跳过", a.folder_name, "", "", a.reason, a.source_dir]);
+      html.push(`<div><span style="color:#d97706">[歧义]</span> ${esc(a.folder_name)} — ${esc(a.reason)}</div>`);
+    }
+    for (const u of (scan?.unmatched_dirs || [])) {
+      rows.push(["未匹配", u.folder_name, "", "", "未匹配到本次导入环境", u.source_dir]);
+      html.push(`<div><span>[未匹配]</span> ${esc(u.folder_name)}</div>`);
+    }
+    _tiBatchReportRows = rows;
+    if (expBtn) expBtn.hidden = rows.length === 0;
+    if (!det || !listEl || !titleEl) return;
+    if (!html.length) {
+      det.hidden = true;
+      return;
+    }
+    titleEl.textContent = `查看未匹配 / 歧义 / 失败明细（${html.length} 条）`;
+    listEl.innerHTML = html.slice(0, 300).join("") + (html.length > 300 ? `<div>…仅展示前 300 条，请导出 CSV 查看全部。</div>` : "");
+    det.hidden = false;
+  }
+
   async function _runStep3LocalDirSync(rootDir, commitRes) {
     const wrap = $("tiBatchLocalWrap");
     const statusEl = $("tiBatchLocalStatus");
@@ -501,6 +537,9 @@
     const stopBtn = $("tiBatchLocalStopBtn");
     if (!wrap) return;
     wrap.hidden = false;
+    _tiBatchReportRows = [];
+    if ($("tiBatchLocalDetails")) { $("tiBatchLocalDetails").hidden = true; $("tiBatchLocalDetails").open = false; }
+    if ($("tiBatchLocalExportBtn")) $("tiBatchLocalExportBtn").hidden = true;
     if (barEl) barEl.style.width = "0%";
     if (statusEl) statusEl.textContent = "正在扫描 AdsPower 本地缓存总目录并匹配刚导入的环境…";
     _tiBatchStop = false;
@@ -525,10 +564,16 @@
         method: "POST",
         body: JSON.stringify({ root_dir: rootDir, profile_ids: targetIds }),
       });
-      const matched = (scan.matched || []).filter((m) => !m.target_running);
+      const allMatched = scan.matched || [];
+      const skippedDone = allMatched.filter((m) => m.already_imported).length;
+      const matched = allMatched.filter((m) => !m.target_running && !m.already_imported);
       const s = scan.summary || {};
       if (!matched.length) {
-        if (statusEl) statusEl.textContent = `未匹配到可导入的子目录（共扫描 ${s.total_dirs || 0} 个，未匹配 ${s.unmatched_count || 0}，歧义 ${s.ambiguous_count || 0}）。`;
+        if (barEl) barEl.style.width = "100%";
+        if (statusEl) statusEl.textContent = skippedDone
+          ? `本地目录均已导入完成（幂等跳过 ${skippedDone} 个，未匹配 ${s.unmatched_count || 0} 个${s.unsupported_count ? `，不支持内核 ${s.unsupported_count} 个` : ""}）。`
+          : `未匹配到可导入的子目录（共扫描 ${s.total_dirs || 0} 个，未匹配 ${s.unmatched_count || 0}，歧义 ${s.ambiguous_count || 0}${s.unsupported_count ? `，不支持内核 ${s.unsupported_count}` : ""}）。`;
+        _renderTiBatchDetails(scan, []);
         return;
       }
       if (stopBtn) stopBtn.hidden = false;
@@ -541,10 +586,11 @@
           if (statusEl) statusEl.textContent = `正在同步本地目录 ${done} / ${total}（成功 ${succeeded} · 失败 ${failed}）：${current?.profile_name || ""}`;
         },
       });
-      const suffix = runRes.stopped ? "（已手动停止）" : "";
+      const suffix = runRes.stopped ? "（已手动停止，重跑将自动跳过已完成项）" : "";
       if (statusEl) {
-        statusEl.textContent = `本地目录同步完成${suffix}：匹配 ${matched.length}，成功 ${runRes.succeeded}，失败 ${runRes.failed}，未匹配 ${s.unmatched_count || 0}${s.ambiguous_count ? `，歧义跳过 ${s.ambiguous_count}` : ""}。`;
+        statusEl.textContent = `本地目录同步完成：成功 ${runRes.succeeded}，失败 ${runRes.failed}${skippedDone ? `，已导入跳过 ${skippedDone}` : ""}，未匹配 ${s.unmatched_count || 0}${s.ambiguous_count ? `，歧义跳过 ${s.ambiguous_count}` : ""}${s.unsupported_count ? `，不支持内核 ${s.unsupported_count}` : ""}。${suffix}`;
       }
+      _renderTiBatchDetails(scan, runRes.errors);
       toast(`本地目录一步同步完成：成功 ${runRes.succeeded}，失败 ${runRes.failed}`, runRes.failed > 0);
     } catch (err) {
       if (statusEl) statusEl.textContent = `本地目录同步失败：${err?.message || err}`;
@@ -668,6 +714,13 @@
   if ($("tiCommitBtn")) $("tiCommitBtn").onclick = _runCommit;
   if ($("tiFinishBtn")) $("tiFinishBtn").onclick = () => closeModal("tableImportMask");
   if ($("tiBatchLocalStopBtn")) $("tiBatchLocalStopBtn").onclick = () => { _tiBatchStop = true; };
+  if ($("tiBatchLocalExportBtn")) {
+    $("tiBatchLocalExportBtn").onclick = () => {
+      if (typeof window.downloadBatchImportCsv === "function" && _tiBatchReportRows.length) {
+        window.downloadBatchImportCsv("moltskin-onestep-import-issues.csv", ["状态", "子目录名", "窗口名称", "环境ID", "说明", "源路径"], _tiBatchReportRows);
+      }
+    };
+  }
   if ($("tiLocalRootDir")) {
     $("tiLocalRootDir").addEventListener("input", () => {
       if ($("tiClearLocalRootBtn")) $("tiClearLocalRootBtn").hidden = !$("tiLocalRootDir").value.trim();

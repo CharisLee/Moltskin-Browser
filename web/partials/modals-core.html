@@ -782,10 +782,10 @@
         <div class="ti-local-dir-box" style="margin-top:10px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--panel-2);display:flex;flex-direction:column;gap:8px">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
             <strong style="font-size:12.5px">可选：同时关联 AdsPower 本地缓存总目录（一步导入存储 / 书签 / 历史）</strong>
-            <span class="hint">按外部编号 / 名称严格匹配，不覆盖 TXT 导入的 Cookie</span>
+            <span class="hint">支持 source/cache 与 _ 前缀匹配 user_id，自动跳过已导入，不覆盖 TXT Cookie</span>
           </div>
           <div class="field-row" style="gap:6px">
-            <input class="input mono" id="tiLocalRootDir" type="text" dir="ltr" spellcheck="false" style="flex:1;font-size:12px" placeholder="例如 ~/Library/Application Support/adspower_global/cwd_global/cache">
+            <input class="input mono" id="tiLocalRootDir" type="text" dir="ltr" spellcheck="false" style="flex:1;font-size:12px" placeholder="例如 ~/Library/Application Support/adspower_global/cwd_global/source/cache">
             <button class="btn small" type="button" id="tiPickLocalRootBtn">选择文件夹</button>
             <button class="btn small ghost" type="button" id="tiClearLocalRootBtn" hidden>清除</button>
           </div>
@@ -837,12 +837,19 @@
         <div id="tiBatchLocalWrap" hidden style="margin-top:10px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--panel-2);display:flex;flex-direction:column;gap:6px">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
             <strong style="font-size:12.5px">本地目录同步补录</strong>
-            <button class="btn small ghost" type="button" id="tiBatchLocalStopBtn" hidden>停止</button>
+            <div style="display:flex;gap:6px;align-items:center">
+              <button class="btn small ghost" type="button" id="tiBatchLocalExportBtn" hidden>导出报告 CSV</button>
+              <button class="btn small ghost" type="button" id="tiBatchLocalStopBtn" hidden>停止</button>
+            </div>
           </div>
           <div class="hint" id="tiBatchLocalStatus" role="status"></div>
           <div style="height:6px;border-radius:999px;background:var(--border);overflow:hidden">
             <div id="tiBatchLocalProgress" style="height:100%;width:0%;background:var(--accent);transition:width .18s ease"></div>
           </div>
+          <details id="tiBatchLocalDetails" class="ti-mapper" hidden style="margin-top:4px">
+            <summary style="font-size:12px"><strong id="tiBatchLocalDetailsTitle">查看未匹配 / 歧义 / 失败明细</strong></summary>
+            <div id="tiBatchLocalDetailsList" style="max-height:140px;overflow:auto;font-size:11.5px;color:var(--muted);line-height:1.5;padding-top:6px;display:flex;flex-direction:column;gap:3px"></div>
+          </details>
         </div>
         <div class="ti-result-actions" id="tiResultActions">
           <button class="btn small" type="button" id="tiCheckNewProxiesBtn" hidden>批量检测新导入代理 IP</button>
@@ -1920,7 +1927,7 @@
       <div class="field">
         <label for="localDirPath">本地浏览器配置目录（AdsPower / Chrome / Chromium）</label>
         <div class="field-row" style="gap:6px">
-          <input class="input mono" id="localDirPath" type="text" dir="ltr" spellcheck="false" style="flex:1;font-size:12px" placeholder="例如 ~/Library/Application Support/adspower_global/cwd_global/cache/xxx">
+          <input class="input mono" id="localDirPath" type="text" dir="ltr" spellcheck="false" style="flex:1;font-size:12px" placeholder="例如 ~/Library/Application Support/adspower_global/cwd_global/source/cache/xxx">
           <button type="button" class="btn small" id="localDirPickBtn">选择文件夹</button>
           <button type="button" class="btn small primary" id="localDirScanBtn">扫描目录</button>
         </div>
@@ -2001,48 +2008,100 @@
 </dialog>
 
 <dialog class="mask" id="batchLocalDirMask" aria-labelledby="batchLocalDirTitle">
-  <div class="modal ti-modal" style="width:min(740px, 95vw)">
+  <div class="modal ti-modal" style="width:min(780px, 96vw)">
     <div class="head">
       <svg class="i" aria-hidden="true"><use href="#i-import"/></svg>
       <span id="batchLocalDirTitle">批量导入本地目录（AdsPower 缓存补录）</span>
       <button type="button" class="x" data-close="batchLocalDirMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
     </div>
-    <div class="body single" style="display:flex;flex-direction:column;gap:12px">
+    <div class="body single" style="display:flex;flex-direction:column;gap:12px;max-height:76vh;overflow-y:auto">
       <div class="field">
         <label for="bldRootPath">AdsPower / Chromium 缓存总目录</label>
         <div class="field-row" style="gap:6px">
-          <input class="input mono" id="bldRootPath" type="text" dir="ltr" spellcheck="false" style="flex:1;font-size:12px" placeholder="例如 ~/Library/Application Support/adspower_global/cwd_global/cache">
+          <input class="input mono" id="bldRootPath" type="text" dir="ltr" spellcheck="false" style="flex:1;font-size:12px" placeholder="例如 ~/Library/Application Support/adspower_global/cwd_global/source/cache">
           <button type="button" class="btn small" id="bldPickBtn">选择文件夹</button>
           <button type="button" class="btn small primary" id="bldScanBtn">扫描匹配</button>
         </div>
-        <span class="hint">自动识别 cache 或 cwd_global/cache；按子目录名精确匹配已有环境的外部编号（acc_id / user_id）或名称，重名/歧义自动跳过以防串号。</span>
+        <span class="hint">自动识别 cwd_global/source/cache、source/cache 与 cache；优先完整名精确匹配，其次按第一个下划线前段匹配 user_id（兼容 _flower 标注与 FlowerBrowser/Firefox 提示），重名/歧义全部跳过防串号。</span>
       </div>
 
-      <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;font-size:12px">
+      <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:12px">
         <label class="ti-check"><input type="checkbox" id="bldPartStorage" checked><span>网站存储</span></label>
         <label class="ti-check"><input type="checkbox" id="bldPartBookmarks" checked><span>书签</span></label>
         <label class="ti-check"><input type="checkbox" id="bldPartHistory" checked><span>浏览历史</span></label>
-        <label class="ti-check" style="margin-left:auto"><input type="checkbox" id="bldForceRunning"><span>忽略源目录运行锁（不推荐）</span></label>
+        <label class="ti-check" style="margin-left:auto"><input type="checkbox" id="bldSkipImported" checked><span>跳过已导入成功（断点续跑）</span></label>
+        <label class="ti-check"><input type="checkbox" id="bldForceRunning"><span>忽略源目录运行锁</span></label>
       </div>
 
       <div id="bldSummary" style="padding:10px 12px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--panel-2);font-size:12px;color:var(--muted);line-height:1.55;overflow-wrap:anywhere;word-break:break-all">
         选择总目录后点击「扫描匹配」，即可为已导入的窗口批量补录存储、书签与历史（不会覆盖 TXT 导入的 Cookie）。
       </div>
 
-      <div id="bldPreviewWrap" hidden class="ti-preview-wrap" style="max-height:260px">
+      <div id="bldPreviewWrap" hidden class="ti-preview-wrap" style="max-height:220px;flex-shrink:0">
         <table class="grid ti-preview-table" style="min-width:0;width:100%" aria-label="批量目录匹配预览">
           <thead>
             <tr>
               <th style="width:36px;text-align:center"><input type="checkbox" id="bldSelectAll" checked aria-label="全选匹配项"></th>
               <th>子目录名</th>
               <th>匹配窗口</th>
-              <th style="width:86px">匹配方式</th>
+              <th style="width:94px">匹配方式</th>
               <th>检测到的数据</th>
-              <th style="width:110px">状态</th>
+              <th style="width:118px">状态</th>
             </tr>
           </thead>
           <tbody id="bldPreviewRows"></tbody>
         </table>
+      </div>
+
+      <div id="bldExtrasBar" hidden style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <button type="button" class="btn small" id="bldScanPwdBtn">扫描密码 / 检测解密</button>
+        <button type="button" class="btn small" id="bldScanExtBtn">扫描扩展 ID 清单</button>
+        <button type="button" class="btn small ghost" id="bldExportCsvBtn">导出结果报告 CSV</button>
+        <button type="button" class="btn small" id="bldRetryFailedBtn" hidden style="margin-left:auto;border-color:#d97706;color:#b45309">仅重试失败项</button>
+      </div>
+
+      <details id="bldIssuesWrap" class="ti-mapper" hidden style="flex-shrink:0">
+        <summary style="font-size:12px"><strong id="bldIssuesTitle">未匹配 / 歧义 / 不支持内核 / 失败明细</strong></summary>
+        <div id="bldIssuesList" style="max-height:160px;overflow:auto;font-size:11.5px;color:var(--muted);line-height:1.55;padding-top:6px;display:flex;flex-direction:column;gap:4px"></div>
+      </details>
+
+      <div id="bldPwdPanel" hidden style="padding:10px 12px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--panel-2);display:flex;flex-direction:column;gap:8px;flex-shrink:0">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <strong style="font-size:12.5px">密码离线检测与清单</strong>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn small ghost" id="bldExportPwdCsvBtn" hidden>导出网站清单 CSV（不含密码）</button>
+            <button type="button" class="btn small primary" id="bldImportPwdBtn" hidden>导入可解密密码到保险箱</button>
+          </div>
+        </div>
+        <div class="hint" id="bldPwdSummary" style="overflow-wrap:anywhere"></div>
+        <div id="bldPwdTableWrap" hidden class="ti-preview-wrap" style="max-height:160px;background:var(--panel)">
+          <table class="grid ti-preview-table" style="min-width:0;width:100%" aria-label="密码网站清单">
+            <thead><tr><th>窗口</th><th>网站域名</th><th>用户名</th><th style="width:120px">加密状态</th></tr></thead>
+            <tbody id="bldPwdRows"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="bldExtPanel" hidden style="padding:10px 12px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--panel-2);display:flex;flex-direction:column;gap:8px;flex-shrink:0">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <strong style="font-size:12.5px">扩展 ID 扫描与批量安装</strong>
+          <button type="button" class="btn small primary" id="bldInstallExtBtn" hidden>批量安装并绑定所选扩展</button>
+        </div>
+        <div class="hint" id="bldExtSummary"></div>
+        <div id="bldExtTableWrap" hidden class="ti-preview-wrap" style="max-height:160px;background:var(--panel)">
+          <table class="grid ti-preview-table" style="min-width:0;width:100%" aria-label="扩展清单">
+            <thead>
+              <tr>
+                <th style="width:36px;text-align:center"><input type="checkbox" id="bldExtSelectAll" checked aria-label="全选待安装扩展"></th>
+                <th>扩展名称</th>
+                <th>Chrome 扩展 ID</th>
+                <th style="width:82px">涉及窗口</th>
+                <th style="width:92px">状态</th>
+              </tr>
+            </thead>
+            <tbody id="bldExtRows"></tbody>
+          </table>
+        </div>
       </div>
 
       <div id="bldProgressWrap" hidden style="display:flex;flex-direction:column;gap:6px">

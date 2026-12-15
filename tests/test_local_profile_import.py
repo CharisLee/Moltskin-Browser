@@ -759,3 +759,167 @@ def test_issue36_batch_scan_and_import_adspower_root(data_dir, tmp_path, monkeyp
         assert (p1_dir / "Default" / "Local Storage" / "leveldb" / "000003.log").is_file()
         assert not (p1_dir / "Default" / "Extension State").exists()
         assert [c["name"] for c in cookie_store.read_cookies(p1_dir, strict=True)] == ["txt_keep"]
+
+
+def test_issue36_adspower_source_cache_prefix_flower_resume_passwords_and_extensions(data_dir, tmp_path, monkeypatch):
+    import sqlite3 as _sq
+    from cryptography.hazmat.primitives import padding as _pad
+    from cryptography.hazmat.primitives.ciphers import Cipher as _Cipher, algorithms as _alg, modes as _modes
+    from moltskin.services.core import vault as _vault
+
+    monkeypatch.setenv("MOLTSKIN_KEY_BACKEND", "file")
+    db.init_db()
+
+    def _enc_peanuts_mac(plain: str) -> bytes:
+        padder = _pad.PKCS7(128).padder()
+        padded = padder.update(plain.encode("utf-8")) + padder.finalize()
+        enc = _Cipher(_alg.AES(lpi._MOCK_KEYCHAIN_KEY_MAC), _modes.CBC(b" " * 16)).encryptor()
+        return b"v10" + enc.update(padded) + enc.finalize()
+
+    ads_top = tmp_path / "adspower_global"
+    # Empty cwd_global/cache should be skipped in favor of cwd_global/source/cache
+    (ads_top / "cwd_global" / "cache").mkdir(parents=True)
+    cache = ads_top / "cwd_global" / "source" / "cache"
+
+    # 1) Normal AdsPower folder k100c34j_h14usit + sibling Firefox FlowerBrowser folder k100c34j_h14usit_flower
+    src_main = _make_fake_adspower_profile(cache / "k100c34j_h14usit")
+    ff_dir = cache / "k100c34j_h14usit_flower"
+    ff_dir.mkdir(parents=True)
+    (ff_dir / "places.sqlite").write_bytes(b"sqlite")
+    (ff_dir / "prefs.js").write_text("// gecko\n", encoding="utf-8")
+
+    # 2) Sole _flower folder with Chromium markers -> matches via prefix with is_flower=True
+    src_flower_cr = _make_fake_adspower_profile(cache / "k19qgcvb_h14usit_flower")
+
+    # 3) Two Chromium folders tying on the same prefix -> BOTH ambiguous
+    _make_fake_adspower_profile(cache / "ktie0001_a")
+    _make_fake_adspower_profile(cache / "ktie0001_b")
+
+    # 4) Exact match beats prefix match regardless of alphabetical order
+    _make_fake_adspower_profile(cache / "kexact01_dup")
+    src_exact = _make_fake_adspower_profile(cache / "kexact01")
+    for sdir in (src_main, src_flower_cr, src_exact):
+        for fn in ("Login Data", "Login Data-wal", "Login Data-shm"):
+            (sdir / "Default" / fn).unlink(missing_ok=True)
+
+    # Seed Local State + Login Data on src_main
+    (src_main / "Local State").write_text('{"os_crypt":{"audit_enabled":true,"encrypted_key":"c2VjcmV0"}}', encoding="utf-8")
+    ld_path = src_main / "Default" / "Login Data"
+    with _sq.connect(str(ld_path)) as conn:
+        conn.execute(
+            "CREATE TABLE logins (origin_url TEXT, action_url TEXT, signon_realm TEXT, "
+            "username_value TEXT, password_value BLOB, blacklisted_by_user INTEGER DEFAULT 0)"
+        )
+        conn.execute(
+            "INSERT INTO logins VALUES (?, '', '', ?, ?, 0)",
+            ("https://shop.example.test/login", "alice@example.test", _enc_peanuts_mac("S3cret!Mock")),
+        )
+        conn.execute(
+            "INSERT INTO logins VALUES (?, '', '', ?, ?, 0)",
+            ("https://bank.example.test/login", "bob@example.test", b"v10" + b"\x99" * 32),
+        )
+        conn.execute(
+            "INSERT INTO logins VALUES (?, '', '', '', ?, 1)",
+            ("https://never.example.test", b""),
+        )
+
+    # Seed extensions on src_main & src_flower_cr
+    ext_a = src_main / "Default" / "Extensions" / ("a" * 32) / "1.2.3"
+    (ext_a / "_locales" / "en").mkdir(parents=True)
+    (ext_a / "manifest.json").write_text('{"name":"__MSG_extName__","version":"1.2.3","default_locale":"en"}', encoding="utf-8")
+    (ext_a / "_locales" / "en" / "messages.json").write_text('{"extName":{"message":"My Wallet"}}', encoding="utf-8")
+    (src_main / "Default" / "Preferences").write_text(
+        '{"extensions":{"settings":{'
+        f'"{("b" * 32)}":{{"location":5,"manifest":{{"name":"Component"}}}},'
+        f'"{("c" * 32)}":{{"location":1,"manifest":{{"name":"AdGuard","version":"4.0"}}}}'
+        "}}}",
+        encoding="utf-8",
+    )
+    ext_a2 = src_flower_cr / "Default" / "Extensions" / ("a" * 32) / "1.2.3"
+    ext_a2.mkdir(parents=True)
+    (ext_a2 / "manifest.json").write_text('{"name":"__MSG_extName__","version":"1.2.3"}', encoding="utf-8")
+
+    hdr = {"Authorization": f"Bearer {security.get_token()}"}
+    with TestClient(app, headers=hdr) as client:
+        def _mk(name, ext_id):
+            p = client.post("/api/v1/profiles", json={"name": name}).raise_for_status().json()["data"]
+            with db.session() as conn:
+                conn.execute("UPDATE profiles SET external_id=? WHERE id=?", (ext_id, p["id"]))
+            return p
+
+        p_main = _mk("MainShop", "k100c34j")
+        p_fl = _mk("FlowerShop", "k19qgcvb")
+        _mk("TieShop", "ktie0001")
+        p_ex = _mk("ExactShop", "kexact01")
+
+        # 403 scope check on all 3 new routes
+        for scope in ("read-only", "browser-control", "cookies", "vault"):
+            tok = client.post("/api/v1/auth/tokens", json={"name": f"r2-{scope}", "scopes": [scope]}).raise_for_status().json()["data"]["token"]
+            h = {"Authorization": f"Bearer {tok}"}
+            assert client.post("/api/v1/import-local-dir/passwords/scan", json={"items": []}, headers=h).status_code == 403
+            assert client.post("/api/v1/import-local-dir/passwords/import", json={"items": []}, headers=h).status_code == 403
+            assert client.post("/api/v1/import-local-dir/extensions/scan", json={"items": []}, headers=h).status_code == 403
+
+        # Auto-resolve from top-level adspower_global and cwd_global
+        for probe in (ads_top, ads_top / "cwd_global", ads_top / "cwd_global" / "source", cache):
+            sc = client.post("/api/v1/import-local-dir/batch-scan", json={"root_dir": str(probe)}).raise_for_status().json()["data"]
+            assert Path(sc["root_dir"]) == cache.resolve()
+
+        scan = client.post("/api/v1/import-local-dir/batch-scan", json={"root_dir": str(ads_top)}).raise_for_status().json()["data"]
+        s = scan["summary"]
+        assert s["matched_count"] == 3
+        assert s["unsupported_count"] == 1
+        assert s["ambiguous_count"] == 3  # ktie0001_a, ktie0001_b, kexact01_dup
+        assert s["already_imported_count"] == 0
+        assert scan["unsupported_dirs"][0]["folder_name"] == "k100c34j_h14usit_flower"
+        assert {a["folder_name"] for a in scan["ambiguous"]} == {"ktie0001_a", "ktie0001_b", "kexact01_dup"}
+
+        by_pid = {m["profile_id"]: m for m in scan["matched"]}
+        assert by_pid[p_main["id"]]["match_by"] == "external_id_prefix"
+        assert by_pid[p_main["id"]]["folder_name"] == "k100c34j_h14usit"
+        assert by_pid[p_fl["id"]]["match_by"] == "external_id_prefix"
+        assert by_pid[p_fl["id"]]["is_flower"] is True
+        assert by_pid[p_ex["id"]]["match_by"] == "external_id"
+        assert by_pid[p_ex["id"]]["folder_name"] == "kexact01"
+
+        # Import p_main -> resume scan flags p_main as already_imported
+        client.post(
+            "/api/v1/import-local-dir/batch",
+            json={"items": [{"profile_id": p_main["id"], "source_dir": str(src_main)}], "parts": ["storage"]},
+        ).raise_for_status()
+        scan2 = client.post("/api/v1/import-local-dir/batch-scan", json={"root_dir": str(ads_top)}).raise_for_status().json()["data"]
+        by_pid2 = {m["profile_id"]: m for m in scan2["matched"]}
+        assert by_pid2[p_main["id"]]["already_imported"] is True
+        assert by_pid2[p_main["id"]]["last_imported_parts"] == ["storage"]
+        assert by_pid2[p_fl["id"]]["already_imported"] is False
+        assert scan2["summary"]["already_imported_count"] == 1
+
+        # Password scan: never leaks plaintext password or raw encrypted_key
+        items_payload = [{"profile_id": m["profile_id"], "profile_name": m["profile_name"], "source_dir": m["source_dir"]} for m in scan["matched"]]
+        resp_pwd = client.post("/api/v1/import-local-dir/passwords/scan", json={"items": items_payload})
+        assert resp_pwd.status_code == 200
+        assert "S3cret!Mock" not in resp_pwd.text
+        assert "c2VjcmV0" not in resp_pwd.text
+        ps = resp_pwd.json()["data"]["summary"]
+        assert ps["total_entries"] == 2
+        assert ps["decryptable_entries"] == 1
+        assert ps["undecryptable_entries"] == 1
+        assert ps["local_state_sample"]["audit_enabled"] is True
+
+        # Password import (idempotent)
+        imp1 = client.post("/api/v1/import-local-dir/passwords/import", json={"items": items_payload}).raise_for_status().json()["data"]
+        assert imp1["created"] == 1 and imp1["undecryptable_skipped"] == 1
+        v_items = _vault.list_items(profile_id=p_main["id"])
+        assert len(v_items) == 1
+        assert _vault.reveal_secret(v_items[0]["id"])["password"] == "S3cret!Mock"
+        imp2 = client.post("/api/v1/import-local-dir/passwords/import", json={"items": items_payload}).raise_for_status().json()["data"]
+        assert imp2["created"] == 0 and imp2["skipped"] == 1
+
+        # Extension scan
+        ext_res = client.post("/api/v1/import-local-dir/extensions/scan", json={"items": items_payload}).raise_for_status().json()["data"]
+        by_cid = {e["chrome_id"]: e for e in ext_res["extensions"]}
+        assert ("b" * 32) not in by_cid
+        assert by_cid["a" * 32]["display_name"] == "My Wallet"
+        assert by_cid["a" * 32]["profile_count"] == 2
+        assert by_cid["c" * 32]["display_name"] == "AdGuard"
+        assert by_cid["c" * 32]["profile_count"] == 1
