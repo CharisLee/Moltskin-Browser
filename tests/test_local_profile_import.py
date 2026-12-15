@@ -835,6 +835,13 @@ def test_issue36_adspower_source_cache_prefix_flower_resume_passwords_and_extens
         "}}}",
         encoding="utf-8",
     )
+    (src_main / "Default" / "Secure Preferences").write_text(
+        '{"extensions":{"settings":{'
+        f'"{("d" * 32)}":{{"location":5,"manifest":{{"name":"Gemini in Chrome"}}}},'
+        f'"{("e" * 32)}":{{"location":1,"manifest":{{"name":"MetaMask","version":"12.0"}}}}'
+        "}}}",
+        encoding="utf-8",
+    )
     ext_a2 = src_flower_cr / "Default" / "Extensions" / ("a" * 32) / "1.2.3"
     ext_a2.mkdir(parents=True)
     (ext_a2 / "manifest.json").write_text('{"name":"__MSG_extName__","version":"1.2.3"}', encoding="utf-8")
@@ -919,10 +926,13 @@ def test_issue36_adspower_source_cache_prefix_flower_resume_passwords_and_extens
         ext_res = client.post("/api/v1/import-local-dir/extensions/scan", json={"items": items_payload}).raise_for_status().json()["data"]
         by_cid = {e["chrome_id"]: e for e in ext_res["extensions"]}
         assert ("b" * 32) not in by_cid
+        assert ("d" * 32) not in by_cid
         assert by_cid["a" * 32]["display_name"] == "My Wallet"
         assert by_cid["a" * 32]["profile_count"] == 2
         assert by_cid["c" * 32]["display_name"] == "AdGuard"
         assert by_cid["c" * 32]["profile_count"] == 1
+        assert by_cid["e" * 32]["display_name"] == "MetaMask"
+        assert by_cid["e" * 32]["profile_count"] == 1
 
 
 def test_batch_import_generalization_guards_and_unrecognized_passwords(data_dir, tmp_path, monkeypatch):

@@ -1640,32 +1640,39 @@ def scan_local_extensions_batch(
         skip_ids: set[str] = set(_INTERNAL_CHROME_COMPONENT_IDS)
         found_here: dict[str, tuple[str, str]] = {}
 
-        # 1) Read Preferences extensions.settings for component exclusion and unpacked/store names
-        pref_path = prof_sub / "Preferences"
-        if not pref_path.is_symlink() and pref_path.is_file() and _is_safe_child(pref_path, udd_root):
+        # 1) Read Preferences & Secure Preferences extensions.settings for component exclusion and store names
+        #    (modern Chromium 158+/159 stores extension metadata & location=5 component entries in Secure Preferences)
+        for pref_name in ("Preferences", "Secure Preferences"):
+            pref_path = prof_sub / pref_name
+            if pref_path.is_symlink() or not pref_path.is_file() or not _is_safe_child(pref_path, udd_root):
+                continue
             try:
-                if pref_path.stat().st_size <= 8 * 1024 * 1024:
-                    pref = json.loads(pref_path.read_text(encoding="utf-8", errors="replace"))
-                    settings = (pref.get("extensions") or {}).get("settings") if isinstance(pref, dict) else None
-                    if isinstance(settings, dict):
-                        for eid, meta in settings.items():
-                            cid = str(eid or "").strip().lower()
-                            if not _CHROME_EXT_ID_RE.match(cid) or not isinstance(meta, dict):
-                                continue
-                            loc = meta.get("location")
-                            if loc in (5, 10) or meta.get("was_installed_by_default") is True:
-                                skip_ids.add(cid)
-                                continue
-                            if cid in skip_ids:
-                                continue
-                            mf = meta.get("manifest") if isinstance(meta.get("manifest"), dict) else {}
-                            nm = str(mf.get("name") or "").strip()
-                            if nm.startswith("__MSG_"):
-                                nm = ""
-                            ver = str(mf.get("version") or "").strip()
-                            found_here[cid] = (nm or cid, ver)
+                if pref_path.stat().st_size > 8 * 1024 * 1024:
+                    continue
+                pref = json.loads(pref_path.read_text(encoding="utf-8", errors="replace"))
+                settings = (pref.get("extensions") or {}).get("settings") if isinstance(pref, dict) else None
+                if not isinstance(settings, dict):
+                    continue
+                for eid, meta in settings.items():
+                    cid = str(eid or "").strip().lower()
+                    if not _CHROME_EXT_ID_RE.match(cid) or not isinstance(meta, dict):
+                        continue
+                    loc = meta.get("location")
+                    if loc in (5, 10) or meta.get("was_installed_by_default") is True:
+                        skip_ids.add(cid)
+                        found_here.pop(cid, None)
+                        continue
+                    if cid in skip_ids:
+                        continue
+                    mf = meta.get("manifest") if isinstance(meta.get("manifest"), dict) else {}
+                    nm = str(mf.get("name") or "").strip()
+                    if nm.startswith("__MSG_"):
+                        nm = ""
+                    ver = str(mf.get("version") or "").strip()
+                    prev_nm, prev_ver = found_here.get(cid, (cid, ""))
+                    found_here[cid] = (nm if nm else prev_nm, ver or prev_ver)
             except (OSError, ValueError):
-                pass
+                continue
 
         # 2) Read Extensions/<32-char-id>/<version>/manifest.json
         ext_root = prof_sub / "Extensions"
