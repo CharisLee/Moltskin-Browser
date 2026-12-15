@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.0.10 — 2026-12-15
+
+### Security, Cookie & Data-Safety Hardening + Open-Core Architecture Decoupling (`Issues #23–#34`)
+
+> **Community Thanks**: Deep gratitude to **[@jayck88](https://github.com/jayck88)** for continued real-world macOS ARM64 testing and thorough source audits covering **Issues #23–#34** — every one of these findings is addressed in this release.
+
+- **Zero-Plaintext Cookie Storage & Backup Scrubbing (Issue #25)**:
+  - Stopped writing plaintext cookie values into Chromium's `Default/Network/Cookies` SQLite rows during import, sync, and cross-machine backup restore; pending cookies are stored encrypted via Fernet (master key fail-closed) and injected via CDP `Storage.setCookies` on launch so Chromium encrypts them natively using OS Keychain / Windows DPAPI.
+  - Added automatic startup and pre-launch migration (`scrub_plaintext_cookies` / `migrate_all_plaintext_cookies`) converting legacy plaintext cookie rows into encrypted snapshots and `VACUUM`-wiping SQLite free pages.
+  - Scrubbed and `VACUUM`-wiped plaintext cookie rows from archived SQLite copies in `backup.create()` (`plaintext_cookies_scrubbed=true` in `manifest.json`), and exposed optional `X-Backup-Passphrase` / `Form(passphrase)` on backup REST endpoints.
+- **Pending-Cookie Retention & Post-Write Readback Verification (Issue #31)**:
+  - `cdp.apply_session_cookies_and_open(..., timeout=15.0)` now returns structured `{"applied", "failed"}` results instead of silently skipping rejected cookies, handles single-cookie rejection without dropping startup URLs or issuing duplicate RPCs, and scopes valid host-only `__Host-` / `__Secure-` cookies via `url` without mutating invalid cookies.
+  - Added a post-write `Storage.getCookies` readback check before opening startup URLs to catch cookies silently dropped by Chromium's `CookieMonster` (such as `SameSite=None` without `Secure`, observed on Chromium `159.0.8154.59`); already-expired cookies are skipped so they cannot pin the pending queue forever.
+  - `launcher.launch()` clears pending cookies **only** when zero cookies failed; partial failures rewrite `pending` with only rejected cookies (`profile.cookie_inject_partial`), exceptions leave all pending cookies intact (`profile.cookie_inject_failed`), and both attach `cookie_warnings` / `failed_cookie_count` to the launch payload.
+- **Pending-Cookie Snapshot Guard (Issue #32)**:
+  - Added fail-closed `has_pending_session_cookies()`; while pending cookies remain, `_save_portable_snapshot` (window close), `GET /api/v1/profiles/{id}/cookies`, and `ai_web_ops._exportable_profile_cookies` refuse to overwrite the portable snapshot or clear pending (with `GET /cookies` returning a read-only merged view of `pending` + `live`, `live` winning on `(domain, path, name)`).
+  - Skipping the close snapshot logs `profile.cookie_snapshot_skipped` and keeps `snapshot_pending=1`, so existing `SNAPSHOT_UNCONFIRMED` handling prevents team sync from publishing an incomplete state.
+- **Atomic Local Import, Atomic Backup Restore & Rollback Preservation (Issues #24, #26, #33, #34)**:
+  - Switched AdsPower/Chromium local directory import and backup restore commit stages to same-filesystem staging + atomic rename swaps with full rollback on failure; local import blocks running source profiles by default (with explicit force override).
+  - Preserved `rollback_root` instead of deleting it in `finally` whenever rollback itself fails in `backup.restore` or `local_profile_import.import_local_profile_dir`, surfacing `rollback_path` (and `backup_path` on restore) in error messages and `BACKUP_RESTORE_FAILED` / `LOCAL_DIR_IMPORT_FAILED` responses.
+  - Marked `db_touched = True` **before** `_copy_database` in `backup.restore`, ran `PRAGMA quick_check` after both commit and rollback, added `timeout=15.0` on SQLite backup connections, and added a non-blocking process-wide `_RESTORE_LOCK` to reject concurrent restores.
+- **Database Integrity Check, Rotating Backups & Activity-Aware Auto-Hibernation (Issues #23, #27)**:
+  - Added startup `PRAGMA quick_check` and rotating timestamped healthy pre-migration backups (refusing to overwrite good backups when corruption is detected).
+  - Updated `memory_governor.py` to recognize manual/foreground window activity and tab URL/title changes without injecting webpage JS, preventing active windows from being auto-hibernated.
+- **Batch Reporting, Dark Mode & Bookmark Bar UX (Issues #28, #29, #30)**:
+  - Batch move/tag endpoints now report real affected row counts instead of reporting success when no rows changed.
+  - Adapted panel titlebar and create-profile proxy paste box to dark mode, and enabled the bookmark bar by default for newly created profiles (skipping `Preferences` initialization in headless mode).
+- **Open-Core Architecture & Side-by-Side Bundle Support**:
+  - Introduced the Open-Core extension loader (`extensions_loader.py`) and dynamic module/template registration, decoupled optional vertical workspaces from the public core repository, excluded `extensions/` from `ruff` and packaging, and added optional side-by-side macOS panel bundle configuration while keeping the default `Moltskin.app` pure open-source.
+
 ## 1.0.9 — 2026-12-14
 
 ### Production Migration & Anti-Correlation Overhaul: 300+ OS Font Filter Kernel Upgrade, 11,474 Dual-OS Coherent Hardware Pool (`0` Collisions), Fail-Closed Keychain Protection, Fast Direct-IP Launch & Template Random Strategy
