@@ -447,24 +447,33 @@ def _probe_profile(
     prefs_dir = profile_dir / "Default"
     prefs_dir.mkdir(parents=True, exist_ok=True)
     prefs_file = prefs_dir / "Preferences"
-    if not prefs_file.exists():
-        prefs_file.write_text(
-            json.dumps(
-                {
-                    "profile": {
-                        "content_settings": {
-                            "exceptions": {
-                                "geolocation": {f"{origin},*": {"setting": 1}},
-                                "geolocation_with_options": {
-                                    f"{origin},*": {"setting": {"approximate": 1, "precise": 1}}
-                                },
-                            }
-                        }
-                    }
-                }
-            ),
-            encoding="utf-8",
-        )
+    prefs: dict[str, Any] = {}
+    if prefs_file.is_file():
+        try:
+            loaded = json.loads(prefs_file.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                prefs = loaded
+        except (OSError, ValueError):
+            prefs = {}
+    profile_section = prefs.setdefault("profile", {})
+    if not isinstance(profile_section, dict):
+        profile_section = {}
+        prefs["profile"] = profile_section
+    cs_section = profile_section.setdefault("content_settings", {})
+    if not isinstance(cs_section, dict):
+        cs_section = {}
+        profile_section["content_settings"] = cs_section
+    exc_section = cs_section.setdefault("exceptions", {})
+    if not isinstance(exc_section, dict):
+        exc_section = {}
+        cs_section["exceptions"] = exc_section
+    geo_exc = exc_section.setdefault("geolocation", {})
+    if isinstance(geo_exc, dict):
+        geo_exc[f"{origin},*"] = {"setting": 1}
+    geo_opt_exc = exc_section.setdefault("geolocation_with_options", {})
+    if isinstance(geo_opt_exc, dict):
+        geo_opt_exc[f"{origin},*"] = {"setting": {"approximate": 1, "precise": 1}}
+    prefs_file.write_text(json.dumps(prefs), encoding="utf-8")
 
     proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:

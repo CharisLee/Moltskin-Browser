@@ -202,7 +202,7 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
     )
     if chromium_owns_directory(profile_dir):
         raise BlockingIOError("此 Chromium 环境已被其他进程打开")
-    if show_bookmark_bar:
+    if show_bookmark_bar and not headless:
         ensure_bookmark_bar_preference(profile_dir, enabled=True, overwrite_existing=False)
     if not headless and _host_platform_family() == "macos":
         macos_bundle.ensure_browser_app_branded(binary)
