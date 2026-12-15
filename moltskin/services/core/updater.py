@@ -14,6 +14,7 @@ from html import unescape as html_unescape
 import os
 from pathlib import Path
 import platform
+import plistlib
 import re
 import shlex
 import subprocess
@@ -36,6 +37,10 @@ GITHUB_RELEASES_API = os.environ.get(
     f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=10",
 )
 EXPECTED_APPLE_TEAM_ID = "XB63DYMB2Y"
+DEFAULT_OSS_BUNDLE_ID = "org.moltskin.app"
+_CUSTOM_CHANNEL_BLOCK_MSG = (
+    "当前为带扩展的定制/Pro 版本，尚未配置独立更新源；已自动屏蔽公开开源版更新，防止覆盖已安装的扩展功能。"
+)
 
 _STAGE_WEIGHT = {
     "dev": 0,
@@ -80,6 +85,76 @@ def detect_enclosing_app_bundle(path: Path | None = None) -> Path | None:
             outer = detect_enclosing_app_bundle(parent.parent)
             return outer or parent
     return None
+
+
+def read_app_bundle_id(app_bundle: Path | None) -> str:
+    """Read `CFBundleIdentifier` from a macOS `.app` bundle's `Info.plist` (empty if absent)."""
+    if app_bundle is None:
+        return ""
+    plist_path = app_bundle / "Contents" / "Info.plist"
+    if not plist_path.is_file():
+        return ""
+    try:
+        with plist_path.open("rb") as fh:
+            data = plistlib.load(fh)
+        return str(data.get("CFBundleIdentifier") or "").strip() if isinstance(data, dict) else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _bundled_extension_ids(app_bundle: Path | None) -> set[str]:
+    """Return subdirectory names bundled under `Contents/Resources/app/extensions/`."""
+    if app_bundle is None:
+        return set()
+    ext_root = app_bundle / "Contents" / "Resources" / "app" / "extensions"
+    if not ext_root.is_dir():
+        return set()
+    try:
+        return {p.name for p in ext_root.iterdir() if p.is_dir() and not p.name.startswith(".")}
+    except OSError:
+        return set()
+
+
+def get_update_channel_info(
+    *,
+    api_url: str | None = None,
+    app_bundle: Path | None = None,
+) -> dict[str, Any]:
+    """Describe the active update channel and whether public OSS updates must be blocked.
+
+    Non-OSS bundles (``CFBundleIdentifier != org.moltskin.app``) or runtimes with bundled/loaded
+    extensions never poll or install from the public open-source release feed unless an explicit
+    custom update feed (``MOLTSKIN_UPDATE_API_URL``) is configured.
+    """
+    bundle = app_bundle if app_bundle is not None else detect_enclosing_app_bundle()
+    bundle_id = read_app_bundle_id(bundle)
+    bundled_exts = _bundled_extension_ids(bundle)
+    loaded_ext_ids: set[str] = set()
+    try:
+        from . import extensions_loader
+
+        loaded_ext_ids = {str(getattr(ext, "id", "") or "") for ext in extensions_loader.loaded_extensions()}
+        loaded_ext_ids.discard("")
+    except Exception:  # noqa: BLE001
+        loaded_ext_ids = set()
+
+    custom_edition = bool(
+        loaded_ext_ids
+        or bundled_exts
+        or (bundle_id and bundle_id != DEFAULT_OSS_BUNDLE_ID)
+    )
+    custom_api_url = (api_url or os.environ.get("MOLTSKIN_UPDATE_API_URL") or "").strip()
+    channel_isolated = bool(custom_edition and not custom_api_url)
+    return {
+        "bundle": bundle,
+        "bundle_id": bundle_id or DEFAULT_OSS_BUNDLE_ID,
+        "bundled_extensions": sorted(bundled_exts),
+        "loaded_extensions": sorted(loaded_ext_ids),
+        "update_channel": "custom" if custom_edition else "oss",
+        "custom_api_url": custom_api_url,
+        "channel_isolated": channel_isolated,
+        "message": _CUSTOM_CHANNEL_BLOCK_MSG if channel_isolated else "",
+    }
 
 
 def _pick_platform_asset(
@@ -214,9 +289,11 @@ class UpdateManager:
         }
 
     def current_info(self) -> dict[str, Any]:
-        app_bundle = detect_enclosing_app_bundle()
+        ch = get_update_channel_info()
+        app_bundle = ch["bundle"]
         can_auto = bool(
-            app_bundle is not None
+            not ch["channel_isolated"]
+            and app_bundle is not None
             and os.access(app_bundle.parent, os.W_OK)
         )
         with self._lock:
@@ -225,6 +302,9 @@ class UpdateManager:
                 "platform": sys.platform,
                 "arch": platform.machine(),
                 "app_bundle": str(app_bundle) if app_bundle else "",
+                "bundle_id": ch["bundle_id"],
+                "update_channel": ch["update_channel"],
+                "channel_isolated": ch["channel_isolated"],
                 "can_auto_replace": can_auto,
                 "data_dir": str(config.DATA_DIR),
                 "last_check": self._last_check,
@@ -294,7 +374,34 @@ class UpdateManager:
         return releases
 
     def check_for_updates(self, *, api_url: str | None = None) -> dict[str, Any]:
-        url = api_url or os.environ.get("MOLTSKIN_UPDATE_API_URL") or GITHUB_RELEASES_API
+        ch = get_update_channel_info(api_url=api_url)
+        if ch["channel_isolated"]:
+            result = {
+                "current_version": __version__,
+                "latest_version": __version__,
+                "has_update": False,
+                "release_name": "",
+                "published_at": "",
+                "html_url": "",
+                "download_url": "",
+                "sha256_url": "",
+                "asset_name": "",
+                "asset_size": 0,
+                "notes_summary": "",
+                "can_auto_install": False,
+                "bundle_id": ch["bundle_id"],
+                "update_channel": ch["update_channel"],
+                "channel_isolated": True,
+                "message": ch["message"],
+                "data_dir": str(config.DATA_DIR),
+                "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            }
+            with self._lock:
+                self._last_check = result
+            return result
+
+        custom_api_url = ch["custom_api_url"]
+        url = custom_api_url or GITHUB_RELEASES_API
         headers = {
             "Accept": "application/vnd.github+json",
             "User-Agent": f"Moltskin-Updater/{__version__}",
@@ -313,7 +420,8 @@ class UpdateManager:
                 releases = payload if isinstance(payload, list) else ([payload] if isinstance(payload, dict) else [])
             except Exception as exc:  # noqa: BLE001
                 api_err = exc
-            if not releases and not api_url:
+            # Never fall back to the public OSS Atom feed when a custom update feed is configured.
+            if not releases and not custom_api_url:
                 try:
                     releases = self._fetch_releases_via_web_fallback(client)
                 except Exception:  # noqa: BLE001
@@ -405,6 +513,9 @@ class UpdateManager:
             self._job["updated_at"] = time.time()
 
     def start_install(self) -> dict[str, Any]:
+        ch = get_update_channel_info()
+        if ch["channel_isolated"]:
+            raise ValueError(ch["message"])
         with self._lock:
             if self._job["state"] in ("downloading", "verifying", "applying"):
                 return dict(self._job)
@@ -530,11 +641,26 @@ class UpdateManager:
             if "/Volumes/" in line:
                 mount_dir = line.split("\t")[-1].strip()
                 break
-        if not mount_dir or not (Path(mount_dir) / "Moltskin.app").is_dir():
-            raise RuntimeError("更新镜像挂载失败或未找到 Moltskin.app")
+        if not mount_dir:
+            raise RuntimeError("更新镜像挂载失败，无法读取安装包")
 
-        staged_in_dmg = Path(mount_dir) / "Moltskin.app"
+        staged_in_dmg = Path(mount_dir) / target_app.name
         try:
+            if not staged_in_dmg.is_dir():
+                raise RuntimeError(f"更新镜像中未找到 {target_app.name}，已拦截跨版本覆盖")
+            cur_bid = read_app_bundle_id(target_app)
+            new_bid = read_app_bundle_id(staged_in_dmg)
+            if not cur_bid or not new_bid or cur_bid != new_bid:
+                raise RuntimeError(
+                    f"更新包 Bundle ID 不匹配（当前 {cur_bid or '未知'}，新包 {new_bid or '未知'}），已拦截跨版本覆盖"
+                )
+            cur_exts = _bundled_extension_ids(target_app)
+            new_exts = _bundled_extension_ids(staged_in_dmg)
+            missing_exts = sorted(cur_exts - new_exts)
+            if missing_exts:
+                raise RuntimeError(
+                    f"更新包缺少当前已安装的扩展（{', '.join(missing_exts)}），已拦截覆盖以防功能丢失"
+                )
             verify = subprocess.run(
                 ["/usr/bin/codesign", "--verify", "--strict", str(staged_in_dmg)],
                 capture_output=True,
@@ -588,6 +714,7 @@ class UpdateManager:
         script = f"""#!/bin/bash
 set -euo pipefail
 MNT={shlex.quote(mount_dir)}
+STAGED_APP={shlex.quote(str(staged_in_dmg))}
 DMG={shlex.quote(str(dmg_path))}
 TARGET={shlex.quote(str(target_app))}
 TMP_APP={shlex.quote(str(tmp_swap))}
@@ -610,7 +737,7 @@ for _i in 1 2 3 4 5 6 7 8 9 10; do
 done
 
 rm -rf "$TMP_APP" "$BACKUP_APP"
-/usr/bin/ditto "$MNT/Moltskin.app" "$TMP_APP"
+/usr/bin/ditto "$STAGED_APP" "$TMP_APP"
 /usr/bin/xattr -cr "$TMP_APP" 2>/dev/null || true
 /usr/bin/codesign --verify --strict "$TMP_APP"
 

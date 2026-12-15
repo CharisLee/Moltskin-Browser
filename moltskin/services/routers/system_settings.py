@@ -713,11 +713,32 @@ def _pick_asset_url(assets: list[dict[str, Any]], fallback_url: str) -> str:
 @router.get("/api/v1/system/update-check")
 def check_system_update(force: bool = False):
     """Check GitHub Releases for a newer Moltskin application version."""
+    from ..core import updater as _updater
+
+    cur_ver = str(__version__).strip()
+    ch = _updater.get_update_channel_info()
+    if ch["channel_isolated"] or ch["custom_api_url"]:
+        # Custom/Pro editions never poll the public open-source Atom feed passively.
+        return {
+            "data": {
+                "current_version": cur_ver,
+                "latest_version": cur_ver,
+                "has_update": False,
+                "release_url": "",
+                "download_url": "",
+                "release_name": "",
+                "published_at": "",
+                "notes": "",
+                "update_channel": ch["update_channel"],
+                "channel_isolated": ch["channel_isolated"],
+                "message": ch["message"],
+            }
+        }
+
     now_ts = time.time()
     if not force and _UPDATE_CACHE["data"] is not None and (now_ts - float(_UPDATE_CACHE["ts"])) < _UPDATE_CACHE_TTL:
         return {"data": _UPDATE_CACHE["data"]}
 
-    cur_ver = str(__version__).strip()
     cur_tuple = _parse_semver(cur_ver)
     try:
         releases = _fetch_github_releases()

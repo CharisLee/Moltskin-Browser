@@ -499,6 +499,14 @@ function renderUpdateView(statusData, checkData) {
       } else {
         notesEl.hidden = true;
       }
+    } else if (check.channel_isolated) {
+      tagEl.hidden = false;
+      tagEl.className = "upd-status-tag";
+      tagEl.textContent = "独立更新通道";
+      descEl.textContent = check.message || "当前为带扩展的定制版本，已屏蔽公开开源版更新以防覆盖扩展。";
+      installBtn.hidden = true;
+      linkEl.hidden = true;
+      notesEl.hidden = true;
     } else {
       tagEl.hidden = false;
       tagEl.className = "upd-status-tag";
@@ -577,6 +585,8 @@ $("updCheckBtn").onclick = async () => {
     renderUpdateView(statusData, checkData);
     if (checkData.has_update) {
       toast(`发现新版本 v${checkData.latest_version}`);
+    } else if (checkData.channel_isolated && checkData.message) {
+      toast(checkData.message);
     } else {
       toast(`当前已是最新版本 v${checkData.current_version}`);
     }
@@ -2441,6 +2451,8 @@ async function runUpdateCheck(manual = false) {
           window.open(info.html_url || info.release_url, "_blank", "noopener");
         }
       }
+    } else if (info?.channel_isolated && info?.message) {
+      toast(info.message);
     } else {
       toast(`当前已是最新版本（v${info?.current_version || ""}）`);
     }
