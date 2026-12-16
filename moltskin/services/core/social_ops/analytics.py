@@ -175,6 +175,7 @@ def inspect_profile_health_and_metrics(
     profile_id: str,
     *,
     auto_launch_slice: bool = False,
+    lease_owner: str | None = None,
 ) -> dict[str, Any]:
     """Inspect proxy alignment, login Cookie persistence, and (when running) live DOM metrics."""
     from .. import launcher
@@ -198,12 +199,13 @@ def inspect_profile_health_and_metrics(
     login_wall = False
 
     if was_running or auto_launch_slice:
-        try:
+        with memory_governor.WindowLease(profile_id, "inspect", parent_owner=lease_owner) as lease:
             if not was_running and auto_launch_slice:
-                memory_governor.acquire_lease(profile_id, "inspect")
                 memory_governor.ensure_capacity_for_launch(profile_id, force_evict_idle=True)
                 launcher.launch(profile_id, actor="social_inspect", background=True)
                 launched_temp = True
+                if not prof["pinned_resident"]:
+                    lease.hibernate_after = "inspect_complete"
                 time.sleep(0.8)
 
             profile_dir = config.stored_profile_directory(profile_id, prof["user_data_dir"])
@@ -213,16 +215,6 @@ def inspect_profile_health_and_metrics(
             extracted = _extract_metrics_from_text(page_text)
             if any(tok in page_url for tok in ("/login", "/signin", "i/flow/login", "accounts/login")):
                 login_wall = True
-        except Exception:  # noqa: BLE001
-            pass
-        finally:
-            if launched_temp:
-                memory_governor.release_lease(profile_id)
-                if not int(prof["pinned_resident"] or 0):
-                    try:
-                        memory_governor.hibernate_profile(profile_id, reason="inspect_complete", force=False)
-                    except Exception:  # noqa: BLE001
-                        pass
 
     base_payload: dict[str, Any] = {
         "followers": extracted.get("followers", prev["followers"] if prev else 0),

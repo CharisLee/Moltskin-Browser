@@ -561,7 +561,7 @@ def execute_scraper_job(job_id: str, *, reset_progress: bool = False) -> dict[st
                 cooldown_hit_reason = f"[{chosen_prof['name']}] 窗口执行异常：{exc}"
             finally:
                 released = memory_governor.release_lease(pid, owner=lease_owner)
-                if released and swap_after and (launched_here or not int(chosen_prof.get("pinned_resident") or 0)):
+                if released and swap_after and launched_here and not int(chosen_prof.get("pinned_resident") or 0):
                     try:
                         memory_governor.hibernate_profile(pid, reason="scraper_slice_swap", force=False)
                     except Exception:  # noqa: BLE001

@@ -129,13 +129,52 @@ def active_automation_profile_ids(*, window_sec: float = AUTOMATION_ACTIVE_WINDO
     return active
 
 
+class ProfileBusy(RuntimeError):
+    """A background operation already controls this local window."""
+
+
 def acquire_lease(profile_id: str, reason: str = "timeslice", *, owner: str | None = None) -> str:
-    now_ts = time.time()
-    token = owner or f"{reason}:{uuid.uuid4().hex[:8]}"
-    with _lock:
-        _active_leases[profile_id] = {"reason": reason, "owner": token, "acquired_at": now_ts}
-        _last_activity[profile_id] = now_ts
+    token = owner or uuid.uuid4().hex
+    if not try_acquire_lease(profile_id, reason, owner=token):
+        raise ProfileBusy("该窗口正在执行其他任务，请稍后重试")
     return token
+
+
+class WindowLease:
+    """Exclusive scope for a background action, including startup and cleanup.
+
+    A nested step may borrow its caller's explicit token. Only the original
+    owner can release the window or request hibernation of a temporary session.
+    """
+
+    def __init__(self, profile_id: str, reason: str, *, parent_owner: str | None = None):
+        self.profile_id = profile_id
+        self.reason = reason
+        self.owner = parent_owner or ""
+        self._borrowed = bool(parent_owner)
+        self.hibernate_after = ""
+        self.hibernated = False
+
+    def __enter__(self) -> WindowLease:
+        if self._borrowed:
+            with _lock:
+                if _active_leases.get(self.profile_id, {}).get("owner") != self.owner:
+                    raise ProfileBusy("任务已失去窗口占用，请刷新后重试")
+        else:
+            self.owner = acquire_lease(self.profile_id, self.reason)
+        return self
+
+    def __exit__(self, *exc) -> None:
+        if self._borrowed or not self.owner:
+            return
+        released = release_lease(self.profile_id, owner=self.owner)
+        self.owner = ""
+        if released and self.hibernate_after:
+            try:
+                result = hibernate_profile(self.profile_id, reason=self.hibernate_after, force=False)
+                self.hibernated = bool(result.get("hibernated") and not result.get("already_stopped"))
+            except Exception:  # A newer owner, manual use or a replaced session may prevent cleanup.
+                pass
 
 
 def try_acquire_lease(profile_id: str, reason: str = "timeslice", *, owner: str | None = None) -> bool:
@@ -159,12 +198,12 @@ def has_active_lease(profile_id: str) -> bool:
 
 
 def release_lease(profile_id: str, *, reason: str | None = None, owner: str | None = None) -> bool:
-    """Release a profile lease; when `owner` or `reason` is supplied, only release if it matches."""
+    """Reason-only compatibility is restricted to leases created without a unique owner."""
     with _lock:
         current = _active_leases.get(profile_id)
         if not current:
             return False
-        if owner is not None and current.get("owner") != owner:
+        if not (owner or reason) or current.get("owner") != (owner or reason):
             return False
         if reason is not None and current.get("reason") != reason:
             return False
@@ -411,14 +450,16 @@ def recent_events_snapshot() -> list[dict[str, Any]]:
         return [dict(ev) for ev in _recent_events]
 
 
-def protection_reason(profile_row: dict[str, Any], *, front_pid: int | None = _UNSET) -> str | None:
+def protection_reason(
+    profile_row: dict[str, Any], *, front_pid: int | None | object = _UNSET, owner: str | None = None
+) -> str | None:
     """Return non-empty reason if this running window must not be auto-swapped out."""
     pid = str(profile_row.get("id") or profile_row.get("profile_id") or "")
     if int(profile_row.get("pinned_resident") or 0) == 1:
         return "常驻锁定"
     with _lock:
         lease = _active_leases.get(pid)
-    if lease:
+    if lease and lease["owner"] != owner:
         return f"时间片执行中 ({lease.get('reason', 'task')})"
     sess_pid_raw = profile_row.get("pid")
     sess_pid = int(sess_pid_raw) if sess_pid_raw else None
@@ -528,6 +569,19 @@ def hibernate_profile(
     """Snapshot tabs + Cookies and gracefully stop the browser to reclaim RAM."""
     from . import launcher
 
+    if force:
+        return _hibernate(profile_id, reason, force=True)
+    # Prevent new background writers between checking protections and stopping.
+    try:
+        with WindowLease(profile_id, "hibernate") as lease:
+            return _hibernate(profile_id, reason, owner=lease.owner)
+    except ProfileBusy as exc:
+        raise launcher.LaunchError("WINDOW_PROTECTED", str(exc), 409) from exc
+
+
+def _hibernate(profile_id: str, reason: str, *, force: bool = False, owner: str | None = None) -> dict[str, Any]:
+    from . import launcher
+
     with db.session() as conn:
         prof = conn.execute("SELECT * FROM profiles WHERE id=?", (profile_id,)).fetchone()
         sess = conn.execute(
@@ -548,7 +602,7 @@ def hibernate_profile(
     prof_dict = dict(prof)
     prof_dict["pid"] = sess["pid"]
     if not force:
-        prot = protection_reason(prof_dict)
+        prot = protection_reason(prof_dict, owner=owner)
         if prot:
             raise launcher.LaunchError("WINDOW_PROTECTED", f"该窗口当前不可自动休眠：{prot}", 409)
 

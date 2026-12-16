@@ -717,8 +717,66 @@ def _expected_schema_columns() -> dict[str, frozenset[str]]:
         conn.close()
 
 
+# The predicate used to detect each repair must also be the one used to apply it.
+_PROFILE_REPAIRS = (
+    ("chromium_hardware_concurrency", 10, "chromium_webgl LIKE 'Apple M1 Pro|%' AND chromium_hardware_concurrency = 12"),
+    ("chromium_hardware_concurrency", 8, "chromium_webgl LIKE 'Apple M3|%' AND chromium_hardware_concurrency = 12"),
+    ("chromium_screen", "2560x1440x24@2", "chromium_platform LIKE 'macos:%' AND chromium_screen = '2560x1440x24@1.25'"),
+)
+_EXTERNAL_INDEX = "CREATE UNIQUE INDEX idx_profiles_external_id ON profiles(external_id) WHERE external_id != ''"
+
+
+def _external_index_ok(conn: sqlite3.Connection) -> bool:
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_profiles_external_id'").fetchone()
+    return bool(row and "".join((row[0] or "").lower().split()) == "".join(_EXTERNAL_INDEX.lower().split()))
+
+
+def _external_id_conflicts(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    return [dict(r) for r in conn.execute(
+        "SELECT external_id, COUNT(*) AS count FROM profiles WHERE external_id != '' "
+        "GROUP BY external_id HAVING COUNT(*) > 1 ORDER BY external_id"
+    )]
+
+
+def _needs_repair(conn: sqlite3.Connection) -> bool:
+    if not _external_index_ok(conn):
+        guarded = conn.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' "
+            "AND name IN ('guard_profile_ext_insert','guard_profile_ext_update')"
+        ).fetchone()[0] == 2
+        if not guarded or not _external_id_conflicts(conn):
+            return True
+    where = " OR ".join(f"({predicate})" for _, _, predicate in _PROFILE_REPAIRS)
+    return conn.execute(f"SELECT 1 FROM profiles WHERE {where} LIMIT 1").fetchone() is not None
+
+
+def _repair_profiles(conn: sqlite3.Connection) -> None:
+    """After a verified backup, repair reversible legacy data without merging profiles."""
+    if not _external_index_ok(conn):
+        conflicts = _external_id_conflicts(conn)
+        if conflicts:
+            # Keep existing duplicate rows editable. Prevent new collisions until the
+            # operator has resolved the original ones and we can build the index.
+            _log.warning("检测到 %d 组重复外部编号，已保留原窗口。请在数据库健康检查中核对冲突。", len(conflicts))
+            for suffix, event, exclude in (("insert", "INSERT", ""), ("update", "UPDATE OF external_id", "AND id != OLD.id")):
+                conn.execute(
+                    f"CREATE TRIGGER IF NOT EXISTS guard_profile_ext_{suffix} BEFORE {event} ON profiles "
+                    "WHEN NEW.external_id != '' "
+                    + ("AND NEW.external_id != OLD.external_id " if suffix == "update" else "") +
+                    f"AND EXISTS(SELECT 1 FROM profiles WHERE external_id=NEW.external_id {exclude}) "
+                    "BEGIN SELECT RAISE(ABORT, 'duplicate profiles.external_id'); END"
+                )
+        else:
+            conn.execute("DROP INDEX IF EXISTS idx_profiles_external_id")
+            conn.execute(_EXTERNAL_INDEX)
+            conn.execute("DROP TRIGGER IF EXISTS guard_profile_ext_insert")
+            conn.execute("DROP TRIGGER IF EXISTS guard_profile_ext_update")
+    for column, value, predicate in _PROFILE_REPAIRS:
+        conn.execute(f"UPDATE profiles SET {column}=? WHERE {predicate}", (value,))
+
+
 def _inspect_db_state(db_path: Path) -> str:
-    """Classify `db_path` as `'new'`, `'up_to_date'`, or `'needs_migration'` without mutating it."""
+    """Classify structure and recurring data repairs separately without mutating the DB."""
     if not db_path.is_file():
         return "new"
     if db_path.stat().st_size == 0:
@@ -760,7 +818,7 @@ def _inspect_db_state(db_path: Path) -> str:
             for row in conn.execute(f"SELECT {col} AS val FROM profiles WHERE {col} IS NOT NULL AND {col} != ''"):
                 if not is_encrypted(row["val"]):
                     return "needs_migration"
-        return "up_to_date"
+        return "needs_repair" if _needs_repair(conn) else "up_to_date"
     except (OSError, sqlite3.Error, ValueError, TypeError):
         return "needs_migration"
     finally:
@@ -878,8 +936,18 @@ def db_health_status(db_path: str | Path | None = None) -> dict[str, Any]:
     ok, detail = check_db_integrity(target, quick=True, allow_empty=not truncated_empty)
     backups = list_pre_migrate_backups(target, verify=True)
     healthy = [b for b in backups if b.get("healthy")]
+    conflicts = []
+    if ok and exists and size:
+        probe = sqlite3.connect(f"{target.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
+        try:
+            probe.row_factory = sqlite3.Row
+            if any(c["name"] == "external_id" for c in probe.execute("PRAGMA table_info(profiles)")):
+                conflicts = _external_id_conflicts(probe)
+        finally:
+            probe.close()
     return {
         "ok": ok,
+        "external_id_conflicts": conflicts,
         "detail": detail,
         "db_path": str(target),
         "exists": exists,
@@ -998,7 +1066,7 @@ def init_db() -> None:
     config.ensure_dirs()
     state = _inspect_db_state(config.DB_PATH)
     if state != "new":
-        _backup_db_before_migration(required=(state == "needs_migration"))
+        _backup_db_before_migration(required=state in ("needs_migration", "needs_repair"))
     with session() as conn:
         if state in ("new", "needs_migration"):
             conn.executescript(SCHEMA)
@@ -1019,6 +1087,10 @@ def init_db() -> None:
                             f"UPDATE profiles SET {col}=? WHERE id=?",
                             (encrypt(row["val"]), row["id"]),
                         )
+        if state != "up_to_date":
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
+            _repair_profiles(conn)
         for key, value in config.DEFAULTS.items():
             conn.execute(
                 "INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)",
@@ -2048,11 +2120,6 @@ def _migrate(conn: sqlite3.Connection) -> None:
     for name, ddl in additions.items():
         if name not in columns:
             conn.execute(f"ALTER TABLE profiles ADD COLUMN {name} {ddl}")
-    conn.execute(
-        "CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_external_id "
-        "ON profiles(external_id) WHERE external_id != ''"
-    )
-
     scraper_cols = {row["name"] for row in conn.execute("PRAGMA table_info(scraper_jobs)")}
     if scraper_cols and "options_json" not in scraper_cols:
         conn.execute("ALTER TABLE scraper_jobs ADD COLUMN options_json TEXT NOT NULL DEFAULT '{}'")
@@ -2170,10 +2237,6 @@ def _migrate(conn: sqlite3.Connection) -> None:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_profiles_status ON profiles(status)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_profiles_group  ON profiles(group_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_profiles_proxy  ON profiles(proxy_id)")
-            conn.execute(
-                "CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_external_id "
-                "ON profiles(external_id) WHERE external_id != ''"
-            )
             _migrate_trashed_profiles_to_chromium(conn)
             conn.commit()
         except Exception:
@@ -2290,20 +2353,6 @@ def _migrate(conn: sqlite3.Connection) -> None:
                    )
             """
         )
-
-    # Normalize any legacy impossible Apple Silicon core counts or Windows-only @1.25 scales on macOS profiles.
-    conn.execute(
-        "UPDATE profiles SET chromium_hardware_concurrency = 10 "
-        "WHERE chromium_webgl LIKE 'Apple M1 Pro|%' AND chromium_hardware_concurrency = 12"
-    )
-    conn.execute(
-        "UPDATE profiles SET chromium_hardware_concurrency = 8 "
-        "WHERE chromium_webgl LIKE 'Apple M3|%' AND chromium_hardware_concurrency = 12"
-    )
-    conn.execute(
-        "UPDATE profiles SET chromium_screen = '2560x1440x24@2' "
-        "WHERE chromium_platform LIKE 'macos:%' AND chromium_screen = '2560x1440x24@1.25'"
-    )
 
 
 def get_settings(defaults: dict[str, Any], *, conn: sqlite3.Connection | None = None) -> dict[str, Any]:

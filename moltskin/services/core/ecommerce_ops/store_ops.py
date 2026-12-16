@@ -535,37 +535,28 @@ def patrol_store(profile_id: str, *, auto_launch_slice: bool = False) -> dict[st
     launched_temp = False
 
     if not has_conflict and (was_running or auto_launch_slice):
-        lease_owner = f"ecom_patrol:{profile_id}:{time.monotonic_ns()}"
-        acquired_lease = False
         try:
-            if not was_running and auto_launch_slice:
-                if not memory_governor.try_acquire_lease(profile_id, "ecom_patrol", owner=lease_owner):
-                    notes.append("窗口正在执行其他后台任务，已跳过本次自动巡检")
-                    raise StopIteration()
-                acquired_lease = True
-                memory_governor.ensure_capacity_for_launch(profile_id, force_evict_idle=True)
-                launcher.launch(profile_id, actor="ecom_patrol", background=True)
-                launched_temp = True
-                time.sleep(0.8)
+            with memory_governor.WindowLease(profile_id, "ecom_patrol") as lease:
+                if not was_running and auto_launch_slice:
+                    memory_governor.ensure_capacity_for_launch(profile_id, force_evict_idle=True)
+                    launcher.launch(profile_id, actor="ecom_patrol", background=True)
+                    launched_temp = True
+                    if not prof["pinned_resident"]:
+                        lease.hibernate_after = "ecom_patrol_swap"
+                    time.sleep(0.8)
 
-            profile_dir = config.stored_profile_directory(profile_id, prof["user_data_dir"])
-            if store and store["seller_url"] and launched_temp:
-                try:
-                    cdp.navigate(profile_dir, store["seller_url"], wait_until="domcontentloaded", timeout=15.0)
-                except Exception:  # noqa: BLE001
-                    pass
-            snap = cdp.snapshot(profile_dir, max_elements=80, include_text=True)
-            extracted = _extract_seller_metrics_from_text(str(snap.get("text") or ""))
-        except Exception:  # noqa: BLE001
-            pass
-        finally:
-            released = memory_governor.release_lease(profile_id, owner=lease_owner) if acquired_lease else False
-            if launched_temp and released:
-                if not int(prof["pinned_resident"] or 0):
+                profile_dir = config.stored_profile_directory(profile_id, prof["user_data_dir"])
+                if store and store["seller_url"] and launched_temp:
                     try:
-                        memory_governor.hibernate_profile(profile_id, reason="ecom_patrol_swap", force=False)
+                        cdp.navigate(profile_dir, store["seller_url"], wait_until="domcontentloaded", timeout=15.0)
                     except Exception:  # noqa: BLE001
                         pass
+                snap = cdp.snapshot(profile_dir, max_elements=80, include_text=True)
+                extracted = _extract_seller_metrics_from_text(str(snap.get("text") or ""))
+        except (memory_governor.ProfileBusy, launcher.LaunchError):
+            raise
+        except Exception as exc:
+            raise ValueError("未完成窗口巡检，已保留上次数据") from exc
 
     payload: dict[str, Any] = {"profile_id": profile_id, **extracted}
     res = upsert_store(payload)

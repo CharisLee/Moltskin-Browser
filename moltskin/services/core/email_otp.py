@@ -628,10 +628,6 @@ def autofill_email_otp_for_profile(
             "SELECT id FROM sessions WHERE profile_id=? AND state IN ('starting','running') LIMIT 1",
             (profile_id,),
         ).fetchone()
-        email_sess = conn.execute(
-            "SELECT id FROM sessions WHERE profile_id=? AND state IN ('starting','running') LIMIT 1",
-            (email_pid,),
-        ).fetchone()
 
     target_running = target_sess is not None
     target_dir = config.stored_profile_directory(profile_id, prof["user_data_dir"])
@@ -645,50 +641,48 @@ def autofill_email_otp_for_profile(
     hints = tuple(detected.get("domain_hints") or domain_hints_for_url("", prof["social_platform"] or ""))
     expected_len = int(detected.get("expected_len") or 0)
 
-    email_was_running = email_sess is not None
     woke_email = False
     email_dir = config.stored_profile_directory(email_pid, email_prof["user_data_dir"])
 
-    with _EMAIL_LOCK:
-        memory_governor.acquire_lease(email_pid, "email_otp_read")
+    with _EMAIL_LOCK, memory_governor.WindowLease(email_pid, "email_otp_read") as lease:
+        with db.session() as conn:
+            email_sess = conn.execute(
+                "SELECT id FROM sessions WHERE profile_id=? AND state IN ('starting','running') LIMIT 1",
+                (email_pid,),
+            ).fetchone()
+        email_was_running = email_sess is not None
         found_otp: dict[str, Any] | None = None
-        try:
-            if not email_was_running:
-                memory_governor.ensure_capacity_for_launch(email_pid, force_evict_idle=True)
-                launcher.launch(email_pid, actor="email-otp", background=True)
-                woke_email = True
-                time.sleep(1.2)
+        if not email_was_running:
+            memory_governor.ensure_capacity_for_launch(email_pid, force_evict_idle=True)
+            launcher.launch(email_pid, actor="email-otp", background=True)
+            woke_email = True
+            if not email_prof["pinned_resident"] and db.get_setting("memory_governor_enabled", True):
+                lease.hibernate_after = "email_otp_complete"
+            time.sleep(1.2)
 
-            deadline = time.time() + max(1.0, min(float(timeout_sec or 12.0), 30.0))
-            attempt = 0
-            while True:
-                attempt += 1
+        deadline = time.time() + max(1.0, min(float(timeout_sec or 12.0), 30.0))
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                found_otp = _read_otp_once_from_running_email_dir(
+                    email_dir,
+                    email_prof,
+                    domain_hints=hints,
+                    expected_len=expected_len,
+                )
+            except Exception:  # noqa: BLE001
+                found_otp = None
+            if found_otp is not None or time.time() >= deadline:
+                break
+            # Soft-reload webmail tab on retry so newly delivered mail shows up
+            if attempt == 2:
                 try:
-                    found_otp = _read_otp_once_from_running_email_dir(
-                        email_dir,
-                        email_prof,
-                        domain_hints=hints,
-                        expected_len=expected_len,
-                    )
-                except Exception:  # noqa: BLE001
-                    found_otp = None
-                if found_otp is not None or time.time() >= deadline:
-                    break
-                # Soft-reload webmail tab on retry so newly delivered mail shows up
-                if attempt == 2:
-                    try:
-                        mail_tid = _pick_or_open_webmail_tab(email_dir, email_prof)
-                        cdp.reload_page(email_dir, target_id=mail_tid, wait_until="domcontentloaded", timeout=10.0)
-                    except Exception:  # noqa: BLE001
-                        pass
-                time.sleep(2.4)
-        finally:
-            memory_governor.release_lease(email_pid)
-            if woke_email and bool(db.get_setting("memory_governor_enabled", True)) and not int(email_prof["pinned_resident"] or 0):
-                try:
-                    memory_governor.hibernate_profile(email_pid, reason="email_otp_complete", force=False)
+                    mail_tid = _pick_or_open_webmail_tab(email_dir, email_prof)
+                    cdp.reload_page(email_dir, target_id=mail_tid, wait_until="domcontentloaded", timeout=10.0)
                 except Exception:  # noqa: BLE001
                     pass
+            time.sleep(2.4)
 
     if found_otp is None:
         raise LookupError(f"在邮箱窗口「{email_prof['name']}」收件箱中暂未找到匹配的验证码邮件（请确认该邮箱窗口已登录且邮件已送达）")

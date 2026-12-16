@@ -541,6 +541,7 @@ def execute_calendar_task(
             return {"task_id": task_id, "status": "failed", "swapped_out": False, "summary": summary}
 
         was_running = active_sess is not None
+        launched_here = False
         should_hibernate = swap_after
         final_status = "completed"
         evidence_file = str(task["evidence_screenshot"] if "evidence_screenshot" in task.keys() else "")
@@ -548,6 +549,7 @@ def execute_calendar_task(
             if not was_running:
                 memory_governor.ensure_capacity_for_launch(profile_id, force_evict_idle=True)
                 launcher.launch(profile_id, actor="timeslice", background=True)
+                launched_here = True
                 time.sleep(0.8)
 
             profile_dir = config.stored_profile_directory(profile_id, prof["user_data_dir"])
@@ -566,7 +568,7 @@ def execute_calendar_task(
             elif task_type == "inspect":
                 from .analytics import inspect_profile_health_and_metrics
 
-                snap = inspect_profile_health_and_metrics(profile_id, auto_launch_slice=False)
+                snap = inspect_profile_health_and_metrics(profile_id, auto_launch_slice=False, lease_owner=lease_owner)
                 summary = f"巡检完成：{snap['health_status']} · 粉丝 {snap['followers']} · 近7天曝光 {snap['views_7d']}"
             elif task_type == "post":
                 pub_mode = "draft" if str(task["publish_mode"] if "publish_mode" in task.keys() else "auto").lower() == "draft" else "auto"
@@ -618,7 +620,7 @@ def execute_calendar_task(
             if lease_profile_id:
                 released = memory_governor.release_lease(lease_profile_id, owner=lease_owner)
                 lease_profile_id = ""
-            if released and should_hibernate and prof is not None and not int(prof["pinned_resident"] or 0):
+            if released and launched_here and should_hibernate and prof is not None and not int(prof["pinned_resident"] or 0):
                 try:
                     memory_governor.hibernate_profile(profile_id, reason="timeslice_complete", force=False)
                     swapped_out = True

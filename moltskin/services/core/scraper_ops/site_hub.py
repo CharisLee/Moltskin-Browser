@@ -19,6 +19,7 @@ Key capabilities:
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from pathlib import Path
 import time
 from typing import Any
@@ -82,9 +83,8 @@ class _DirectSiteSession:
         self.profile_name = ""
         self.profile_dir: Path | None = None
         self.active_target_id = ""
-        self._launched_here = False
-        self._pinned_resident = False
-        self._lease_held = False
+        self._resources = ExitStack()
+        self._lease: memory_governor.WindowLease | None = None
 
     def list_profiles(self) -> list[dict[str, Any]]:
         dash = get_scraper_dashboard()
@@ -123,26 +123,27 @@ class _DirectSiteSession:
         assert row is not None
         prof = dict(row)
         pid = str(prof["id"])
-        self.profile_id = pid
-        self.profile_name = str(prof["name"])
-        self._pinned_resident = bool(int(prof.get("pinned_resident") or 0))
-
-        with db.session() as conn:
-            active_sess = conn.execute(
-                "SELECT id FROM sessions WHERE profile_id=? AND state IN ('starting','running') LIMIT 1",
-                (pid,),
-            ).fetchone()
-        was_running = active_sess is not None or str(prof.get("status") or "") == "running"
-
-        memory_governor.acquire_lease(pid, f"site_cli:{pid}")
-        self._lease_held = True
-        if not was_running:
-            memory_governor.ensure_capacity_for_launch(pid, force_evict_idle=True)
-            launcher.launch(pid, actor="scraper_site_cli", background=True)
-            self._launched_here = True
-            time.sleep(0.45)
-
-        self.profile_dir = config.stored_profile_directory(pid, prof["user_data_dir"])
+        self.close()
+        self.active_target_id = ""
+        with ExitStack() as resources:
+            lease = resources.enter_context(memory_governor.WindowLease(pid, "site_cli"))
+            self._lease = lease
+            with db.session() as conn:
+                active_sess = conn.execute(
+                    "SELECT id FROM sessions WHERE profile_id=? AND state IN ('starting','running') LIMIT 1",
+                    (pid,),
+                ).fetchone()
+            was_running = active_sess is not None or prof["status"] == "running"
+            if not was_running:
+                memory_governor.ensure_capacity_for_launch(pid, force_evict_idle=True)
+                launcher.launch(pid, actor="scraper_site_cli", background=True)
+                if self.swap_out_after and not prof["pinned_resident"]:
+                    lease.hibernate_after = "site_cli_swap"
+                time.sleep(0.45)
+            self.profile_dir = config.stored_profile_directory(pid, prof["user_data_dir"])
+            self.profile_id = pid
+            self.profile_name = str(prof["name"])
+            self._resources = resources.pop_all()
         return {"id": pid, "name": self.profile_name, "reused_running": was_running}
 
     def open_or_reuse_tab(self, url: str, *, wait: bool = False, timeout: float = 20.0) -> dict[str, Any]:
@@ -241,14 +242,8 @@ class _DirectSiteSession:
         )
 
     def close(self) -> None:
-        if self._lease_held and self.profile_id:
-            memory_governor.release_lease(self.profile_id)
-            self._lease_held = False
-        if self.swap_out_after and self.profile_id and (self._launched_here or not self._pinned_resident):
-            try:
-                memory_governor.hibernate_profile(self.profile_id, reason="site_cli_swap", force=False)
-            except Exception:  # noqa: BLE001
-                pass
+        self._resources.close()
+        self.profile_dir = None
 
 
 COLLECT_WINDOW_SETTING = "agent_scrape_window"  # last window actually used; preselected in the agent's card
@@ -459,7 +454,7 @@ def execute_site_cli_action(payload: dict[str, Any]) -> dict[str, Any]:
         fmt="table",
     )
     res["markdown_preview"] = site_cli.format_site_output(res, "md")
-    res["hibernated_after"] = bool(swap_out_after and sess.profile_id)
+    res["hibernated_after"] = bool(sess._lease and sess._lease.hibernated)
     if sess.active_target_id:
         res["target_id"] = sess.active_target_id
     return res

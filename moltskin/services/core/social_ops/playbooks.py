@@ -496,15 +496,13 @@ def advance_warmup_day(plan_id: str, *, auto_launch_slice: bool = False) -> dict
     tpl = pb_map.get(cur["template_key"]) or _fallback_tpl_for_plan(dict(cur))
     pid = cur["profile_id"]
     was_running = sess is not None
-    launched_temp = False
-
     if (was_running or auto_launch_slice) and prof is not None:
-        try:
+        with memory_governor.WindowLease(pid, f"warmup:{plan_id}") as lease:
             if not was_running and auto_launch_slice:
-                memory_governor.acquire_lease(pid, f"warmup:{plan_id}")
                 memory_governor.ensure_capacity_for_launch(pid, force_evict_idle=True)
                 launcher.launch(pid, actor="warmup_playbook", background=True)
-                launched_temp = True
+                if not prof["pinned_resident"]:
+                    lease.hibernate_after = "warmup_slice_done"
                 time.sleep(0.8)
             profile_dir = config.stored_profile_directory(pid, prof["user_data_dir"])
             custom_urls = [u for u in (tpl.get("target_urls") or []) if u]
@@ -531,16 +529,6 @@ def advance_warmup_day(plan_id: str, *, auto_launch_slice: bool = False) -> dict
                 for _ in range(scroll_rounds):
                     cdp.scroll(profile_dir, delta_y=520.0, humanize_input=True)
                     time.sleep(0.25)
-        except Exception:  # noqa: BLE001
-            pass
-        finally:
-            if launched_temp:
-                memory_governor.release_lease(pid)
-                if not int(prof["pinned_resident"] or 0):
-                    try:
-                        memory_governor.hibernate_profile(pid, reason="warmup_slice_done", force=False)
-                    except Exception:  # noqa: BLE001
-                        pass
 
     total = int(cur["total_days"] or tpl["total_days"])
     next_day = min(total, int(cur["current_day"] or 1) + 1)

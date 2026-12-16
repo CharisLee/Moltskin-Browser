@@ -103,6 +103,10 @@ def api_patrol_ecommerce_store(profile_id: str, payload: dict[str, Any] | None =
                 auto_launch_slice=bool(body.get("auto_launch_slice", False)),
             )
         }
+    except launcher.LaunchError as exc:
+        return JSONResponse(status_code=exc.status, content={"error": {"code": exc.code, "message": exc.message}})
+    except ValueError as exc:
+        return JSONResponse(status_code=502, content={"error": {"code": "PATROL_FAILED", "message": str(exc)}})
     except KeyError as exc:
         return JSONResponse(status_code=404, content={"error": {"code": "NOT_FOUND", "message": str(exc)}})
 

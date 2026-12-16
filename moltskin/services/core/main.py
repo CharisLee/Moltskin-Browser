@@ -311,6 +311,11 @@ async def http_exception_handler(request: Request, exc: HTTPException):
     return JSONResponse(status_code=exc.status_code, content={"error": error})
 
 
+@app.exception_handler(memory_governor.ProfileBusy)
+async def profile_busy_handler(request: Request, exc: memory_governor.ProfileBusy):
+    return JSONResponse(status_code=409, content={"error": {"code": "PROFILE_BUSY", "message": str(exc)}})
+
+
 @app.exception_handler(cookie_store.CookieImportError)
 async def cookie_import_error_handler(request: Request, exc: cookie_store.CookieImportError):
     return JSONResponse(status_code=422, content={"error": {"code": "INVALID_COOKIES", "message": str(exc)}})
