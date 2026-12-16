@@ -142,6 +142,15 @@ CREATE INDEX IF NOT EXISTS idx_profiles_status ON profiles(status);
 CREATE INDEX IF NOT EXISTS idx_profiles_group  ON profiles(group_id);
 CREATE INDEX IF NOT EXISTS idx_profiles_proxy  ON profiles(proxy_id);
 
+CREATE TABLE IF NOT EXISTS pending_profile_cleanups (
+  id TEXT PRIMARY KEY,
+  profile_id TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  directory TEXT NOT NULL,
+  identity TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS trashed_profiles (
   id              TEXT PRIMARY KEY,
   name            TEXT NOT NULL,
@@ -160,6 +169,16 @@ CREATE TABLE IF NOT EXISTS profile_preset_drafts (
   created_at  TEXT NOT NULL,
   selection_id TEXT,
   PRIMARY KEY (id, os)
+);
+
+CREATE TABLE IF NOT EXISTS pending_cookie_imports (
+  profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+  batch_id TEXT NOT NULL,
+  row_num INTEGER NOT NULL,
+  external_id TEXT NOT NULL,
+  source_hash TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (batch_id, row_num)
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -320,6 +339,7 @@ CREATE TABLE IF NOT EXISTS ops_calendar_tasks (
 
 CREATE INDEX IF NOT EXISTS idx_ops_cal_sched ON ops_calendar_tasks(domain, scheduled_at);
 CREATE INDEX IF NOT EXISTS idx_ops_cal_status ON ops_calendar_tasks(status, scheduled_at);
+CREATE INDEX IF NOT EXISTS idx_ops_cal_profile ON ops_calendar_tasks(profile_id);
 
 CREATE TABLE IF NOT EXISTS social_account_snapshots (
   id               TEXT PRIMARY KEY,

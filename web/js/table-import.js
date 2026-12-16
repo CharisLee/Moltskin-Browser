@@ -452,10 +452,27 @@
     try {
       const fd = _buildFormData(true);
       fd.append("excluded_rows", JSON.stringify([...tiState.excluded]));
+      const previous = tiState.result;
+      const targets = (previous?.cookie_failed_rows || []).map(({ row_num, profile_id, batch_id }) =>
+        ({ row_num, profile_id, batch_id }));
+      if (!targets.length || targets.some((row) => !row.batch_id || !row.profile_id)) {
+        throw new Error("缺少原始补写记录，请核对导入结果");
+      }
       fd.append("backfill_missing_cookies", "1");
+      fd.append("retry_cookie_rows", JSON.stringify(targets));
       const res = await _postTableForm("/import/table/commit", fd);
-      tiState.result = res;
-      _renderStep3(res);
+      const failed = (previous.failed || []).filter((row) => row.code !== "COOKIE_WRITE_FAILED")
+        .concat(res.cookie_failed_rows || []);
+      tiState.result = {
+        ...previous,
+        failed, failed_count: failed.length,
+        cookie_failed_rows: res.cookie_failed_rows,
+        cookie_failed_count: res.cookie_failed_count,
+        cookies_imported: (previous.cookies_imported || 0) + (res.cookies_imported || 0),
+        cookies_backfilled: (previous.cookies_backfilled || 0) + (res.cookies_backfilled || 0),
+        cookie_backfilled_rows: (previous.cookie_backfilled_rows || []).concat(res.cookie_backfilled_rows || []),
+      };
+      _renderStep3(tiState.result);
       const bf = Number(res.cookies_backfilled || 0);
       const cf = Number(res.cookie_failed_count || 0);
       toast(
@@ -467,7 +484,10 @@
       toast(err.message, true);
     } finally {
       tiState.busy = false;
-      if (btn && !btn.hidden) btn.disabled = false;
+      if (btn && !btn.hidden) {
+        btn.disabled = false;
+        btn.textContent = "一键补写失败 Cookie (" + tiState.result.cookie_failed_count + ")";
+      }
     }
   }
 

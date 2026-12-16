@@ -91,6 +91,7 @@ def import_vault_from_csv(
     file: UploadFile = File(...),
     profile_id: str = Form(""),
     dry_run: bool = Form(False),
+    match_revision: str = Form(""),
 ):
     pid = (profile_id or "").strip()
     auth = getattr(request.state, "auth", None)
@@ -109,6 +110,7 @@ def import_vault_from_csv(
             raw,
             profile_id=pid,
             dry_run=bool(dry_run),
+            match_revision=match_revision,
             allowed_profile_ids=allowed_ids,
         )
     except ValueError as exc:

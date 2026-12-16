@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import sqlite3
+import uuid
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from threading import Lock
@@ -12,7 +13,7 @@ from threading import Lock
 from fastapi import HTTPException
 
 from moltskin._chromium.native import chromium_owns_directory
-from . import config, db
+from . import config, db, memory_governor
 
 
 def _error(status: int, code: str, message: str) -> HTTPException:
@@ -44,21 +45,114 @@ def _profile_dir(profile_id: str, saved: str | None) -> Path:
         raise _error(409, "INVALID_PROFILE_DIRECTORY", "环境目录异常，请检查数据目录。") from exc
 
 
+def _check_background_work(conn: sqlite3.Connection, profile_id: str) -> None:
+    if memory_governor.has_active_lease(profile_id) or conn.execute(
+        "SELECT 1 FROM ops_calendar_tasks WHERE profile_id=? AND (status='running' OR review_required=1) LIMIT 1",
+        (profile_id,),
+    ).fetchone():
+        raise _error(409, "PROFILE_BUSY", "窗口有执行中或待核对的任务，请先处理。")
+
+
 def remove_profile_record(conn: sqlite3.Connection, profile_id: str, delete_data: bool) -> str | None:
-    """Remove a stopped profile and return the validated data directory when requested."""
-    row = conn.execute("SELECT engine, status, user_data_dir FROM profiles WHERE id=?", (profile_id,)).fetchone()
+    """Persist cleanup intent with the delete. Never touch files before this transaction commits."""
+    row = conn.execute("SELECT name, status, user_data_dir FROM profiles WHERE id=?", (profile_id,)).fetchone()
     if row is None:
         raise _error(404, "PROFILE_NOT_FOUND", "环境不存在")
-    if row["status"] == "running":
+    if row["status"] == "running" or conn.execute(
+        "SELECT 1 FROM sessions WHERE profile_id=? AND state IN ('starting','running','stopping') LIMIT 1", (profile_id,)
+    ).fetchone():
         raise _error(409, "PROFILE_RUNNING", "请先关闭环境")
-    directory = row["user_data_dir"] if delete_data else None
+    _check_background_work(conn, profile_id)
+    cleanup_id = None
     if delete_data:
-        path = _profile_dir(profile_id, directory)
+        path = _profile_dir(profile_id, row["user_data_dir"])
         if chromium_owns_directory(path):
             raise _error(409, "PROFILE_RUNNING", "请先关闭环境")
-        directory = str(path)
-    conn.execute("DELETE FROM profiles WHERE id=?", (profile_id,))
-    return directory
+        try:
+            identity = config.profile_directory_identity(path)
+        except OSError as exc:
+            raise _error(409, "INVALID_PROFILE_DIRECTORY", "无法核对环境目录，未删除窗口。") from exc
+        if identity:
+            cleanup_id = uuid.uuid4().hex
+            ticket = conn.execute(
+                "INSERT INTO pending_profile_cleanups (id,profile_id,name,directory,identity,created_at) VALUES (?,?,?,?,?,?)",
+                (cleanup_id, profile_id, row["name"], str(path), identity, db.now()),
+            )
+            if ticket.rowcount != 1:
+                raise sqlite3.IntegrityError("cleanup record was not saved")
+    if conn.execute("DELETE FROM profiles WHERE id=?", (profile_id,)).rowcount != 1:
+        raise sqlite3.IntegrityError("profile deletion was not committed")
+    return cleanup_id
+
+
+def list_cleanups(allowed: frozenset[str] | None = None) -> list[dict]:
+    with db.session() as conn:
+        rows = conn.execute(
+            "SELECT id, profile_id, name, created_at FROM pending_profile_cleanups ORDER BY created_at, id"
+        ).fetchall()
+    return [dict(r) for r in rows if allowed is None or r["profile_id"] in allowed]
+
+
+def finish_cleanup(profile_id: str, cleanup_id: str) -> None:
+    """Only the exact originally deleted directory is eligible, even after a restart."""
+    with reserve_profile(profile_id):
+        with db.session() as conn:
+            row = conn.execute(
+                "SELECT * FROM pending_profile_cleanups WHERE profile_id=? AND id=?", (profile_id, cleanup_id)
+            ).fetchone()
+            if row is None:
+                raise _error(404, "CLEANUP_NOT_FOUND", "待清理记录不存在或已处理")
+            if conn.execute(
+                "SELECT 1 FROM profiles WHERE id=? UNION ALL SELECT 1 FROM trashed_profiles WHERE id=?",
+                (profile_id, profile_id),
+            ).fetchone():
+                raise _error(409, "PROFILE_CHANGED", "该编号已有窗口，未删除任何文件")
+        path = _profile_dir(profile_id, row["directory"])
+        try:
+            identity = config.profile_directory_identity(path)
+            if identity:
+                if identity != row["identity"] or chromium_owns_directory(path):
+                    raise _error(409, "PROFILE_CHANGED", "原目录已变更或仍在使用，未删除任何文件")
+                shutil.rmtree(path)
+                if config.profile_directory_identity(path):
+                    raise OSError("directory still present")
+            with db.session() as conn:
+                done = conn.execute(
+                    "DELETE FROM pending_profile_cleanups WHERE id=? AND profile_id=?", (cleanup_id, profile_id)
+                )
+                if done.rowcount != 1:
+                    raise sqlite3.IntegrityError("cleanup record not removed")
+                _log(conn, "profile.directory_cleaned", profile_id)
+        except (OSError, sqlite3.Error) as exc:
+            raise _error(409, "PROFILE_CLEANUP_PENDING", "目录清理未完成，请检查权限并在回收站重试。") from exc
+
+
+def delete_profiles(profile_ids: list[str], delete_data: bool) -> list[dict]:
+    """Validation errors are per-window. A failed database transaction removes no directories."""
+    results = []
+    pending = []
+    with ExitStack() as reservations, db.session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        for pid in profile_ids:
+            try:
+                reservations.enter_context(reserve_profile(pid))
+                ticket = remove_profile_record(conn, pid, delete_data)
+            except HTTPException as exc:
+                results.append({"id": pid, "ok": False, "error": exc.detail, "status_code": exc.status_code})
+                continue
+            result = {"id": pid, "ok": True}
+            results.append(result)
+            if ticket:
+                pending.append((result, pid, ticket))
+    for result, pid, ticket in pending:
+        try:
+            finish_cleanup(pid, ticket)
+        except HTTPException as exc:
+            result.update(ok=False, status_code=409, error={
+                "code": "PROFILE_CLEANUP_PENDING", "profile_deleted": True, "cleanup_id": ticket,
+                "message": "已删除窗口记录，目录仍待清理。请在回收站查看。" + exc.detail["message"],
+            })
+    return results
 
 
 def _log(conn: sqlite3.Connection, action: str, profile_id: str | None, detail: dict | None = None):
@@ -122,6 +216,7 @@ def archive(profile_id: str) -> dict:
         row = conn.execute("SELECT * FROM profiles WHERE id=?", (profile_id,)).fetchone()
         if row is None:
             raise _error(404, "PROFILE_NOT_FOUND", "环境不存在")
+        _check_background_work(conn, profile_id)
         path = _profile_dir(profile_id, row["user_data_dir"])
         sessions = db.rows_to_dicts(conn.execute("SELECT * FROM sessions WHERE profile_id=?", (profile_id,)))
         if (row["status"] == "running" or any(s["state"] in ("starting", "running", "stopping") for s in sessions)

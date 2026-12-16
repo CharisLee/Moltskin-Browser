@@ -161,44 +161,21 @@ def autofill_profile_login(profile_id: str, payload: dict[str, Any] | None = Non
     _main.get_profile_row(profile_id)
     directory = _running_chromium_dir(profile_id)
     body = payload or {}
-    (username, password, totp_secret), plat_map = secret_vault.resolve_profile_credentials_map(profile_id)
-    site_creds = secret_vault.resolve_profile_site_credentials(profile_id)
-    req_plat = str(body.get("platform") or "").strip().lower()
-    active_url = ""
-    if not req_plat and (plat_map or site_creds):
-        try:
-            with cdp.CDPBrowserSession(str(directory), timeout=3.0) as session:
-                _, active_t = session.attach_page(str(body.get("target_id") or ""))
-                active_url = str(active_t.get("url") or "")
-                req_plat = social_accounts.match_platform_for_url(active_url)
-        except Exception:  # noqa: BLE001
-            req_plat = ""
-    matched_scoped = False
-    if active_url and site_creds:
-        site_match = social_accounts.match_site_credential(active_url, site_creds)
-        if site_match is not None:
-            username, password, totp_secret = site_match
-            matched_scoped = True
-    if not matched_scoped and req_plat and req_plat in plat_map:
-        username, password, totp_secret = plat_map[req_plat]
-        matched_scoped = True
-    if not matched_scoped and (site_creds or plat_map) and active_url:
-        raise HTTPException(
-            422,
-            detail={"code": "NO_MATCHING_SITE_CREDENTIAL", "message": "当前网站没有匹配的密码保险箱凭证，已拒绝自动填入以防串站"},
-        )
-    if not (username or password or totp_secret):
-        raise HTTPException(422, detail={"code": "NO_CREDENTIALS", "message": "该环境尚未保存账号、密码或 2FA 密钥"})
+    _, plat_map, site_creds = secret_vault.resolve_profile_autofill(profile_id)
+    if not (plat_map or site_creds):
+        raise HTTPException(422, detail={"code": "NO_CREDENTIALS", "message": "请先绑定凭证的网站或平台"})
     try:
         res = social_accounts.autofill_credentials(
             str(directory),
-            username=username,
-            password=password,
-            totp_secret=totp_secret,
+            platform_credentials=plat_map,
+            site_credentials=site_creds,
+            requested_platform=str(body.get("platform") or "").strip(),
             target_id=str(body.get("target_id") or ""),
             submit=bool(body.get("submit", False)),
             speed=float(body.get("speed") or 1.15),
         )
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "NO_MATCHING_SITE_CREDENTIAL", "message": str(exc)}) from exc
     except cdp.CDPError as exc:
         _raise_cdp_error(exc)
     db.log("profile.autofill", profile_id, {"filled": res["filled_fields"]})

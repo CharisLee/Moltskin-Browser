@@ -532,6 +532,7 @@ def fill(
     value: str,
     *,
     target_id: str = "",
+    expected_origin: str = "",
     clear: bool = True,
     submit: bool = False,
     humanize_input: bool | str | None = True,
@@ -546,6 +547,7 @@ def fill(
                 selector,
                 value,
                 target_id=target_id,
+                expected_origin=expected_origin,
                 clear=clear,
                 submit=submit,
                 humanize_input=humanize_input,
@@ -695,13 +697,14 @@ def press_key(
     key: str,
     *,
     target_id: str = "",
+    expected_origin: str = "",
     humanize_input: bool | str | None = True,
     speed: float = 1.0,
 ) -> dict[str, Any]:
     with CDPBrowserSession(profile_dir) as session:
         return cdp_ops.run_sync(
             session,
-            cdp_ops.press_key_op(key, target_id=target_id, humanize_input=humanize_input, speed=speed),
+            cdp_ops.press_key_op(key, target_id=target_id, expected_origin=expected_origin, humanize_input=humanize_input, speed=speed),
         )
 
 

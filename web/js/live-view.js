@@ -1026,7 +1026,12 @@ function openLiveViewport(profileId) {
             okText: "确认导入",
           });
           if (!ok) return;
+          if (prev.match_revision) fd.append("match_revision", prev.match_revision);
         }
+      }
+      if (($("vaultProfileFilter")?.value || "") !== boundPid) {
+        toast("窗口筛选已变化，请重新选择 CSV 文件", true);
+        return;
       }
       if (boundPid) fd.append("profile_id", boundPid);
       const res = await api("/vault/import-csv", { method: "POST", body: fd });

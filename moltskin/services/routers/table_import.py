@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
+from starlette.concurrency import run_in_threadpool
 
 from ..core import table_import
 
@@ -66,7 +67,8 @@ async def _extract_table_payload(request: Request) -> dict[str, Any]:
             "sync_vault": _parse_bool(form.get("sync_vault"), True),
             "randomize_fingerprint": _parse_bool(form.get("randomize_fingerprint"), True),
             "os_family": str(form.get("os_family") or "auto").strip() or "auto",
-            "backfill_missing_cookies": _parse_bool(form.get("backfill_missing_cookies"), False),
+            "backfill_missing_cookies": _parse_bool(form.get("backfill_missing_cookies"), False) or "retry_cookie_rows" in form,
+            "retry_cookie_rows": _parse_json_field(form.get("retry_cookie_rows"), None),
         }
 
     try:
@@ -104,7 +106,8 @@ async def _extract_table_payload(request: Request) -> dict[str, Any]:
         "sync_vault": _parse_bool(body.get("sync_vault"), True),
         "randomize_fingerprint": _parse_bool(body.get("randomize_fingerprint"), True),
         "os_family": str(body.get("os_family") or "auto").strip() or "auto",
-        "backfill_missing_cookies": _parse_bool(body.get("backfill_missing_cookies"), False),
+        "backfill_missing_cookies": _parse_bool(body.get("backfill_missing_cookies"), False) or "retry_cookie_rows" in body,
+        "retry_cookie_rows": body.get("retry_cookie_rows"),
     }
 
 
@@ -130,7 +133,8 @@ async def preview_table_import(request: Request):
     """解析上传的 Excel/CSV 或粘贴表格并返回列映射与逐行校验预览（不落库）。"""
     payload = await _extract_table_payload(request)
     try:
-        result = table_import.preview_table(
+        result = await run_in_threadpool(
+            table_import.preview_table,
             filename=payload["filename"],
             file_bytes=payload["file_bytes"],
             pasted_text=payload["pasted_text"],
@@ -149,7 +153,8 @@ async def commit_table_import(request: Request):
     """批量创建窗口、去重复用代理、自动建组并同步密码保险箱与 Cookie。"""
     payload = await _extract_table_payload(request)
     try:
-        result = table_import.commit_table(
+        result = await run_in_threadpool(
+            table_import.commit_table,
             filename=payload["filename"],
             file_bytes=payload["file_bytes"],
             pasted_text=payload["pasted_text"],
@@ -162,6 +167,7 @@ async def commit_table_import(request: Request):
             randomize_fingerprint=payload["randomize_fingerprint"],
             os_family=payload["os_family"],
             backfill_missing_cookies=payload["backfill_missing_cookies"],
+            retry_cookie_rows=payload["retry_cookie_rows"],
         )
     except table_import.TableImportError as exc:
         raise HTTPException(422, detail={"code": "TABLE_IMPORT_ERROR", "message": str(exc)}) from exc

@@ -365,13 +365,17 @@ function toast(msg, isErr = false) {
 
 /* ---------------- api ---------------- */
 async function api(path, options = {}) {
+  const headers = new Headers(options.headers);
+  if (!headers.has("Authorization")) headers.set("Authorization", "Bearer " + TOKEN);
+  if (options.body instanceof FormData) {
+    // The browser generates the multipart boundary together with the body.
+    headers.delete("Content-Type");
+  } else if (!headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
   const res = await fetch("/api/v1" + path, {
     ...options,
-    headers: {
-      "Authorization": "Bearer " + TOKEN,
-      "Content-Type": "application/json",
-      ...(options.headers || {}),
-    },
+    headers,
   });
   syncServerVersion(res.headers?.get?.("X-Moltskin-Version"));
   let body = null;

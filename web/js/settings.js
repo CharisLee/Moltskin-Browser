@@ -2184,20 +2184,27 @@ $("bldInstallExtBtn")?.addEventListener("click", async () => {
 });
 
 /* ---------------- Cookie ---------------- */
+let cookieSummaryRequest = 0;
 async function loadCookieSummary(id) {
+  const request = ++cookieSummaryRequest;
+  const current = () => request === cookieSummaryRequest && detailId === id;
   const box = $("cookieSummary");
   const pendingBox = $("cookiePendingBox");
+  if (pendingBox && pendingBox._profileId !== id) {
+    pendingBox.hidden = true;
+    pendingBox.replaceChildren();
+  }
   try {
     const data = await api(`/profiles/${id}/cookies`);
-    if (detailId !== id) return;
+    if (!current()) return;
     const domains = new Set(data.cookies.map((c) => c.domain));
-    box.textContent = data.total
+    box.textContent = data.pending_error || (data.total
       ? `共 ${data.total} 条，覆盖 ${domains.size} 个域名`
-      : "该环境还没有 Cookie";
+      : "该环境还没有 Cookie");
     if (pendingBox) {
-      if (data.pending_count || data.snapshot_blocked || data.quarantined_count) {
+      if (data.pending_count || data.pending_error || data.snapshot_blocked || data.quarantined_count || data.quarantined_error) {
         const pdata = await api(`/profiles/${id}/cookies/pending`);
-        if (detailId !== id) return;
+        if (!current()) return;
         renderPendingCookiesBox(id, pdata);
       } else {
         pendingBox.hidden = true;
@@ -2205,7 +2212,7 @@ async function loadCookieSummary(id) {
       }
     }
   } catch (err) {
-    if (detailId === id) {
+    if (current()) {
       box.textContent = err.message;
       if (pendingBox) { pendingBox.hidden = true; pendingBox.innerHTML = ""; }
     }
@@ -2218,7 +2225,7 @@ function renderPendingCookiesBox(profileId, pdata) {
   const items = Array.isArray(pdata?.items) ? pdata.items : [];
   const quarantined = Array.isArray(pdata?.quarantined) ? pdata.quarantined : [];
   const blocked = Boolean(pdata?.snapshot_blocked);
-  if (!items.length && !blocked && !quarantined.length) {
+  if (!items.length && !blocked && !quarantined.length && !pdata?.quarantined_error) {
     pendingBox.hidden = true;
     pendingBox.innerHTML = "";
     return;
@@ -2243,15 +2250,15 @@ function renderPendingCookiesBox(profileId, pdata) {
       <div style="font-weight:600;color:#b45309;margin-bottom:6px">${esc(head)}</div>
       <div class="field-row" style="flex-wrap:wrap;margin-bottom:${items.length ? "6px" : "0"}">
         ${running && items.length ? `<button type="button" class="btn small" data-pc-act="retry">重试注入</button>` : ""}
-        ${items.length ? `<button type="button" class="btn small" data-pc-act="quarantine">移入隔离区并恢复快照</button>` : ""}
+        ${items.length && !pdata.quarantined_error ? `<button type="button" class="btn small" data-pc-act="quarantine">移入隔离区并恢复快照</button>` : ""}
         <button type="button" class="btn small danger" data-pc-act="clear-all">清空待注入</button>
       </div>
       ${rows}${extra}`);
   }
-  if (quarantined.length) {
+  if (quarantined.length || pdata.quarantined_error) {
     parts.push(`
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:${parts.length ? "8px" : "0"};padding-top:${parts.length ? "6px" : "0"};border-top:${parts.length ? "1px solid rgba(148,163,184,.25)" : "none"}">
-        <span class="hint">隔离区现有 ${quarantined.length} 条失败 Cookie（不再阻塞快照）</span>
+        <span class="hint">${pdata.quarantined_error ? esc(pdata.quarantined_error) : `隔离区现有 ${quarantined.length} 条失败 Cookie（不再阻塞快照）`}</span>
         <button type="button" class="btn small danger" data-pc-act="clear-q">清空隔离区</button>
       </div>`);
   }
@@ -2268,7 +2275,8 @@ $("cookiePendingBox")?.addEventListener("click", async (e) => {
   const pid = box._profileId;
   const items = box._items || [];
   const act = btn.dataset.pcAct;
-  if (!pid) return;
+  if (!pid || pid !== detailId) return;
+  const view = detailView;
   btn.disabled = true;
   try {
     if (act === "del-one") {
@@ -2283,7 +2291,7 @@ $("cookiePendingBox")?.addEventListener("click", async (e) => {
         text: "清除全部待注入 / 失败 Cookie 并恢复快照保存？已注入到浏览器的 Cookie 不受影响。",
         okText: "清空", danger: true,
       });
-      if (!ok) return;
+      if (!ok || view !== detailView || pid !== detailId) return;
       await api(`/profiles/${pid}/cookies/pending`, { method: "DELETE" });
       toast("已清空待注入队列，快照保存已恢复");
     } else if (act === "quarantine") {
@@ -2291,8 +2299,11 @@ $("cookiePendingBox")?.addEventListener("click", async (e) => {
       toast(`已将 ${res.quarantined} 条移入隔离区，快照保存已恢复`);
     } else if (act === "retry") {
       const res = await api(`/profiles/${pid}/cookies/pending/retry`, { method: "POST" });
-      toast(res.failed ? (res.warnings?.[0] || `仍有 ${res.failed} 条失败`) : `重试成功（已注入 ${res.applied} 条）`, Boolean(res.failed));
+      const warning = res.warnings?.[0] || (res.failed ? `仍有 ${res.failed} 条失败` : "");
+      toast(warning || `重试成功（已注入 ${res.applied} 条）`, Boolean(warning));
     } else if (act === "clear-q") {
+      if (!await askConfirm({title: "清空隔离区", text: "确认永久删除该窗口隔离区内的全部 Cookie？", okText: "清空", danger: true})) return;
+      if (view !== detailView || pid !== detailId) return;
       await api(`/profiles/${pid}/cookies/quarantined`, { method: "DELETE" });
       toast("已清空隔离区");
     }
@@ -2384,33 +2395,36 @@ $("cookieExportNetscape").onclick = () => exportCookies("netscape");
 
 $("cookieCopyBtn").onclick = async () => {
   if (!detailId) return;
-  const others = state.profiles.filter((p) => p.id !== detailId);
+  const pid = detailId, view = detailView;
+  const others = state.profiles.filter((p) => p.id !== pid);
   if (!others.length) return toast("没有其他环境", true);
   const res = await askChoose({
     title: "从其他环境复制 Cookie",
     label: "源环境（会合并到当前环境）",
     options: others.map((p) => ({ value: p.id, label: `${p.name} · ${p.group?.name || "未分组"}` })),
   });
-  if (!res || !res.value) return;
+  if (!res || !res.value || pid !== detailId || view !== detailView) return;
   try {
-    const result = await api(`/profiles/${detailId}/cookies/copy-from/${res.value}`, { method: "POST" });
+    const result = await api(`/profiles/${pid}/cookies/copy-from/${res.value}`, { method: "POST" });
     toast(`已复制 ${result.applied} 条 Cookie`);
-    await loadCookieSummary(detailId);
+    if (pid === detailId) await loadCookieSummary(pid);
   } catch (err) { toast(err.message, true); }
 };
 
 $("cookieClearBtn").onclick = async () => {
   if (!detailId) return;
+  const pid = detailId, view = detailView;
+  const label = state.profiles.find((p) => p.id === pid)?.name || pid;
   const ok = await askConfirm({
     title: "清空 Cookie",
-    text: "删除该环境的全部 Cookie？下次打开需要重新登录。",
+    text: `删除「${esc(label)}」的全部 Cookie？下次打开需要重新登录。`,
     okText: "清空", danger: true,
   });
-  if (!ok) return;
+  if (!ok || pid !== detailId || view !== detailView) return;
   try {
-    await api(`/profiles/${detailId}/cookies`, { method: "DELETE" });
+    await api(`/profiles/${pid}/cookies`, { method: "DELETE" });
     toast("已清空");
-    await loadCookieSummary(detailId);
+    if (pid === detailId) await loadCookieSummary(pid);
   } catch (err) { toast(err.message, true); }
 };
 

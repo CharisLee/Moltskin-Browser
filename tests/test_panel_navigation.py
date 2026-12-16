@@ -1510,3 +1510,146 @@ def test_calendar_review_requires_explicit_versioned_decision_without_dispatch(p
         first: "completed", second: "draft", active: "running",
     }
     assert sent == []
+
+
+def test_vault_csv_uses_browser_multipart_and_blocks_single_window_external_ids(panel):
+    from moltskin.services.core import db, vault
+
+    panel.wait_for_function("!state.loading && !dashboardLoading")
+    ids = panel.evaluate("""async () => {
+      const records = [];
+      for (const name of ['Vault A', 'Vault B']) {
+        const saved = await api('/profiles', {method:'POST', body: JSON.stringify({name})});
+        records.push(saved.id);
+      }
+      await refresh();
+      return records;
+    }""")
+    with db.session() as conn:
+        conn.executemany("UPDATE profiles SET external_id=? WHERE id=?", zip(("A", "B"), ids))
+    panel.evaluate("go('vault')")
+    picker = panel.locator("#vaultProfileFilter")
+    expect(picker.locator("option")).to_have_count(3)
+
+    def upload(contents):
+        with panel.expect_file_chooser() as chooser:
+            panel.click("#vaultImportCsvBtn")
+        with panel.expect_response("**/vault/import-csv") as received:
+            chooser.value.set_files({"name": "mapping.csv", "mimeType": "text/csv", "buffer": contents})
+        response = received.value
+        assert response.request.headers["content-type"].startswith("multipart/form-data; boundary=")
+        return response
+
+    sheet = b"external_id,url,username\nA,https://a.example,first\nB,https://b.example,second\n"
+    picker.select_option(ids[0])
+    assert upload(sheet).status == 422
+    assert not vault.list_items()
+    assert upload(b"url,username\nhttps://local.example,local\n").status == 200
+    assert [item["username"] for item in vault.list_items(profile_id=ids[0])] == ["local"]
+    picker.select_option("")
+    assert upload(sheet).json()["data"]["matched_profile_count"] == 2
+    expect(panel.locator("#confirmMask")).to_be_visible()
+    assert not vault.list_items(profile_id=ids[1])
+    with panel.expect_response("**/vault/import-csv") as submitted:
+        panel.click("#confirmOk")
+    assert submitted.value.status == 200
+    assert {i["username"] for i in vault.list_items(profile_id=ids[0])} == {"local", "first"}
+    assert [i["username"] for i in vault.list_items(profile_id=ids[1])] == ["second"]
+
+
+def test_table_cookie_retry_keeps_existing_profile_and_reuses_unnumbered_target(panel, monkeypatch):
+    import csv
+    import io
+    from unittest.mock import Mock
+    from moltskin.services.core import config, cookies, db
+
+    panel.wait_for_function("!state.loading && !dashboardLoading")
+    existing = panel.evaluate("""() => api('/profiles', {method:'POST',body:JSON.stringify({name:'A'})})""")
+    with db.session() as conn:
+        conn.execute("UPDATE profiles SET external_id='A' WHERE id=?", (existing["id"],))
+    text = io.StringIO()
+    writer = csv.writer(text)
+    writer.writerow(["external_id", "name", "cookie"])
+    for name in ("A", "B", "C"):
+        writer.writerow([name if name != "C" else "", name, json.dumps([
+            {"name": name, "domain": ".test.invalid", "path": "/", "value": "local-only"},
+        ])])
+    panel.evaluate("openTableImportModal()")
+    panel.fill("#tiPasteArea", text.getvalue())
+    panel.click("#tiNextPreviewBtn")
+    expect(panel.locator("#tiPreviewRows tr")).to_have_count(3)
+    with monkeypatch.context() as mp:
+        mp.setattr(cookies, "write_cookies", Mock(side_effect=OSError("interrupted")))
+        panel.click("#tiCommitBtn")
+        expect(panel.locator("#tiRetryCookiesBtn")).to_have_text(re.compile(r".*\(2\)"))
+    with db.session() as conn:
+        before = {r["name"]: r["id"] for r in conn.execute("SELECT id,name FROM profiles")}
+    assert set(before) == {"A", "B", "C"}
+    with panel.expect_response("**/import/table/commit") as receipt:
+        panel.click("#tiRetryCookiesBtn")
+    result = receipt.value.json()["data"]
+    assert result["created"] == 0 and result["cookies_backfilled"] == 2
+    expect(panel.locator("#tiRetryCookiesBtn")).not_to_be_visible()
+    expect(panel.locator("#tiResultGrid .ti-stat-card").first.locator(".ti-stat-val")).to_have_text("2")
+    with db.session() as conn:
+        assert {r["name"]: r["id"] for r in conn.execute("SELECT id,name FROM profiles")} == before
+    assert not cookies.has_stored_cookies(config.profile_directory(before["A"]))
+    for name in ("B", "C"):
+        assert cookies.read_pending_session_cookies(config.profile_directory(before[name]), strict=True)[0]["name"] == name
+
+
+def test_trash_retries_only_the_durable_directory_cleanup(panel):
+    from moltskin.services.core import config, db, recycle
+
+    panel.wait_for_function("!state.loading && !dashboardLoading")
+    created = panel.evaluate("""() => api('/profiles', {method:'POST', body:JSON.stringify({name:'Cleanup demo'})})""")
+    pid = created["id"]
+    path = config.profile_directory(pid)
+    (path / "marker").write_text("original")
+    with db.session() as conn:
+        ticket = recycle.remove_profile_record(conn, pid, True)
+    panel.evaluate("go('trash')")
+    button = panel.locator(f'[data-trash-cleanup="{ticket}"]')
+    expect(button).to_be_visible()
+    expect(panel.locator("#trashPageEmptyBtn")).to_be_disabled()
+    button.click()
+    panel.keyboard.press("Escape")
+    assert (path / "marker").is_file()
+    button.click()
+    panel.click("#confirmOk")
+    expect(button).to_have_count(0)
+    assert not path.exists() and not recycle.list_cleanups()
+
+
+def test_damaged_cookie_queue_and_stale_clear_confirmation(panel):
+    from moltskin.services.core import config, cookies
+
+    panel.wait_for_function("!state.loading && !dashboardLoading")
+    first, second = panel.evaluate("""async () => {
+      const ids = [];
+      for (const name of ["Queue A", "Queue B"]) {
+        const p = await api("/profiles", {method:"POST",body:JSON.stringify({name})});
+        ids.push(p.id);
+      }
+      await refresh();
+      return ids;
+    }""")
+    pending = config.profile_directory(first) / cookies.PENDING_SESSION_FILENAME
+    quarantine = config.profile_directory(first) / cookies.QUARANTINED_COOKIES_FILENAME
+    pending.write_bytes(b"damaged-pending")
+    quarantine.write_bytes(b"damaged-quarantine")
+    deletes = []
+    panel.on("request", lambda r: deletes.append(r.url) if r.method == "DELETE" else None)
+    panel.evaluate("id => openDetail(id)", first)
+    expect(panel.locator("#cookieSummary")).to_contain_text("不可读")
+    expect(panel.locator("#cookiePendingBox")).to_contain_text("隔离文件")
+    expect(panel.locator('[data-pc-act="quarantine"]')).to_have_count(0)
+    panel.click('[data-pc-act="clear-q"]')
+    panel.keyboard.press("Escape")
+    panel.click("#cookieClearBtn")
+    expect(panel.locator("#confirmText")).to_contain_text("Queue A")
+    panel.evaluate("id => { detailId = id; detailView++; }", second)
+    panel.click("#confirmOk")
+    expect(panel.locator("#confirmMask")).not_to_be_visible()
+    assert deletes == []
+    assert pending.read_bytes() == b"damaged-pending" and quarantine.read_bytes() == b"damaged-quarantine"

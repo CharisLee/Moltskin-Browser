@@ -424,16 +424,21 @@ def test_native_biometric_autofill_paste_as_human_synchronizer_and_warmup(data_d
                 client.post(f"/api/v1/profiles/{pid_b}/pages/navigate", json={"url": app_url}).raise_for_status()
 
                 # 1. Biometric 1-click autofill (username + password + live 6-digit TOTP)
-                # Issue #42: platform-scoped credentials ("x") must not blind-fill onto an unrelated host (127.0.0.1)
-                # unless the caller explicitly specifies `platform`.
-                blocked_af = client.post(f"/api/v1/profiles/{pid_a}/autofill", json={"submit": False, "speed": 2.2})
-                assert blocked_af.status_code == 422
-                assert blocked_af.json()["error"]["code"] == "NO_MATCHING_SITE_CREDENTIAL"
+                # Explicit platform selection must obey the same origin check.
+                for hint in ({}, {"platform": "x"}):
+                    blocked_af = client.post(f"/api/v1/profiles/{pid_a}/autofill", json=hint)
+                    assert blocked_af.status_code == 422
+                    assert blocked_af.json()["error"]["code"] == "NO_MATCHING_SITE_CREDENTIAL"
+                from moltskin.services.core import vault
+                vault.create_item(
+                    title="Loopback fixture", profile_id=pid_a, site_url=app_url, username="matrix_alpha",
+                    password="test-only", totp_secret="JBSWY3DPEHPK3PXP",
+                )
 
                 af = (
                     client.post(
                         f"/api/v1/profiles/{pid_a}/autofill",
-                        json={"platform": "x", "submit": False, "speed": 2.2},
+                        json={"submit": False, "speed": 2.2},
                     )
                     .raise_for_status()
                     .json()["data"]
@@ -457,7 +462,7 @@ def test_native_biometric_autofill_paste_as_human_synchronizer_and_warmup(data_d
                     .json()["data"]["result"]
                 )
                 assert state_a["u"] == "matrix_alpha"
-                assert state_a["p"] == "AlphaPass!99"
+                assert state_a["p"] == "test-only"
                 assert len(state_a["otp"]) == 6 and state_a["otp"].isdigit()
                 assert state_a["keys"] >= 10
                 assert state_a["pastes"] == 0

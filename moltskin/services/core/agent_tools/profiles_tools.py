@@ -20,6 +20,7 @@ from .. import (
     proxy_checker,
     proxy_parser,
     social_accounts,
+    vault,
     window_manager,
 )
 from ..agent_memory import (
@@ -34,7 +35,7 @@ from ..agent_memory import (
 )
 from ..agent_providers import AgentError
 from ..agent_tools_schema import _MAX_SNAPSHOT_WINDOWS
-from ..secret_store import decrypt, encrypt
+from ..secret_store import encrypt
 from .common import (
     _capture_preview_jpeg,
     _extract_target_profile_ids,
@@ -383,18 +384,8 @@ def _tool_batch_dispatch_windows(args: dict[str, Any]) -> dict[str, Any]:
                 last_u = u
                 steps_done.append(f"打开 {u}")
             if task.get("autofill"):
-                with db.session() as conn:
-                    r = conn.execute("SELECT account_username, account_password, totp_secret FROM profiles WHERE id=?", (pid,)).fetchone()
-                if r and (r["account_username"] or r["account_password"] or r["totp_secret"]):
-                    af = social_accounts.autofill_credentials(
-                        str(pdir),
-                        username=r["account_username"] or "",
-                        password=(decrypt(r["account_password"]) or "") if r["account_password"] else "",
-                        totp_secret=(decrypt(r["totp_secret"]) or "") if r["totp_secret"] else "",
-                        submit=False,
-                        speed=1.2,
-                    )
-                    steps_done.append("填入 " + "/".join(af.get("filled_fields") or ["账密"]))
+                af = vault.autofill_primary_profile(pid, str(pdir), speed=1.2)
+                steps_done.append("填入 " + "/".join(af.get("filled_fields") or ["账密"]))
             task_mode = parse_request_input_mode(task, default=batch_mode)
             if task.get("click_selector"):
                 csel = str(task["click_selector"]).strip()

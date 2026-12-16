@@ -28,6 +28,8 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8765/api/v1/engine
 | GET | `/trash/profiles` | List recycled profiles, newest first |
 | POST | `/trash/profiles/{id}/restore` | Restore a recycled profile |
 | DELETE | `/trash/profiles/{id}` | Permanently delete a recycled profile and its data |
+| GET | `/trash/profile-cleanups` | Pending local directory removals from direct or batch deletion |
+| POST | `/profiles/{id}/cleanup/{cleanup_id}` | Retry only the recorded directory removal |
 | DELETE | `/profiles/{id}?delete_data=true` | Permanently delete an active-list entry (without the flag, keep the directory) |
 | POST | `/profiles/{id}/duplicate` | Duplicate with a new fingerprint |
 | POST | `/profiles/{id}/reset-fingerprint` | New fingerprint, keep cookies |
@@ -181,6 +183,15 @@ Permanent deletion removes the environment directory. An interrupted deletion st
 in the bin with `purge_started: true`; retry the same DELETE to finish. Restore
 is disabled once permanent deletion starts.
 
+Direct deletion with `delete_data=true` and batch deletion commit the profile
+removal and a cleanup record together before removing any directories. If file
+removal fails, a single delete returns HTTP 409 with `PROFILE_CLEANUP_PENDING`,
+`profile_deleted=true` and `cleanup_id`. A batch returns the error on that
+item with `ok=false`. Use the profile ID and the cleanup ID shown in the
+recycle bin to retry. A replacement directory, an active browser or a profile
+that now uses the same ID blocks deletion. A database rollback leaves the
+original directories intact.
+
 ### Batch
 
 ```json
@@ -238,9 +249,43 @@ rows. An existing protocol, normalized host and port counts as a duplicate
 even if the incoming credentials differ. The stored credentials are preserved.
 An empty list or a batch over 500 records returns HTTP 422 before any writes.
 
+## Vault and table imports
+
+Send `POST /vault/import-csv` as multipart form data with a `file` part.
+Let the HTTP client set the multipart boundary. Set `profile_id` only for
+a file intended for one window. Files containing an external ID column
+require the all-windows view, even when every row happens to have the same
+ID. Combining the column and a fixed profile returns HTTP 422.
+
+For a multi-window file, set `dry_run=true` and inspect `by_profile`,
+`unmatched_rows` and `ambiguous_rows`. Submit the same file and the returned
+`match_revision` to confirm. A changed mapping rolls back the import and
+returns HTTP 422. Resolve duplicate external IDs before importing affected rows.
+
+Automatic, manual, Agent and individual vault fills check the active
+site. A site-bound entry takes priority over a platform label. A platform
+hint must match the current host. Use HTTPS except for local loopback
+fixtures. If multiple accounts match the same site, select an individual
+vault entry. Navigation to a different origin interrupts a pending fill.
+
+`POST /import/table/commit` reports failed file writes in `cookie_failed_rows`.
+Resubmit the original input and mapping with `retry_cookie_rows` containing
+only the returned identifiers for the rows to repair. In multipart requests,
+encode this list as JSON text.
+
+```json
+{"retry_cookie_rows":[{"batch_id":"original_batch","row_num":4,"profile_id":"pf_original"}]}
+```
+
+The retry path creates no profiles, groups, proxies or vault entries.
+The old `backfill_missing_cookies=true` flag alone returns HTTP 422. A changed
+source, a used or replaced target, unreadable storage, or different existing
+cookies leaves the target untouched. Check `cookie_backfilled_rows` and
+`cookie_failed_rows` separately. Completed receipts cannot be reused.
+
 ## Cookies
 
-Import into a stopped Camoufox profile. Supply one Hubstudio environment export per destination, as a JSON array or a Hubstudio response with a JSON-encoded `data` array. Netscape and Playwright files are also supported. Moltskin validates the entire file before replacing anything. Invalid or empty input returns HTTP 422 without changing stored cookies. Files declaring partitioned or first-party-only cookies are also rejected. Use the DELETE endpoint to clear a profile intentionally. Persistent cookies go into the profile’s Firefox database. Imported session cookies are held for delivery to that profile on its next launch.
+Import into a stopped Chromium profile. Supply one Hubstudio environment export per destination, as a JSON array or a Hubstudio response with a JSON-encoded `data` array. Netscape and Playwright files are also supported. Moltskin validates the entire file before replacing anything. Invalid or empty input returns HTTP 422 without changing stored cookies. Files declaring partitioned or first-party-only cookies are also rejected. Use the DELETE endpoint to clear a profile intentionally. Imported cookies are stored in encrypted local files for delivery to that profile on its next launch.
 
 | Method | Path | Description |
 |---|---|---|
@@ -249,8 +294,18 @@ Import into a stopped Camoufox profile. Supply one Hubstudio environment export 
 | GET | `/profiles/{id}/cookies/export?format=json\|netscape` | Download |
 | POST | `/profiles/{id}/cookies/copy-from/{source_id}` | Merge from another profile |
 | DELETE | `/profiles/{id}/cookies` | Clear |
+| GET | `/profiles/{id}/cookies/pending` | Pending and quarantined summaries without values |
+| POST | `/profiles/{id}/cookies/pending/retry` | Retry the pending set in the running window |
+| POST | `/profiles/{id}/cookies/pending/quarantine` | Move selected pending entries into local quarantine |
+| DELETE | `/profiles/{id}/cookies/pending` | Delete selected entries, or clear all with no selection |
+| DELETE | `/profiles/{id}/cookies/quarantined` | Explicitly clear local quarantine |
 
-Cookie listings and JSON exports retain Firefox’s `originAttributes` and `isPartitionedAttributeSet` when those fields restrict a cookie’s scope. Netscape export returns HTTP 422 (`UNSUPPORTED_COOKIE_SCOPE`) if any row requires this metadata. Importing, copying, or syncing such a collection returns HTTP 422 (`INVALID_COOKIES`) and preserves the destination.
+An unreadable queue reports a null count and `pending_error` or
+`quarantined_error`. Affected operations that require its contents return
+HTTP 409 (`COOKIE_QUEUE_CONFLICT`). Explicit clear remains available.
+Incomplete injection results or a changed queue preserve the pending file.
+
+Cookie listings and JSON exports retain Chromium's `partitionKey` and `isPartitionedAttributeSet` when present. Netscape export returns HTTP 422 (`UNSUPPORTED_COOKIE_SCOPE`) if any row requires this metadata. Importing, copying, or syncing such a collection returns HTTP 422 (`INVALID_COOKIES`) and preserves the destination.
 
 ```bash
 # Netscape cookies.txt

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import secrets
@@ -246,6 +247,8 @@ def autofill_item(item_id: str, profile_id: str = "", *, submit: bool = False) -
         target_pid = (profile_id or row["profile_id"] or "").strip()
         if not target_pid:
             raise ValueError("请先为该凭证绑定浏览器窗口，或选择目标运行中窗口")
+        if row["profile_id"] and row["profile_id"] != target_pid:
+            raise ValueError("该凭证已绑定其他窗口，请核对目标窗口")
         prof = conn.execute("SELECT id, name, status, user_data_dir FROM profiles WHERE id = ?", (target_pid,)).fetchone()
         if prof is None:
             raise KeyError("目标浏览器窗口不存在")
@@ -253,23 +256,18 @@ def autofill_item(item_id: str, profile_id: str = "", *, submit: bool = False) -
             raise ValueError(f"窗口「{prof['name']}」尚未启动，请先打开窗口后再填入")
     pw = secret_store.decrypt(row["password_enc"]) if row["password_enc"] else ""
     totp = secret_store.decrypt(row["totp_secret_enc"]) if row["totp_secret_enc"] else ""
-    _SAFE_URL_SCHEMES = ("http", "https")
-    allowed_hosts: list[str] | None = None
-    enforce_domain = False
-    raw_site = str(row["site_url"] or "").strip()
-    if raw_site:
-        parsed_site = urlparse(raw_site if "://" in raw_site else f"https://{raw_site}")
-        if parsed_site.scheme.lower() in _SAFE_URL_SCHEMES and parsed_site.hostname:
-            allowed_hosts = [parsed_site.hostname.lower()]
-            enforce_domain = True
+    site = str(row["site_url"] or "").strip()
+    platforms = [] if site else social_accounts.parse_platforms(row["platform"])
+    if not site and not platforms:
+        raise ValueError("请先为凭证指定网站或平台")
     result = social_accounts.autofill_credentials(
         str(prof["user_data_dir"]),
         username=row["username"] or "",
         password=pw or "",
         totp_secret=totp or "",
         submit=submit,
-        allowed_hosts=allowed_hosts,
-        enforce_domain=enforce_domain,
+        allowed_sites=[site] if site else [],
+        allowed_platforms=platforms[:1],
     )
     db.log("vault.autofill", item_id, {"profile_id": target_pid, "filled": result.get("filled_fields", [])})
     return result
@@ -368,22 +366,23 @@ def sync_profile_platform_credentials(
             "SELECT * FROM vault_items WHERE profile_id = ? ORDER BY updated_at DESC",
             (profile_id,),
         ).fetchall()
-        by_plat: dict[str, Any] = {}
+        by_scope: dict[tuple[str, str], Any] = {}
         for r in rows:
             pk = str(r["platform"] or "").strip().lower()
-            if pk and pk not in by_plat:
-                by_plat[pk] = r
+            if pk:
+                by_scope.setdefault((pk, _normalize_dedupe_site(r["site_url"])), r)
 
         for plat, uname, pw_enc, totp_enc, clear_pw, clear_totp, custom_url in prepared:
             meta = social_accounts.SOCIAL_PLATFORMS.get(plat) or {}
             label = meta.get("label") or plat
-            site_url = custom_url or meta.get("url") or ""
+            site_url = custom_url
             title = f"{profile_name} · {label}"[:120]
-            existing = by_plat.get(plat)
+            # A platform-only update must never change a narrower, site-bound record.
+            existing = by_scope.get((plat, _normalize_dedupe_site(custom_url)))
             if existing is not None:
                 next_pw = "" if clear_pw else (pw_enc if pw_enc is not None else (existing["password_enc"] or ""))
                 next_totp = "" if clear_totp else (totp_enc if totp_enc is not None else (existing["totp_secret_enc"] or ""))
-                next_url = custom_url if custom_url else (meta.get("url") or existing["site_url"] or "")
+                next_url = custom_url or existing["site_url"] or ""
                 conn.execute(
                     """
                     UPDATE vault_items
@@ -502,78 +501,92 @@ def _platform_accounts_summary(row: Any, vrows: list[sqlite3.Row]) -> dict[str, 
     return out
 
 
-def resolve_profile_credentials_map(profile_id: str) -> tuple[tuple[str, str, str], dict[str, tuple[str, str, str]]]:
-    """Return `(default_creds, {platform_key: (username, password, totp_secret)})` decrypted in memory."""
-    default_creds = ("", "", "")
-    plat_map: dict[str, tuple[str, str, str]] = {}
+def resolve_profile_autofill(profile_id: str, *, primary_only: bool = False) -> tuple[
+    tuple[str, str, str], dict[str, tuple[str, str, str]], list[dict[str, Any]],
+]:
+    """Build mutually exclusive site and platform scopes from one snapshot."""
     with db.session() as conn:
+        _ensure_table(conn)
+        conn.execute("BEGIN")
         row = conn.execute(
-            "SELECT social_platform, account_username, account_password, totp_secret FROM profiles WHERE id = ?",
-            (profile_id,),
+            "SELECT social_platform, startup_urls, account_username, account_password, totp_secret "
+            "FROM profiles WHERE id=?", (profile_id,),
         ).fetchone()
         if row is None:
-            return default_creds, plat_map
-        u = str(row["account_username"] or "").strip()
-        p = (secret_store.decrypt(row["account_password"]) or "") if row["account_password"] else ""
-        t = (secret_store.decrypt(row["totp_secret"]) or "") if row["totp_secret"] else ""
-        default_creds = (u, p, t)
-        plats = social_accounts.parse_platforms(row["social_platform"] or "")
-        if plats and (u or p or t):
-            plat_map[plats[0]] = (u, p, t)
+            return ("", "", ""), {}, []
+        entries = conn.execute(
+            "SELECT platform, site_url, username, password_enc, totp_secret_enc FROM vault_items "
+            "WHERE profile_id=? ORDER BY updated_at DESC, id DESC", (profile_id,),
+        ).fetchall()
+
+    primary = (str(row["account_username"] or "").strip(), secret_store.decrypt(row["account_password"]) or "",
+               secret_store.decrypt(row["totp_secret"]) or "")
+    bound = social_accounts.parse_platforms(row["social_platform"])
+    platforms: dict[str, tuple[str, str, str]] = {}
+    sites: list[dict[str, Any]] = []
+    scoped_primary = False
+    for item in entries:
+        user = str(item["username"] or "").strip()
+        password = secret_store.decrypt(item["password_enc"]) or ""
+        otp = secret_store.decrypt(item["totp_secret_enc"]) or ""
+        if not (user or password or otp):
+            continue
+        site = str(item["site_url"] or "").strip()
+        if site:
+            # A common username is not proof that two sites share a password.
+            if not primary_only or (user, password, otp) == primary:
+                sites.append({"site_url": site, "username": user, "password": password, "totp_secret": otp,
+                              "platform": str(item["platform"] or "")})
+            # A table import can also copy the same account to the profile columns.
+            if (user and user == primary[0]) or (password and password == primary[1]) or (otp and otp == primary[2]):
+                scoped_primary = True
+            continue
+        if primary_only:
+            continue
         try:
-            _ensure_table(conn)
-            vrows = conn.execute(
-                "SELECT platform, site_url, username, password_enc, totp_secret_enc FROM vault_items "
-                "WHERE profile_id = ? ORDER BY updated_at DESC, id DESC",
-                (profile_id,),
-            ).fetchall()
-        except Exception:  # noqa: BLE001
-            vrows = []
-        for vr in vrows:
-            vu = str(vr["username"] or "").strip()
-            vp = (secret_store.decrypt(vr["password_enc"]) or "") if vr["password_enc"] else ""
-            vt = (secret_store.decrypt(vr["totp_secret_enc"]) or "") if vr["totp_secret_enc"] else ""
-            if not (vu or vp or vt):
-                continue
-            v_site = str(vr["site_url"] or "").strip()
-            try:
-                vp_list = social_accounts.parse_platforms(vr["platform"] or "")
-            except ValueError:
-                vp_list = []
-            # Only promote unscoped (no site_url and no platform) vault items to default_creds
-            # so site-specific credentials are never blindly auto-filled onto unrelated domains.
-            if not any(default_creds) and not v_site and not vp_list:
-                default_creds = (vu, vp, vt)
-            if vp_list:
-                pk = vp_list[0]
-                if pk not in plat_map or vr["password_enc"] or vr["totp_secret_enc"]:
-                    prev_u, prev_p, prev_t = plat_map.get(pk, ("", "", ""))
-                    plat_map[pk] = (vu or prev_u, vp or prev_p, vt or prev_t)
-    return default_creds, plat_map
+            keys = social_accounts.parse_platforms(item["platform"])
+        except ValueError:
+            continue
+        if keys:
+            # Never combine fields from different vault rows or different accounts.
+            platforms.setdefault(keys[0], (user, password, otp))
+
+    if (any(primary) or primary_only) and not scoped_primary:
+        if bound:
+            platforms.setdefault(bound[0], primary)
+        elif not sites and not platforms:
+            for url in json.loads(row["startup_urls"] or "[]"):
+                sites.append({"site_url": url, "username": primary[0], "password": primary[1], "totp_secret": primary[2]})
+    return primary, platforms, sites
+
+
+def resolve_profile_credentials_map(profile_id: str) -> tuple[tuple[str, str, str], dict[str, tuple[str, str, str]]]:
+    default, platforms, _ = resolve_profile_autofill(profile_id)
+    return default, platforms
 
 
 def resolve_profile_site_credentials(profile_id: str) -> list[dict[str, Any]]:
-    """Return site-scoped vault credentials for `profile_id` ordered newest-first (for strict URL matching)."""
-    out: list[dict[str, Any]] = []
-    with db.session() as conn:
-        try:
-            _ensure_table(conn)
-            vrows = conn.execute(
-                "SELECT site_url, username, password_enc, totp_secret_enc FROM vault_items "
-                "WHERE profile_id = ? AND site_url != '' ORDER BY updated_at DESC, id DESC",
-                (profile_id,),
-            ).fetchall()
-        except Exception:  # noqa: BLE001
-            return out
-    for vr in vrows:
-        vu = str(vr["username"] or "").strip()
-        vp = (secret_store.decrypt(vr["password_enc"]) or "") if vr["password_enc"] else ""
-        vt = (secret_store.decrypt(vr["totp_secret_enc"]) or "") if vr["totp_secret_enc"] else ""
-        site_url = str(vr["site_url"] or "").strip()
-        if not site_url or not (vu or vp or vt):
-            continue
-        out.append({"site_url": site_url, "username": vu, "password": vp, "totp_secret": vt})
-    return out
+    return resolve_profile_autofill(profile_id)[2]
+
+
+def autofill_primary_profile(
+    profile_id: str, directory: str, *, override: dict[str, str] | None = None, submit: bool = False,
+    speed: float = 1.15,
+) -> dict[str, Any]:
+    """Constrain the Agent's existing profile fields to their own account scope."""
+    (user, saved_password, saved_otp), platforms, sites = resolve_profile_autofill(profile_id, primary_only=True)
+    if not sites and not platforms:
+        raise social_accounts.CredentialScopeError("该窗口主账号未绑定匹配的平台或网站，请先核对凭证")
+    override = override or {}
+    username = override.get("username") or user
+    password = override.get("password") or (saved_password if username == user else "")
+    otp = saved_otp if username == user else ""
+    if not (username or password or otp):
+        raise ValueError("该窗口尚未保存用户名、密码或 2FA 密钥（可在审批卡内直接补填账密后重试）")
+    return social_accounts.autofill_credentials(
+        directory, username=username, password=password or "", totp_secret=otp or "", submit=submit,
+        speed=speed, allowed_platforms=list(platforms), allowed_sites=[s["site_url"] for s in sites],
+    )
 
 
 def generate_password(length: int = 18) -> str:
@@ -670,6 +683,7 @@ def import_password_csv(
     dry_run: bool = False,
     match_by_external_id: bool = True,
     allowed_profile_ids: set[str] | frozenset[str] | None = None,
+    match_revision: str = "",
 ) -> dict[str, Any]:
     """Import Chrome / AdsPower / Edge / BitBrowser exported password CSV into the Vault.
 
@@ -697,7 +711,10 @@ def import_password_csv(
 
     pid = (profile_id or "").strip()
     has_ext_col = "external_id" in col_map.values()
-    use_ext_match = (not pid) and has_ext_col and match_by_external_id
+    if pid and has_ext_col:
+        raise ValueError("CSV 含外部编号列，请切换至「全部窗口」后按外部编号导入")
+    use_ext_match = has_ext_col and match_by_external_id
+    targets = hashlib.sha256()
     created = 0
     updated = 0
     skipped = 0
@@ -712,6 +729,7 @@ def import_password_csv(
     now = db.now()
 
     with db.session() as conn:
+        conn.execute("BEGIN" if dry_run else "BEGIN IMMEDIATE")
         _ensure_table(conn)
         if pid:
             exists = conn.execute("SELECT 1 FROM profiles WHERE id = ?", (pid,)).fetchone()
@@ -796,6 +814,7 @@ def import_password_csv(
                         unmatched_rows.append({"row_num": row_idx, "external_id": ext_key[:80], "site_url": site_url[:200], "username": username[:120], "reason": "当前 token 无权写入该环境"})
                     continue
                 per_profile_counts[row_pid] = per_profile_counts.get(row_pid, 0) + 1
+                targets.update(json.dumps([row_idx, ext_key, row_pid]).encode())
 
             title = mapped.get("title", "")
             if not title:
@@ -873,6 +892,9 @@ def import_password_csv(
                 }
             created += 1
 
+        if match_revision and (not use_ext_match or targets.hexdigest() != match_revision):
+            raise ValueError("外部编号对应的窗口已变化，请重新预览后再导入")
+
     if not dry_run:
         db.log(
             "vault.import_csv",
@@ -909,6 +931,7 @@ def import_password_csv(
                 "ambiguous": ambiguous,
                 "dry_run": dry_run,
                 "has_external_id_column": has_ext_col,
+                "match_revision": targets.hexdigest() if use_ext_match else "",
                 "matched_profile_count": len(per_profile_counts),
                 "by_profile": by_profile,
                 "unmatched_rows": unmatched_rows,

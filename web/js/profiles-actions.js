@@ -335,6 +335,7 @@ async function trashProfile(id) {
 const trashDialog = $("trashDialog");
 const trashConfirm = $("trashConfirm");
 let trashProfiles = [];
+let pendingCleanups = [];
 let trashLoadId = 0;
 let trashLoading = false;
 let trashLoadError = "";
@@ -423,6 +424,18 @@ function renderTrash() {
     pageNotice.classList.toggle("trash-error", Boolean(trashLoadError));
   }
 
+  const cleanupBox = $("trashPendingCleanup");
+  if (cleanupBox) {
+    cleanupBox.hidden = !pendingCleanups.length;
+    cleanupBox.innerHTML = pendingCleanups.length ? `
+      <strong>待清理的本地目录 · ${pendingCleanups.length}</strong>
+      <p class="hint">窗口记录已经删除。重试只会清理原目录中的剩余文件。</p>
+      ${pendingCleanups.map((item) => `
+        <div class="field-row" style="justify-content:space-between;gap:12px;margin-top:8px">
+          <span>${esc(item.name)} <span class="muted mono">${esc(item.profile_id)}</span></span>
+          <button class="btn small" type="button" data-trash-cleanup="${esc(item.id)}" ${busy ? "disabled" : ""}>重试清理</button>
+        </div>`).join("")}` : "";
+  }
   const batchBar = $("trashBatchBar");
   if (batchBar) {
     const selCount = trashSelected.size;
@@ -447,8 +460,8 @@ function renderTrash() {
   const tableWrap = $("trashPageTableWrap");
   const emptyWrap = $("trashPageEmpty");
   const tbody = $("trashPageRows");
-  const showEmpty = !trashLoading && !trashLoadError && total === 0;
-  if (tableWrap) tableWrap.style.display = showEmpty ? "none" : "";
+  const showEmpty = !trashLoading && !trashLoadError && total === 0 && !pendingCleanups.length;
+  if (tableWrap) tableWrap.style.display = showEmpty || (!total && pendingCleanups.length) ? "none" : "";
   if (emptyWrap) emptyWrap.style.display = showEmpty ? "" : "none";
   if (tbody) {
     if (trashLoadError || showEmpty) {
@@ -499,10 +512,11 @@ async function loadTrash() {
   trashLoadError = "";
   renderTrash();
   try {
-    const rows = await api("/trash/profiles");
+    const [rows, cleanup] = await Promise.all([api("/trash/profiles"), api("/trash/profile-cleanups")]);
     if (loadId === trashLoadId) {
+      pendingCleanups = Array.isArray(cleanup) ? cleanup : [];
       trashProfiles = Array.isArray(rows) ? rows : [];
-      setTrashBadge(trashProfiles.length);
+      setTrashBadge(trashProfiles.length + pendingCleanups.length);
     }
   } catch (err) {
     if (loadId === trashLoadId) trashLoadError = `读取失败。${err.message}`;
@@ -514,6 +528,29 @@ async function loadTrash() {
   }
 }
 window.loadTrash = loadTrash;
+
+$("trashPendingCleanup")?.addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-trash-cleanup]");
+  if (!button || trashLoading || trashPending) return;
+  const item = pendingCleanups.find((entry) => entry.id === button.dataset.trashCleanup);
+  if (!item) return;
+  if (!await askConfirm({
+    title: "重试清理目录",
+    text: `确认永久删除「${esc(item.name)}」原目录中的剩余文件？`,
+    okText: "清理", danger: true,
+  })) return;
+  trashPending = { id: item.profile_id, action: "cleanup" };
+  renderTrash();
+  try {
+    await api(`/profiles/${encodeURIComponent(item.profile_id)}/cleanup/${encodeURIComponent(item.id)}`, { method: "POST" });
+    toast("原目录已清理");
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    trashPending = null;
+    await loadTrash();
+  }
+});
 
 async function handleSingleTrashAction(profileId, action) {
   if (trashPending || trashLoading) return;

@@ -19,6 +19,7 @@ from .input_ops import (
     dispatch_typing_plan_op,
     locate_control_op,
     move_cursor_op,
+    require_origin_op,
     resolve_target_input_mode,
     trusted_clear_focused_op,
 )
@@ -30,12 +31,14 @@ def fill_op(
     value: str,
     *,
     target_id: str = "",
+    expected_origin: str = "",
     clear: bool = True,
     submit: bool = False,
     humanize_input: bool | str | None = True,
     speed: float = 1.0,
 ):
     sid, target = yield attach_page(target_id, activate=True)
+    yield from require_origin_op(sid, expected_origin)
     decision = resolve_target_input_mode(target, humanize_input)
     use_human = decision.humanized
     pos = yield from locate_control_op(sid, target["target_id"], selector, jitter=use_human)
@@ -46,6 +49,8 @@ def fill_op(
 
     yield watch_input_dialogs(sid)
     frame_widget = "frame_session" in pos
+    if expected_origin and (frame_widget or pos.get("tag") == "select"):
+        raise CDPError("CREDENTIAL_TARGET_CHANGED", "无法确认输入框所属站点，已停止填入", 409)
     if frame_widget and (pos["role"] not in ("textbox", "searchbox") or pos["readonly"]):
         raise CDPError("NOT_EDITABLE", "嵌入页面控件不是可填写的文本框", 422)
     find_expr = "" if frame_widget else _find_element_iife(selector)
@@ -104,6 +109,7 @@ def fill_op(
                 sid,
                 f"(() => {{ const el = {find_expr}; if (el && el.focus) {{ try {{ el.focus({{ preventScroll: true }}); }} catch (_) {{ el.focus(); }} }} }})()",
             )
+        yield from require_origin_op(sid, expected_origin)
         if clear and pos.get("has_value", True):
             yield from trusted_clear_focused_op(sid, humanized=use_human)
             still_non_empty = not frame_widget and (
@@ -132,6 +138,7 @@ def fill_op(
                 )
         text_str = str(value)
         if text_str:
+            yield from require_origin_op(sid, expected_origin)
             if use_human:
                 keystrokes = yield from dispatch_typing_plan_op(sid, text_str, speed=speed)
             else:
@@ -143,9 +150,11 @@ def fill_op(
                     sid,
                     f"(() => {{ const el = {find_expr}; if (el && el.focus) el.focus(); }})()",
                 )
+                yield from require_origin_op(sid, expected_origin)
                 yield call("Input.insertText", {"text": text_str}, session_id=sid)
                 post_state = yield eval_isolated(sid, _read_input_state_js(selector))
                 if isinstance(post_state, dict) and int(post_state.get("length") or 0) == 0:
+                    yield from require_origin_op(sid, expected_origin)
                     fb = yield eval_isolated(sid, _set_value_fallback_js(selector, text_str))
                     verified = bool(isinstance(fb, dict) and fb.get("ok"))
                 else:

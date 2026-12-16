@@ -648,11 +648,18 @@ def scroll_op(
     }
 
 
-def press_key_op(key: str, *, target_id: str = "", humanize_input: bool | str | None = True, speed: float = 1.0):
+def require_origin_op(sid: str, expected_origin: str):
+    if expected_origin and (yield eval_isolated(sid, "location.origin")) != expected_origin:
+        raise CDPError("CREDENTIAL_ORIGIN_CHANGED", "页面已跳转，已停止填入。请检查当前网站。", 409)
+
+
+def press_key_op(key: str, *, target_id: str = "", humanize_input: bool | str | None = True,
+                 speed: float = 1.0, expected_origin: str = ""):
     sid, target = yield attach_page(target_id, activate=True)
     decision = resolve_target_input_mode(target, humanize_input)
     use_human = decision.humanized
     yield watch_input_dialogs(sid)
+    yield from require_origin_op(sid, expected_origin)
     yield from dispatch_key_op(sid, key, humanized=use_human, speed=speed)
     return {
         "target_id": target["target_id"],

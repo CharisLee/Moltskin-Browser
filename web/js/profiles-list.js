@@ -432,7 +432,7 @@ function renderQuota() {
     </div>`;
   setNavBadge("navWindows", s.profiles_total);
   setNavBadge("navProxies", pxTotal);
-  setTrashBadge(s.trashed_total || 0);
+  setTrashBadge((s.trashed_total || 0) + (s.pending_cleanup_total || 0));
   $("tabAll").textContent = state.profiles.length;
   $("tabRunning").textContent = state.profiles.filter((p) => p.status === "running").length;
   $("tabStopped").textContent = state.profiles.filter((p) => p.status !== "running").length;

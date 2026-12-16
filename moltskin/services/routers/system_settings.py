@@ -426,6 +426,7 @@ def stats():
         groups = conn.execute("SELECT COUNT(*) AS n FROM groups").fetchone()["n"]
         tags = conn.execute("SELECT COUNT(DISTINCT value) AS n FROM profiles, json_each(profiles.tags)").fetchone()["n"]
         trashed = conn.execute("SELECT COUNT(*) AS n FROM trashed_profiles").fetchone()["n"]
+        pending_cleanups = conn.execute("SELECT COUNT(*) FROM pending_profile_cleanups").fetchone()[0]
     proxy_stats = {"ok": 0, "slow": 0, "failed": 0, "unchecked": 0}
     for row in proxy_rows:
         if row["status"] in proxy_stats:
@@ -438,6 +439,7 @@ def stats():
             "profiles_crashed": crashed,
             "profiles_opened": opened,
             "trashed_total": trashed,
+            "pending_cleanup_total": pending_cleanups,
             "today_opened": today_opened,
             **limits,
             "groups_total": groups,

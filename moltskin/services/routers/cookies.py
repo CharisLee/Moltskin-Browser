@@ -13,7 +13,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from ..core import cdp, config, cookies as cookie_store, db, launcher
+from ..core import cdp, config, cookies as cookie_store, db, launcher, memory_governor
 from .common import checked_copy_source, get_profile_basic
 
 router = APIRouter(tags=["cookies"])
@@ -39,7 +39,10 @@ def _cookie_write_target(profile_id: str, action: str):
                 409, detail={"code": "PROFILE_RUNNING", "message": f"请先关闭环境再{action} Cookie"}
             )
         directory = str(config.stored_profile_directory(row["id"], row["user_data_dir"]))
-        yield directory, row["engine"]
+        with cookie_store.pending_lock(directory):
+            yield directory, row["engine"]
+        # Explicit replacement, merge, copy or clear supersedes any previous failed import.
+        conn.execute("DELETE FROM pending_cookie_imports WHERE profile_id=?", (profile_id,))
 
 
 def _read_profile_cookies(row: sqlite3.Row, domain: str = "") -> list[dict[str, Any]]:
@@ -59,7 +62,6 @@ def _read_profile_cookies(row: sqlite3.Row, domain: str = "") -> list[dict[str, 
                 items = list(merged.values())
             else:
                 cookie_store.save_portable_chromium_cookies(pdir, live)
-                cookie_store.clear_pending_session_cookies(pdir)
                 items = live
             if domain:
                 needle = domain.lower().lstrip(".")
@@ -73,23 +75,31 @@ def _read_profile_cookies(row: sqlite3.Row, domain: str = "") -> list[dict[str, 
         return []
 
 
+def _queue_summary(pdir) -> dict[str, Any]:
+    # Keep explicit clear available even when encrypted storage needs repair.
+    summary: dict[str, Any] = {"snapshot_blocked": cookie_store.has_pending_session_cookies(pdir)}
+    for key, reader in (("pending", cookie_store.list_pending_cookie_summaries),
+                        ("quarantined", cookie_store.list_quarantined_cookie_summaries)):
+        try:
+            items = reader(pdir)
+            summary[key] = items
+            summary[key + "_count"] = len(items)
+        except cookie_store.CookieSnapshotError as exc:
+            summary[key] = []
+            summary[key + "_count"] = None
+            summary[key + "_error"] = str(exc)
+    return summary
+
+
 @router.get("/api/v1/profiles/{profile_id}/cookies")
 def list_cookies(profile_id: str, domain: str = ""):
     row = get_profile_basic(profile_id)
     pdir = config.stored_profile_directory(row["id"], row["user_data_dir"])
     items = _read_profile_cookies(row, domain)
-    pending_blocked = cookie_store.has_pending_session_cookies(pdir)
-    pending_count = len(cookie_store.read_pending_session_cookies(pdir)) if pending_blocked else 0
-    quarantined_count = len(cookie_store.read_quarantined_cookies(pdir))
-    return {
-        "data": {
-            "cookies": items,
-            "total": len(items),
-            "pending_count": pending_count,
-            "snapshot_blocked": pending_blocked,
-            "quarantined_count": quarantined_count,
-        }
-    }
+    summary = _queue_summary(pdir)
+    summary.pop("pending")
+    summary.pop("quarantined")
+    return {"data": {"cookies": items, "total": len(items), **summary}}
 
 
 def _parse_pending_keys(
@@ -99,13 +109,13 @@ def _parse_pending_keys(
     name: str = "",
 ) -> list[tuple[str, str, str]] | None:
     if payload is not None and payload.keys is not None:
-        return [
-            (str(k.get("domain") or ""), str(k.get("path") or "/"), str(k.get("name") or ""))
-            for k in payload.keys
-            if isinstance(k, dict) and k.get("domain") and k.get("name")
-        ]
+        if not payload.keys or any(not k.get("domain") or not k.get("name") for k in payload.keys):
+            raise HTTPException(422, detail={"code": "INVALID_COOKIE_KEYS", "message": "请选择有效的 Cookie"})
+        return [(k["domain"], k.get("path") or "/", k["name"]) for k in payload.keys]
     if domain and name:
         return [(domain, path or "/", name)]
+    if domain or name or path != "/":
+        raise HTTPException(422, detail={"code": "INVALID_COOKIE_KEYS", "message": "请同时指定域名和名称"})
     return None
 
 
@@ -113,17 +123,10 @@ def _parse_pending_keys(
 def list_pending_cookies(profile_id: str):
     row = get_profile_basic(profile_id)
     pdir = config.stored_profile_directory(row["id"], row["user_data_dir"])
-    items = cookie_store.list_pending_cookie_summaries(pdir)
-    quarantined = cookie_store.list_quarantined_cookie_summaries(pdir)
-    return {
-        "data": {
-            "count": len(items),
-            "snapshot_blocked": cookie_store.has_pending_session_cookies(pdir),
-            "items": items,
-            "quarantined_count": len(quarantined),
-            "quarantined": quarantined,
-        }
-    }
+    summary = _queue_summary(pdir)
+    summary["items"] = summary.pop("pending")
+    summary["count"] = summary.pop("pending_count")
+    return {"data": summary}
 
 
 @router.delete("/api/v1/profiles/{profile_id}/cookies/pending")
@@ -136,8 +139,11 @@ def delete_pending_cookies(
 ):
     row = get_profile_basic(profile_id)
     pdir = config.stored_profile_directory(row["id"], row["user_data_dir"])
+    if payload is not None and payload.keys is None:
+        raise HTTPException(422, detail={"code": "INVALID_COOKIE_KEYS", "message": "请选择要删除的 Cookie"})
     keys = _parse_pending_keys(payload, domain, path, name)
-    res = cookie_store.remove_pending_session_cookies(pdir, keys)
+    with cookie_store.pending_lock(pdir):
+        res = cookie_store.remove_pending_session_cookies(pdir, keys)
     blocked = cookie_store.has_pending_session_cookies(pdir)
     db.log("profile.cookies_pending_delete", profile_id, {"removed": res["removed"], "remaining": res["remaining"]})
     return {"data": {**res, "snapshot_blocked": blocked}}
@@ -148,7 +154,8 @@ def quarantine_pending_cookies(profile_id: str, payload: PendingCookieKeysPayloa
     row = get_profile_basic(profile_id)
     pdir = config.stored_profile_directory(row["id"], row["user_data_dir"])
     keys = _parse_pending_keys(payload)
-    res = cookie_store.quarantine_pending_cookies(pdir, keys)
+    with cookie_store.pending_lock(pdir):
+        res = cookie_store.quarantine_pending_cookies(pdir, keys)
     blocked = cookie_store.has_pending_session_cookies(pdir)
     db.log(
         "profile.cookies_pending_quarantine",
@@ -162,7 +169,8 @@ def quarantine_pending_cookies(profile_id: str, payload: PendingCookieKeysPayloa
 def clear_quarantined_cookies(profile_id: str):
     row = get_profile_basic(profile_id)
     pdir = config.stored_profile_directory(row["id"], row["user_data_dir"])
-    removed = cookie_store.clear_quarantined_cookies(pdir)
+    with cookie_store.pending_lock(pdir):
+        removed = cookie_store.clear_quarantined_cookies(pdir)
     db.log("profile.cookies_quarantined_clear", profile_id, {"removed": removed})
     return {"data": {"removed": removed}}
 
@@ -173,9 +181,14 @@ def retry_pending_cookies(profile_id: str):
     if row["status"] != "running":
         raise HTTPException(409, detail={"code": "PROFILE_NOT_RUNNING", "message": "请先启动该环境再重试注入 Cookie"})
     pdir = config.stored_profile_directory(row["id"], row["user_data_dir"])
-    pending = cookie_store.read_pending_session_cookies(pdir)
+    with memory_governor.WindowLease(profile_id, "cookies_retry"):
+        return _retry_pending(profile_id, pdir)
+
+
+def _retry_pending(profile_id: str, pdir):
+    pending = cookie_store.read_pending_session_cookies(pdir, strict=True)
     if not pending:
-        cookie_store.clear_pending_session_cookies(pdir)
+        cookie_store.confirm_pending_result(pdir, pending, {"applied": 0, "failed": []})
         return {"data": {"applied": 0, "failed": 0, "remaining": 0, "snapshot_blocked": False, "warnings": []}}
     try:
         inject_res = cdp.apply_session_cookies_and_open(pdir, pending, [], timeout=15.0)
@@ -184,16 +197,13 @@ def retry_pending_cookies(profile_id: str):
             pdir, [{"cookie": c, "reason": str(exc)[:160]} for c in pending]
         )
         raise HTTPException(502, detail={"code": "COOKIE_RETRY_FAILED", "message": f"重试注入失败：{exc}"}) from exc
-    failed_entries = inject_res.get("failed", []) if isinstance(inject_res, dict) else []
-    applied_cnt = int(inject_res.get("applied", len(pending))) if isinstance(inject_res, dict) else len(pending)
+    applied_cnt, failed_entries = cookie_store.confirm_pending_result(pdir, pending, inject_res)
     warnings: list[str] = []
-    if not failed_entries:
-        cookie_store.clear_pending_session_cookies(pdir)
-        launcher._save_portable_snapshot(pdir, retry=False)
-        remaining = 0
+    remaining = len(failed_entries)
+    if not remaining:
+        if not launcher._save_portable_snapshot(pdir, retry=False):
+            warnings.append("注入已完成，但当前未能刷新便携快照")
     else:
-        remaining = cookie_store.save_pending_session_cookies(pdir, [e["cookie"] for e in failed_entries])
-        cookie_store.record_pending_cookie_errors(pdir, failed_entries)
         warnings.append(f"仍有 {remaining} 条 Cookie 注入失败，可移入隔离区或删除以恢复快照保存")
     blocked = cookie_store.has_pending_session_cookies(pdir)
     db.log("profile.cookies_pending_retry", profile_id, {"applied": applied_cnt, "failed": len(failed_entries)})

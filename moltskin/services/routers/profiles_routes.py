@@ -7,7 +7,6 @@ from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 import json
 import re
-import shutil
 import sqlite3
 from typing import Any
 from uuid import uuid4
@@ -703,13 +702,23 @@ def purge_trashed_profile(profile_id: str):
     return {"data": {"id": profile_id, "deleted": True}}
 
 
+@router.get("/api/v1/trash/profile-cleanups")
+def list_profile_cleanups(request: Request):
+    allowed = security.allowed_profile_ids_for_auth(getattr(request.state, "auth", None))
+    return {"data": recycle.list_cleanups(allowed)}
+
+
+@router.post("/api/v1/profiles/{profile_id}/cleanup/{cleanup_id}")
+def retry_profile_cleanup(profile_id: str, cleanup_id: str):
+    recycle.finish_cleanup(profile_id, cleanup_id)
+    return {"data": {"id": profile_id, "cleaned": True}}
+
+
 @router.delete("/api/v1/profiles/{profile_id}")
 def delete_profile(profile_id: str, delete_data: bool = False):
-    with db.session() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        directory = recycle.remove_profile_record(conn, profile_id, delete_data)
-    if directory is not None:
-        shutil.rmtree(directory, ignore_errors=True)
+    result = recycle.delete_profiles([profile_id], delete_data)[0]
+    if not result["ok"]:
+        raise HTTPException(result["status_code"], detail=result["error"])
     db.log("profile.delete", profile_id, {"delete_data": delete_data})
     return {"data": {"id": profile_id, "deleted": True}}
 
@@ -909,17 +918,7 @@ def batch_profiles(payload: BatchRequest, request: Request):
                 results.append({"id": profile_id, "ok": True})
 
     elif action == "delete":
-        with db.session() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            for profile_id in payload.ids:
-                try:
-                    directory = recycle.remove_profile_record(conn, profile_id, payload.delete_data)
-                except HTTPException as exc:
-                    results.append({"id": profile_id, "ok": False, "error": exc.detail})
-                else:
-                    if directory is not None:
-                        shutil.rmtree(directory, ignore_errors=True)
-                    results.append({"id": profile_id, "ok": True})
+        results = recycle.delete_profiles(payload.ids, payload.delete_data)
 
     ok_count = sum(1 for r in results if r["ok"])
     failed_items = [r for r in results if not r["ok"]]

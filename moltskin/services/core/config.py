@@ -367,6 +367,15 @@ def stored_profile_directory(profile_id: str, saved: str | None) -> Path:
     return path
 
 
+def profile_directory_identity(path: Path) -> str:
+    """Identify a local profile directory independently of its name and contents."""
+    try:
+        st = path.stat(follow_symlinks=False)
+    except FileNotFoundError:
+        return ""
+    return f"{st.st_dev}:{st.st_ino}:{getattr(st, 'st_birthtime_ns', getattr(st, 'st_birthtime', ''))}"
+
+
 def ensure_dirs() -> None:
     """Create private runtime directories.
 

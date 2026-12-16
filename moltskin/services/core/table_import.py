@@ -29,6 +29,7 @@ from . import (
     proxy_settings,
     schemas,
     social_accounts,
+    table_cookie_import,
     vault as secret_vault,
 )
 from .secret_store import decrypt, encrypt
@@ -1905,6 +1906,34 @@ def _can_auto_webrtc_proxy() -> bool:
     return True
 
 
+def _retry_cookie_rows(
+    parsed: list[ParsedImportRow], requested: list[dict[str, Any]] | None, excluded: set[int],
+) -> dict[str, Any]:
+    """This path cannot create a profile, group, proxy, or vault item."""
+    if not isinstance(requested, list) or not requested or len(requested) > len(parsed):
+        raise TableImportError("请提供本次导入失败的行号、批次和原窗口，禁止整表补写")
+    source = {row.row_num: row for row in parsed}
+    selected: dict[int, tuple[str, str]] = {}
+    for target in requested:
+        if not isinstance(target, dict):
+            raise TableImportError("无效的补写目标")
+        row_num, pid, batch = target.get("row_num"), target.get("profile_id"), target.get("batch_id")
+        if (type(row_num) is not int or row_num in selected or row_num in excluded or row_num not in source
+                or not isinstance(pid, str) or not pid or not isinstance(batch, str) or not batch):
+            raise TableImportError("补写目标与原表格不一致，请核对后重试")
+        selected[row_num] = (pid, batch)
+    success, failed = [], []
+    for number, (pid, batch) in selected.items():
+        row = source[number]
+        entry = table_cookie_import.apply(batch, row, pid, retry=True)
+        (success if entry.get("cookies_applied") else failed).append(entry)
+    return {
+        "created": 0, "created_profiles": [], "created_proxy_ids": [], "failed_count": len(failed),
+        "failed": failed, "cookie_failed_count": len(failed), "cookie_failed_rows": failed,
+        "cookies_imported": len(success), "cookies_backfilled": len(success), "cookie_backfilled_rows": success,
+    }
+
+
 def commit_table(
     *,
     filename: str = "",
@@ -1919,6 +1948,7 @@ def commit_table(
     randomize_fingerprint: bool = True,
     os_family: str = "auto",
     backfill_missing_cookies: bool = False,
+    retry_cookie_rows: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     headers, data_rows, had_header, source_hint = _parse_input_table_with_source(
         filename=filename,
@@ -1939,6 +1969,10 @@ def commit_table(
     )
 
     excluded = {int(n) for n in (excluded_rows or [])}
+    if backfill_missing_cookies or retry_cookie_rows is not None:
+        return _retry_cookie_rows(parsed_rows, retry_cookie_rows, excluded)
+
+    batch_id = uuid.uuid4().hex
     created_profiles: list[dict[str, Any]] = []
     created_proxy_ids: list[str] = []
     reused_proxy_count = 0
@@ -1975,28 +2009,17 @@ def commit_table(
             )
             existing_proxies[key] = pr["id"]
         existing_external_ids: dict[str, str] = {}
-        existing_profile_meta: dict[str, tuple[str, str]] = {}
-        for r in conn.execute(
-            "SELECT id, external_id, status, user_data_dir FROM profiles WHERE external_id != ''"
-        ).fetchall():
-            pid_ex = str(r["id"])
-            existing_external_ids[str(r["external_id"]).strip()] = pid_ex
-            existing_profile_meta[pid_ex] = (str(r["status"] or ""), str(r["user_data_dir"] or ""))
-        failed_cookie_profile_ids: set[str] = set()
-        for lr in conn.execute(
-            "SELECT target_id, action FROM logs "
-            "WHERE target_id IS NOT NULL AND action IN ("
-            "'profile.table_import_cookie_failed', "
-            "'profile.table_import_cookie_backfilled', "
-            "'profile.cookies_import', "
-            "'profile.cookies_clear') "
-            "ORDER BY id ASC"
-        ).fetchall():
-            tid = str(lr["target_id"])
-            if lr["action"] == "profile.table_import_cookie_failed":
-                failed_cookie_profile_ids.add(tid)
+        ambiguous_external_ids: set[str] = set()
+        for r in conn.execute("SELECT id, external_id FROM profiles WHERE external_id != ''"):
+            ext = str(r["external_id"]).strip()
+            if ext in existing_external_ids:
+                ambiguous_external_ids.add(ext)
             else:
-                failed_cookie_profile_ids.discard(tid)
+                existing_external_ids[ext] = str(r["id"])
+        pending_imports = {
+            (r["profile_id"], r["row_num"]): r["batch_id"]
+            for r in conn.execute("SELECT profile_id, row_num, batch_id FROM pending_cookie_imports")
+        }
         used_hw_sigs = chromium_presets.load_existing_hardware_signatures(conn)
 
     for item in parsed_rows:
@@ -2016,62 +2039,21 @@ def commit_table(
 
         if item.external_id and item.external_id in existing_external_ids:
             existing_id = existing_external_ids[item.external_id]
-            if item.cookies and (backfill_missing_cookies or existing_id in failed_cookie_profile_ids):
-                ex_status, ex_udd = existing_profile_meta.get(existing_id, ("", ""))
-                ex_dir = config.stored_profile_directory(existing_id, ex_udd) if ex_udd else (config.PROFILES_DIR / existing_id)
-                if not cookie_store.has_stored_cookies(ex_dir):
-                    if ex_status == "running":
-                        cf_entry = {
-                            "row_num": item.row_num,
-                            "name": item.name,
-                            "external_id": item.external_id,
-                            "profile_id": existing_id,
-                            "code": "COOKIE_WRITE_FAILED",
-                            "reason": "窗口已存在且正在运行，无法补写 Cookie，请关闭后重试",
-                        }
-                        failed.append(cf_entry)
-                        cookie_failed.append(cf_entry)
-                        continue
-                    try:
-                        c_res = cookie_store.write_cookies(ex_dir, item.cookies, mode="replace", engine="chromium")
-                        c_written = int(c_res.get("applied") or 0)
-                        if c_written > 0:
-                            cookie_backfilled_profiles += 1
-                            cookie_imported_profiles += 1
-                            failed_cookie_profile_ids.discard(existing_id)
-                            cookie_backfilled.append(
-                                {
-                                    "row_num": item.row_num,
-                                    "name": item.name,
-                                    "external_id": item.external_id,
-                                    "profile_id": existing_id,
-                                    "cookies_applied": c_written,
-                                }
-                            )
-                            db.log(
-                                "profile.table_import_cookie_backfilled",
-                                existing_id,
-                                {"external_id": item.external_id, "applied": c_written},
-                            )
-                            continue
-                    except Exception as exc:  # noqa: BLE001
-                        cf_entry = {
-                            "row_num": item.row_num,
-                            "name": item.name,
-                            "external_id": item.external_id,
-                            "profile_id": existing_id,
-                            "code": "COOKIE_WRITE_FAILED",
-                            "reason": f"窗口已存在，但补写 Cookie 失败：{exc}",
-                        }
-                        failed.append(cf_entry)
-                        cookie_failed.append(cf_entry)
-                        failed_cookie_profile_ids.add(existing_id)
-                        db.log(
-                            "profile.table_import_cookie_failed",
-                            existing_id,
-                            {"external_id": item.external_id, "error": str(exc)[:240]},
-                        )
-                        continue
+            if item.external_id in ambiguous_external_ids:
+                failed.append({"row_num": item.row_num, "name": item.name, "external_id": item.external_id,
+                               "reason": "外部编号对应多个窗口，未修改任何窗口"})
+                continue
+            original_batch = pending_imports.get((existing_id, item.row_num))
+            if item.cookies and original_batch:
+                entry = table_cookie_import.apply(original_batch, item, existing_id, retry=True)
+                if entry.get("cookies_applied"):
+                    cookie_backfilled_profiles += 1
+                    cookie_imported_profiles += 1
+                    cookie_backfilled.append(entry)
+                else:
+                    failed.append(entry)
+                    cookie_failed.append(entry)
+                continue
             skipped_duplicates.append(
                 {
                     "row_num": item.row_num,
@@ -2308,7 +2290,7 @@ def commit_table(
                     }
                 )
 
-                user_data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                user_data_dir.mkdir(mode=0o700, parents=True, exist_ok=False)
                 created_dir = True
 
                 conn.execute(
@@ -2367,6 +2349,9 @@ def commit_table(
                         "ON CONFLICT(profile_id) DO UPDATE SET module=excluded.module",
                         (profile_id, item.modules),
                     )
+
+                if item.cookies:
+                    table_cookie_import.remember(conn, batch_id, item, profile_id)
 
                 # 4. Optional Vault sync inside the same per-row transaction
                 if sync_vault and (item.account_username or enc_acc_pwd or enc_totp):
@@ -2469,29 +2454,13 @@ def commit_table(
         # 5. Optional Cookie write (disk artifact after committed DB row)
         cookie_written = 0
         if item.cookies:
-            try:
-                c_res = cookie_store.write_cookies(user_data_dir, item.cookies, mode="replace", engine="chromium")
-                cookie_written = int(c_res.get("applied") or 0)
-                if cookie_written > 0:
-                    cookie_imported_profiles += 1
-            except Exception as exc:  # noqa: BLE001
-                cf_entry = {
-                    "row_num": item.row_num,
-                    "name": final_name,
-                    "external_id": item.external_id,
-                    "profile_id": profile_id,
-                    "code": "COOKIE_WRITE_FAILED",
-                    "reason": f"窗口已创建，但 Cookie 写入失败：{exc}",
-                }
-                failed.append(cf_entry)
-                cookie_failed.append(cf_entry)
-                failed_cookie_profile_ids.add(profile_id)
-                existing_profile_meta[profile_id] = ("stopped", str(user_data_dir))
-                db.log(
-                    "profile.table_import_cookie_failed",
-                    profile_id,
-                    {"external_id": item.external_id, "error": str(exc)[:240]},
-                )
+            entry = table_cookie_import.apply(batch_id, item, profile_id, retry=False)
+            cookie_written = int(entry.get("cookies_applied", 0))
+            if cookie_written:
+                cookie_imported_profiles += 1
+            else:
+                failed.append(entry)
+                cookie_failed.append(entry)
 
         created_profiles.append(
             {

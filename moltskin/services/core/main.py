@@ -323,6 +323,11 @@ async def profile_busy_handler(request: Request, exc: memory_governor.ProfileBus
     return JSONResponse(status_code=409, content={"error": {"code": "PROFILE_BUSY", "message": str(exc)}})
 
 
+@app.exception_handler(cookie_store.CookieQueueError)
+async def cookie_queue_error_handler(request: Request, exc: cookie_store.CookieQueueError):
+    return JSONResponse(status_code=409, content={"error": {"code": exc.code, "message": str(exc)}})
+
+
 @app.exception_handler(cookie_store.CookieImportError)
 async def cookie_import_error_handler(request: Request, exc: cookie_store.CookieImportError):
     return JSONResponse(status_code=422, content={"error": {"code": "INVALID_COOKIES", "message": str(exc)}})

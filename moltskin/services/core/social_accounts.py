@@ -337,16 +337,27 @@ PLATFORM_DOMAINS: dict[str, tuple[str, ...]] = {
     "douyin": ("douyin.com",),
     "bilibili": ("bilibili.com",),
     "threads": ("threads.net",),
-    "amazon": ("amazon.", "sellercentral."),
+    "amazon": (
+        "amazon.com", "amazon.ca", "amazon.com.mx", "amazon.com.br", "amazon.co.uk", "amazon.de",
+        "amazon.fr", "amazon.it", "amazon.es", "amazon.nl", "amazon.pl", "amazon.se", "amazon.com.be",
+        "amazon.co.jp", "amazon.in", "amazon.com.au", "amazon.sg", "amazon.ae", "amazon.sa", "amazon.com.tr",
+    ),
     "shopify": ("shopify.com", "myshopify.com"),
-    "shopee": ("shopee.",),
+    "shopee": (
+        "shopee.sg", "shopee.com.my", "shopee.co.id", "shopee.co.th", "shopee.vn",
+        "shopee.ph", "shopee.tw", "shopee.com.br", "shopee.com.mx", "shopee.cn",
+    ),
     "temu": ("temu.com",),
-    "ebay": ("ebay.",),
+    "ebay": (
+        "ebay.com", "ebay.ca", "ebay.co.uk", "ebay.de", "ebay.fr", "ebay.es", "ebay.it",
+        "ebay.com.au", "ebay.ie", "ebay.at", "ebay.ch", "ebay.be", "ebay.nl", "ebay.pl",
+        "ebay.com.hk", "ebay.com.sg", "ebay.com.my", "ebay.ph",
+    ),
     "etsy": ("etsy.com",),
     "walmart": ("walmart.com",),
     "chatgpt": ("chatgpt.com", "auth.openai.com", "openai.com"),
     "claude": ("claude.ai",),
-    "gemini": ("gemini.google.com",),
+    "gemini": ("gemini.google.com", "accounts.google.com"),
     "grok": ("grok.com",),
     "perplexity": ("perplexity.ai",),
     "deepseek": ("chat.deepseek.com", "deepseek.com"),
@@ -357,22 +368,31 @@ PLATFORM_DOMAINS: dict[str, tuple[str, ...]] = {
 }
 
 
+def _matching_platforms(url: str) -> tuple[str, ...]:
+    """Most-specific known domain wins. A shared identity provider may have several owners."""
+    origin = _parse_origin_host(url)
+    if origin is None or origin[0] != "https" or origin[2] is not None:
+        return ()
+    host = origin[1]
+    while "." in host:
+        if host in _PLATFORMS_BY_HOST:
+            if host in ("myshopify.com", "accounts.google.com") and host != origin[1]:
+                return ()
+            return _PLATFORMS_BY_HOST[host]
+        host = host.partition(".")[2]
+    return ()
+
+
+_PLATFORMS_BY_HOST = {
+    host: tuple(key for key, domains in PLATFORM_DOMAINS.items() if host in domains)
+    for host in {domain for domains in PLATFORM_DOMAINS.values() for domain in domains}
+}
+
+
 def match_platform_for_url(url: str) -> str:
-    """Match a tab URL hostname to a canonical platform key (e.g. `x`, `walmart`)."""
-    raw = (url or "").strip().lower()
-    if not raw.startswith(("http://", "https://")):
-        return ""
-    host = (urlparse(raw).hostname or "").lower()
-    if not host:
-        return ""
-    for plat_key, domains in PLATFORM_DOMAINS.items():
-        for dom in domains:
-            if dom.endswith("."):
-                if host.startswith(dom) or f".{dom}" in host:
-                    return plat_key
-            elif host == dom or host.endswith(f".{dom}"):
-                return plat_key
-    return ""
+    """Canonical platform label for display. Autofill disambiguates shared login hosts separately."""
+    matched = _matching_platforms(url)
+    return matched[0] if matched else ""
 
 
 def parse_platforms(value: str | list[str] | tuple[str, ...] | None) -> list[str]:
@@ -573,33 +593,29 @@ _DETECT_AUTH_FIELDS_JS = """
 """
 
 
-def _host_matches_allowlist(
+class CredentialScopeError(ValueError):
+    """The active tab is outside the credential's configured scope."""
+
+
+def _site_or_platform_match(
     url: str,
-    *,
-    allowed_platforms: list[str] | tuple[str, ...] | None = None,
-    allowed_hosts: list[str] | tuple[str, ...] | None = None,
-) -> tuple[bool, str]:
-    """Verify that `url` belongs to one of the bound platforms or explicit allowed hosts."""
-    raw = (url or "").strip()
-    parsed = urlparse(raw)
-    host = (parsed.hostname or "").lower()
-    if parsed.scheme not in ("http", "https") or not host:
-        return False, host or "(empty)"
-    if parsed.scheme == "http" and host not in ("127.0.0.1", "localhost"):
-        return False, host
-    if allowed_platforms:
-        matched_plat = match_platform_for_url(raw)
-        norm_allowed = {normalize_platform(p) for p in allowed_platforms if p}
-        if matched_plat and matched_plat in norm_allowed:
-            return True, host
-    if allowed_hosts:
-        for dom in allowed_hosts:
-            d = (dom or "").strip().lower().lstrip(".")
-            if not d:
-                continue
-            if host == d or host.endswith(f".{d}"):
-                return True, host
-    return False, host
+    sites: list[dict[str, Any]],
+    platforms: dict[str, tuple[str, str, str]],
+    requested_platform: str = "",
+) -> tuple[str, str, str] | None:
+    """One routing policy for the background watcher and all user-initiated fills."""
+    matched = _matching_platforms(url)
+    if requested_platform:
+        requested = normalize_platform(requested_platform)
+        if not requested or requested not in matched:
+            return None
+        matched = (requested,)
+        sites = [s for s in sites if not s.get("platform") or requested in s["platform"].split(",")]
+    site = match_site_credential(url, sites)
+    if site is not None:
+        return site
+    options = [platforms[key] for key in matched if key in platforms]
+    return options[0] if len(options) == 1 else None
 
 
 def autofill_credentials(
@@ -612,25 +628,33 @@ def autofill_credentials(
     submit: bool = False,
     speed: float = 1.15,
     allowed_platforms: list[str] | tuple[str, ...] | None = None,
-    allowed_hosts: list[str] | tuple[str, ...] | None = None,
-    enforce_domain: bool = False,
+    allowed_sites: list[str] | tuple[str, ...] | None = None,
+    platform_credentials: dict[str, tuple[str, str, str]] | None = None,
+    site_credentials: list[dict[str, Any]] | None = None,
+    requested_platform: str = "",
 ) -> dict[str, Any]:
     """Detect visible login / password / 2FA fields in isolated world and human-type them."""
     with cdp.CDPBrowserSession(profile_dir) as session:
         sid, target = session.attach_page(target_id)
         detected = session.eval_isolated(sid, _DETECT_AUTH_FIELDS_JS) or {}
 
-    target_url = str(detected.get("url") or target.get("url") or "")
-    if enforce_domain or allowed_platforms or allowed_hosts:
-        ok, host = _host_matches_allowlist(
-            target_url,
-            allowed_platforms=allowed_platforms,
-            allowed_hosts=allowed_hosts,
+    target_url = str(detected.get("url") or "")
+    origin = _credential_origin(target_url)
+    if not origin:
+        raise CredentialScopeError("无法核对当前站点，已停止填入")
+    if site_credentials or platform_credentials:
+        selected = _site_or_platform_match(
+            target_url, site_credentials or [], platform_credentials or {}, requested_platform
         )
-        if not ok:
-            raise ValueError(
-                f"安全拦截：当前页面域名（{host}）不在该窗口绑定的平台或允许域名白名单内，已拒绝自动填表以防钓鱼泄密。"
-            )
+    else:
+        # A site restriction always takes priority over a broader platform tag.
+        sites = [{"site_url": url, "username": username, "password": password, "totp_secret": totp_secret}
+                 for url in (allowed_sites or [])]
+        platforms = {} if sites else {key: (username, password, totp_secret) for key in (allowed_platforms or [])}
+        selected = _site_or_platform_match(target_url, sites, platforms, requested_platform)
+    if not selected or not any(selected):
+        raise CredentialScopeError("当前网站没有匹配的凭证，已停止填入")
+    username, password, totp_secret = selected
 
     tid = target["target_id"]
     filled_fields: list[str] = []
@@ -641,6 +665,7 @@ def autofill_credentials(
             detected["username_selector"],
             username,
             target_id=tid,
+            expected_origin=origin,
             clear=True,
             submit=False,
             humanize_input=True,
@@ -654,6 +679,7 @@ def autofill_credentials(
             detected["password_selector"],
             password,
             target_id=tid,
+            expected_origin=origin,
             clear=True,
             submit=False,
             humanize_input=True,
@@ -669,6 +695,7 @@ def autofill_credentials(
             detected["otp_selector"],
             totp_code,
             target_id=tid,
+            expected_origin=origin,
             clear=True,
             submit=False,
             humanize_input=True,
@@ -677,7 +704,7 @@ def autofill_credentials(
         filled_fields.append("totp")
 
     if submit and filled_fields:
-        cdp.press_key(profile_dir, "Enter", target_id=tid, humanize_input=True, speed=speed)
+        cdp.press_key(profile_dir, "Enter", target_id=tid, expected_origin=origin, humanize_input=True, speed=speed)
 
     return {
         "target_id": tid,
@@ -696,7 +723,8 @@ _LOGIN_URL_HINT_RE = re.compile(
 _SECOND_LEVEL_PUBLIC_SUFFIXES = frozenset({
     "co.uk", "org.uk", "ac.uk", "gov.uk", "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn",
     "com.hk", "com.tw", "com.au", "com.br", "com.mx", "com.sg", "com.my", "co.jp", "co.kr",
-    "co.in", "co.id", "co.nz", "co.za", "ne.jp", "or.jp",
+    "co.in", "co.id", "co.nz", "co.za", "ne.jp", "or.jp", "com.tr", "com.ar", "co.th",
+    "github.io", "pages.dev", "appspot.com", "myshopify.com", "vercel.app", "netlify.app", "blogspot.com",
 })
 
 
@@ -708,17 +736,32 @@ def _parse_origin_host(raw_url: str, *, allow_bare: bool = False) -> tuple[str, 
     had_scheme = "://" in raw
     if not had_scheme and not allow_bare:
         return None
-    parsed = urlparse(raw if had_scheme else f"https://{raw}")
-    scheme = (parsed.scheme or "").lower()
-    if scheme not in ("http", "https") or not parsed.hostname:
+    try:
+        parsed = urlparse(raw if had_scheme else f"https://{raw}")
+        scheme = (parsed.scheme or "").lower()
+        if (scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None
+                or "\\" in raw or any(c.isspace() for c in parsed.netloc)):
+            return None
+        host = parsed.hostname.lower().rstrip(".")
+        port = parsed.port
+    except ValueError:
         return None
-    host = parsed.hostname.lower().rstrip(".")
-    if not host:
+    if not host or ".." in host or host.startswith(".") or not host.isascii():
         return None
-    port = parsed.port
+    if scheme == "http" and host not in ("127.0.0.1", "localhost", "::1"):
+        return None
     if (scheme == "http" and port == 80) or (scheme == "https" and port == 443):
         port = None
     return scheme, host, port, had_scheme
+
+
+def _credential_origin(url: str) -> str:
+    parsed = _parse_origin_host(url)
+    if parsed is None:
+        return ""
+    scheme, host, port, _ = parsed
+    authority = f"[{host}]" if ":" in host else host
+    return f"{scheme}://{authority}" + (f":{port}" if port is not None else "")
 
 
 def match_site_credential(
@@ -727,8 +770,7 @@ def match_site_credential(
 ) -> tuple[str, str, str] | None:
     """Return the strictest matching ``(username, password, totp_secret)`` for ``current_url``.
 
-    Priority: exact origin (scheme+host+port) > exact host (without downgrading https to http)
-    > www-alias / subdomain under a non-public-suffix saved host. Never falls back to unrelated sites.
+    Require matching scheme and port. Exact origins outrank www aliases and parent domains.
     """
     if not site_credentials:
         return None
@@ -737,40 +779,39 @@ def match_site_credential(
         return None
     cur_scheme, cur_host, cur_port, _ = cur
 
-    best_rank = 99
+    best_rank = len(cur_host) + 3
+    ambiguous = False
     best_creds: tuple[str, str, str] | None = None
     for entry in site_credentials:
         saved = _parse_origin_host(str(entry.get("site_url") or ""), allow_bare=True)
         if saved is None:
             continue
-        s_scheme, s_host, s_port, s_had_scheme = saved
-        # Never downgrade an explicitly saved HTTPS credential onto plain HTTP.
-        if s_had_scheme and s_scheme == "https" and cur_scheme != "https":
-            continue
-        if s_port is not None and s_port != cur_port:
+        s_scheme, s_host, s_port, _ = saved
+        if s_scheme != cur_scheme or s_port != cur_port:
             continue
         rank: int | None = None
-        if cur_host == s_host and cur_scheme == s_scheme and cur_port == s_port:
+        if cur_host == s_host:
             rank = 0
-        elif cur_host == s_host:
+        elif (s_host in _SECOND_LEVEL_PUBLIC_SUFFIXES or "." not in s_host
+              or s_scheme != "https" or s_port is not None or s_host[-1].isdigit()):
+            continue
+        elif cur_host == f"www.{s_host}" or (s_host == f"www.{cur_host}" and cur_host not in _SECOND_LEVEL_PUBLIC_SUFFIXES):
             rank = 1
-        elif cur_host == f"www.{s_host}" or s_host == f"www.{cur_host}":
-            rank = 2
-        elif (
-            "." in s_host
-            and s_host not in _SECOND_LEVEL_PUBLIC_SUFFIXES
-            and cur_host.endswith(f".{s_host}")
-        ):
-            rank = 3
-        if rank is not None and rank < best_rank:
-            best_rank = rank
-            best_creds = (
-                str(entry.get("username") or ""),
-                str(entry.get("password") or ""),
-                str(entry.get("totp_secret") or ""),
-            )
-            if rank == 0:
-                break
+        elif cur_host.endswith(f".{s_host}"):
+            rank = 2 + len(cur_host) - len(s_host)
+        if rank is None or rank > best_rank:
+            continue
+        creds = (
+            str(entry.get("username") or ""),
+            str(entry.get("password") or ""),
+            str(entry.get("totp_secret") or ""),
+        )
+        if rank < best_rank:
+            best_rank, best_creds, ambiguous = rank, creds, False
+        elif creds != best_creds:
+            ambiguous = True
+    if ambiguous:
+        raise CredentialScopeError("当前站点有多条匹配凭证，请从保险箱选择具体账号")
     return best_creds
 
 
@@ -817,23 +858,14 @@ def auto_autofill_open_tabs(
     for tid, detected in candidates:
         cur_url = str(detected.get("url") or "")
         page_key = cur_url.split("?")[0][:160]
-        site_match = match_site_credential(cur_url, site_list)
-        if site_match is not None:
-            eff_user, eff_pass, eff_totp = site_match
-        else:
-            matched_plat = match_platform_for_url(cur_url)
-            if matched_plat == "gmail" and "gmail" not in plat_map:
-                for g_alt in ("youtube", "gemini"):
-                    if g_alt in plat_map:
-                        matched_plat = g_alt
-                        break
-            if matched_plat and matched_plat in plat_map:
-                eff_user, eff_pass, eff_totp = plat_map[matched_plat]
-            elif not plat_map and not site_list and (username or password or totp_secret):
-                eff_user, eff_pass, eff_totp = username, password, totp_secret
-            else:
-                # Never auto-fill site/platform-scoped credentials onto an unrelated domain.
-                continue
+        origin = _credential_origin(cur_url)
+        try:
+            selected = _site_or_platform_match(cur_url, site_list, plat_map)
+        except CredentialScopeError:
+            continue
+        if not selected or not origin:
+            continue
+        eff_user, eff_pass, eff_totp = selected
 
         if eff_user and detected.get("username_selector") and detected.get("username_empty"):
             ukey = f"{tid}:{page_key}:user"
@@ -845,6 +877,7 @@ def auto_autofill_open_tabs(
                         detected["username_selector"],
                         eff_user,
                         target_id=tid,
+                        expected_origin=origin,
                         clear=False,
                         submit=False,
                         humanize_input=True,
@@ -864,6 +897,7 @@ def auto_autofill_open_tabs(
                         detected["password_selector"],
                         eff_pass,
                         target_id=tid,
+                        expected_origin=origin,
                         clear=False,
                         submit=False,
                         humanize_input=True,
@@ -884,6 +918,7 @@ def auto_autofill_open_tabs(
                         detected["otp_selector"],
                         code,
                         target_id=tid,
+                        expected_origin=origin,
                         clear=False,
                         submit=False,
                         humanize_input=True,

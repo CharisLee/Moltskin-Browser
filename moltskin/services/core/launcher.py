@@ -532,8 +532,7 @@ def _auto_autofill_watcher(profile_id: str, profile_dir: Path, proc: subprocess.
         bound_sms_phone = ""
         if proc.poll() is None:
             try:
-                (u, p, t), plat_map = secret_vault.resolve_profile_credentials_map(profile_id)
-                site_creds = secret_vault.resolve_profile_site_credentials(profile_id)
+                (u, p, t), plat_map, site_creds = secret_vault.resolve_profile_autofill(profile_id)
             except Exception:  # noqa: BLE001
                 u, p, t, plat_map, site_creds = "", "", "", {}, []
             try:
@@ -553,13 +552,10 @@ def _auto_autofill_watcher(profile_id: str, profile_dir: Path, proc: subprocess.
                 time.sleep(5.5)
             continue
         filled: list[str] = []
-        if u or p or t or plat_map or site_creds:
+        if plat_map or site_creds:
             try:
                 filled = social_accounts.auto_autofill_open_tabs(
                     str(profile_dir),
-                    username=u,
-                    password=p,
-                    totp_secret=t,
                     platform_credentials=plat_map,
                     site_credentials=site_creds,
                     seen_keys=seen_keys,
@@ -908,7 +904,7 @@ def _launch_impl(
         else restored_hib_urls
     )
     cookie_store.scrub_plaintext_cookies(profile_dir)
-    pending_session_cookies = cookie_store.read_pending_session_cookies(profile_dir)
+    pending_session_cookies = cookie_store.read_pending_session_cookies(profile_dir, strict=True)
     # Chromium rejects multiple command-line targets in headless mode. Reuse
     # the existing post-connect path for these and for larger saved tab sets.
     needs_tab_restore = profile["startup_page"] != "restore" and (
@@ -1267,17 +1263,10 @@ def _launch_impl(
                 timeout=15.0,
             )
             if pending_session_cookies:
-                failed_entries = inject_res.get("failed", []) if isinstance(inject_res, dict) else []
-                applied_cnt = int(inject_res.get("applied", len(pending_session_cookies))) if isinstance(inject_res, dict) else len(pending_session_cookies)
-                if not failed_entries:
-                    cookie_store.clear_pending_session_cookies(profile_dir)
-                else:
-                    # Retain ONLY rejected cookies in encrypted pending storage so successful ones
-                    # are not re-injected while rejected ones remain retryable & visible to the user.
-                    cookie_store.save_pending_session_cookies(
-                        profile_dir, [entry["cookie"] for entry in failed_entries]
-                    )
-                    cookie_store.record_pending_cookie_errors(profile_dir, failed_entries)
+                applied_cnt, failed_entries = cookie_store.confirm_pending_result(
+                    profile_dir, pending_session_cookies, inject_res
+                )
+                if failed_entries:
                     failed_cookie_count = len(failed_entries)
                     samples = [
                         f"{e['cookie'].get('domain', '')}/{e['cookie'].get('name', '')}: {str(e.get('reason', ''))[:120]}"
@@ -1374,8 +1363,11 @@ def _save_portable_snapshot(profile_dir: Path, *, retry: bool) -> bool:
         try:
             live = cdp.export_live_cookies(profile_dir)
             persistent = [item for item in live if item["expires"] != -1]
-            cookie_store.save_portable_chromium_cookies(profile_dir, persistent)
-            cookie_store.clear_pending_session_cookies(profile_dir)
+            # A pending import could arrive during the CDP round trip.
+            with cookie_store.pending_lock(profile_dir):
+                if cookie_store.has_pending_session_cookies(profile_dir):
+                    return False
+                cookie_store.save_portable_chromium_cookies(profile_dir, persistent)
             return True
         except Exception:  # noqa: BLE001 - shutdown must still work when CDP is gone
             continue

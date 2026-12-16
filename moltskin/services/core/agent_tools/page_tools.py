@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import json
 import time
 from typing import Any
 from urllib.parse import urlparse
 
 from moltskin.input_mode import parse_request_input_mode
 
-from .. import cdp, db, live_view, social_accounts
+from .. import cdp, db, live_view, social_accounts, vault
 from ..agent_memory import _profile_brief, _strip_dir, upsert_window_memory
 from ..agent_providers import AgentError, get_agent_config
 from ..secret_store import decrypt
@@ -185,57 +184,10 @@ def _tool_autofill_login(args: dict[str, Any]) -> dict[str, Any]:
     pid = str(args["profile_id"])
     pdir = _hook("_running_profile_dir", _running_profile_dir)(pid)
     live_view.live_manager.ensure_passive_ready(pid, pdir, wait_client_ms=140)
-    with db.session() as conn:
-        row = conn.execute(
-            "SELECT social_platform, startup_urls, account_username, account_password, totp_secret FROM profiles WHERE id=?",
-            (pid,),
-        ).fetchone()
-        try:
-            pc_rows = conn.execute(
-                "SELECT platform FROM platform_credentials WHERE profile_id=?", (pid,)
-            ).fetchall()
-        except Exception:  # noqa: BLE001
-            pc_rows = []
-    if not row:
-        raise AgentError(f"环境不存在：{pid}")
-    username = row["account_username"] or ""
-    password = (decrypt(row["account_password"]) or "") if row["account_password"] else ""
-    totp_sec = (decrypt(row["totp_secret"]) or "") if row["totp_secret"] else ""
     with _EPHEMERAL_AUTOFILL_LOCK:
         eph = _EPHEMERAL_AUTOFILL.pop(pid, None)
-    if eph:
-        if eph.get("username"):
-            username = eph["username"]
-        if eph.get("password"):
-            password = eph["password"]
-    if not (username or password or totp_sec):
-        raise AgentError("该窗口尚未保存用户名、密码或 2FA 密钥（可在审批卡内直接补填账密后重试）")
-    allowed_platforms = list(social_accounts.parse_platforms(row["social_platform"]))
-    for pcr in pc_rows:
-        if pcr["platform"] and pcr["platform"] not in allowed_platforms:
-            allowed_platforms.append(pcr["platform"])
-    allowed_hosts: list[str] = []
     try:
-        for u in json.loads(row["startup_urls"] or "[]"):
-            h = (urlparse(str(u)).hostname or "").lower()
-            if h and h not in allowed_hosts:
-                allowed_hosts.append(h)
-    except Exception:
-        pass
-    if not allowed_platforms and not allowed_hosts:
-        raise AgentError("安全拦截：该窗口未绑定任何目标平台或启动域名，无法自动校验目标登录页，请先绑定平台或手动登录。")
-    try:
-        res = social_accounts.autofill_credentials(
-            str(pdir),
-            username=username,
-            password=password,
-            totp_secret=totp_sec,
-            submit=bool(args.get("submit", False)),
-            speed=1.15,
-            allowed_platforms=allowed_platforms,
-            allowed_hosts=allowed_hosts,
-            enforce_domain=True,
-        )
+        res = vault.autofill_primary_profile(pid, str(pdir), override=eph, submit=bool(args.get("submit", False)))
     except ValueError as exc:
         raise AgentError(str(exc)) from exc
     # Never leak raw 6-digit TOTP codes back into LLM conversation context.
