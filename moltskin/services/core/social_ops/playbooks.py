@@ -478,7 +478,9 @@ def update_warmup_plan(plan_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     return _hydrate_warmup_row(row, pb_map)
 
 
-def advance_warmup_day(plan_id: str, *, auto_launch_slice: bool = False) -> dict[str, Any]:
+def advance_warmup_day(
+    plan_id: str, *, auto_launch_slice: bool = False, window_lease: memory_governor.WindowLease | None = None,
+) -> dict[str, Any]:
     """Execute one daily warmup wave (optional live browser time-slice + RAM swap) and advance maturity day."""
     from .. import launcher
 
@@ -497,12 +499,15 @@ def advance_warmup_day(plan_id: str, *, auto_launch_slice: bool = False) -> dict
     pid = cur["profile_id"]
     was_running = sess is not None
     if (was_running or auto_launch_slice) and prof is not None:
-        with memory_governor.WindowLease(pid, f"warmup:{plan_id}") as lease:
+        if window_lease and (window_lease.profile_id != pid or not window_lease.owner):
+            raise memory_governor.ProfileBusy("计划与当前占用的窗口不一致")
+        parent = window_lease.owner if window_lease else None
+        with memory_governor.WindowLease(pid, f"warmup:{plan_id}", parent_owner=parent) as lease:
             if not was_running and auto_launch_slice:
                 memory_governor.ensure_capacity_for_launch(pid, force_evict_idle=True)
                 launcher.launch(pid, actor="warmup_playbook", background=True)
                 if not prof["pinned_resident"]:
-                    lease.hibernate_after = "warmup_slice_done"
+                    (window_lease or lease).hibernate_after = "warmup_slice_done"
                 time.sleep(0.8)
             profile_dir = config.stored_profile_directory(pid, prof["user_data_dir"])
             custom_urls = [u for u in (tpl.get("target_urls") or []) if u]

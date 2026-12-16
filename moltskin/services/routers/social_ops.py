@@ -7,8 +7,9 @@ from typing import Any
 
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
+from pydantic import BaseModel, StrictBool, StrictInt
 
-from ..core import cdp, db, launcher, social_ops
+from ..core import cdp, db, launcher, social_ops, task_state
 
 router = APIRouter(tags=["social-ops"])
 
@@ -216,6 +217,8 @@ def api_update_calendar_task(request: Request, task_id: str, payload: dict[str, 
         return denied
     try:
         return {"data": social_ops.update_calendar_task(task_id, payload)}
+    except task_state.TaskConflict:
+        raise
     except KeyError as exc:
         return JSONResponse(status_code=404, content={"error": {"code": "NOT_FOUND", "message": str(exc)}})
     except ValueError as exc:
@@ -223,19 +226,29 @@ def api_update_calendar_task(request: Request, task_id: str, payload: dict[str, 
 
 
 @router.delete("/api/v1/social-ops/calendar/{task_id}")
-def api_delete_calendar_task(task_id: str):
-    ok = social_ops.delete_calendar_task(task_id)
+def api_delete_calendar_task(task_id: str, version: int | None = None):
+    ok = social_ops.delete_calendar_task(task_id, expected_version=version)
     if not ok:
         return JSONResponse(status_code=404, content={"error": {"code": "NOT_FOUND", "message": "任务不存在"}})
     return {"data": {"deleted": True, "id": task_id}}
 
 
 @router.post("/api/v1/social-ops/calendar/{task_id}/run")
-def api_run_calendar_task(task_id: str):
+def api_run_calendar_task(task_id: str, version: int | None = None):
     try:
-        return {"data": social_ops.execute_calendar_task(task_id)}
+        return {"data": social_ops.execute_calendar_task(task_id, expected_version=version)}
     except KeyError as exc:
         return JSONResponse(status_code=404, content={"error": {"code": "NOT_FOUND", "message": str(exc)}})
+
+
+class PostReview(BaseModel):
+    version: StrictInt
+    published: StrictBool
+
+
+@router.post("/api/v1/social-ops/calendar/{task_id}/review")
+def api_review_calendar_task(task_id: str, payload: PostReview):
+    return {"data": task_state.resolve_post_review(task_id, payload.version, payload.published)}
 
 
 @router.get("/api/v1/social-ops/analytics")

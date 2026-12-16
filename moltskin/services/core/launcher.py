@@ -690,10 +690,11 @@ class _PendingLaunch:
         team_sync.on_launch_aborted(profile_id, self.token)
 
 
-def launch(profile_id: str, actor: str = "local", *, background: bool = False) -> dict:
+def launch(profile_id: str, actor: str = "local", *, background: bool = False, temporary_headless: bool = False) -> dict:
     pending = _PendingLaunch()
     try:
-        return _launch_impl(profile_id, actor=actor, background=background, pending=pending)
+        return _launch_impl(profile_id, actor=actor, background=background, pending=pending,
+                            temporary_headless=temporary_headless)
     except BaseException:
         try:
             pending.abort(profile_id)
@@ -752,6 +753,7 @@ def _launch_impl(
     *,
     background: bool = False,
     pending: _PendingLaunch,
+    temporary_headless: bool = False,
 ) -> dict:
     from . import ai_web_ops, ecommerce_ops, team_sync
 
@@ -776,7 +778,7 @@ def _launch_impl(
         "port_scan_protection": True, "port_scan_allowlist": "",
         "quit_on_last_window_close": True,
     })
-    headless = config.FORCE_HEADLESS or bool(profile["headless"]) or bool(launch_settings["headless"])
+    headless = temporary_headless or config.FORCE_HEADLESS or bool(profile["headless"]) or bool(launch_settings["headless"])
 
     bridge = None
     try:

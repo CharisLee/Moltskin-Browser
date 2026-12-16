@@ -417,14 +417,29 @@ bridge and lease recovery records stay on the original machine.
 }
 ```
 
-`action`: `launch` | `stop`. `mode`: `daily` (time + weekdays) or `interval`
-(every `interval_minutes`, 1–1440). `target_type`: `all` | `group` | `ids`.
+Schedules support `daily`, `multi_time`, `once`, and `interval` (1–1440 minutes).
+The first interval starts at creation. Each run claims the current version
+and locks each target window for the duration of its action. If every window
+is busy the run reports `reason=profile_busy` and keeps its original due time.
+Partial runs report skipped windows and do not automatically repeat successful actions.
+
+For schedules and calendar entries, send the displayed `version` in the PATCH
+body or as a query parameter on DELETE and POST `/run`. An out-of-date request
+or a conflicting edit or deletion during execution returns HTTP 409.
+
+### Reviewing an interrupted post
+
+`GET /social-ops/calendar` and `GET /social-ops/notifications` identify uncertain
+posts by `status=pending_approval` and `review_required=true`. Check the platform
+before making a decision. While review is pending the task cannot be edited,
+deleted or run. POST `/social-ops/calendar/{id}/review` requires the displayed
+integer `version` and a boolean `published`. True marks the post completed.
+False moves it to draft. Neither decision sends anything. Completed posts
+require a new posting task for another publication.
 
 ## In-browser console button
 
 Camoufox profiles can load the built-in `moltskin/builtin/manager-button` extension with the `manager_button` setting. It adds a sidebar entry, a toolbar button and `Alt+Shift+M`. In Moltskin Chromium the native chameleon button beside the address bar opens the local dashboard home.
-The scheduler runs on the service, catches up tasks missed by up to 10 minutes,
-and records `last_run_at` / `last_result`.
 
 ## Batch progress
 

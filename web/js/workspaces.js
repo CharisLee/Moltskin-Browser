@@ -483,11 +483,58 @@
 
   function taskBadgeMeta(t) {
     if (!t) return ["未知", ""];
+    if (t.review_required) return ["发布结果待核对", "warn"];
     if (t.attention_kind === "captcha_waiting") return ["等待人工过验证码", "warn"];
     if (t.attention_kind === "login_expired") return ["登录态已失效", "danger"];
     if (t.attention_kind === "draft_waiting") return ["草稿待人工确认", "warn"];
     if (t.attention_kind === "circuit_paused") return ["已熔断/暂停", ""];
     return TASK_STATUS_LABEL[t.status] || [t.status, ""];
+  }
+
+  function taskControls(t, view) {
+    if (t.status === "running") return '<span class="muted">执行中</span>';
+    const id = esc(t.id);
+    const version = Number(t.version);
+    if (t.review_required) {
+      return ["yes", "no"].map((value) =>
+        `<button class="btn small" type="button" data-cal-review="${id}" data-version="${version}" data-published="${value}">${value === "yes" ? "核实已发布" : "核实未发布"}</button>`
+      ).join("");
+    }
+    const prefix = view === "day" ? "day" : "cal";
+    const button = (action, label) =>
+      `<button class="btn small" type="button" data-${prefix}-${action}="${id}" data-version="${version}">${label}</button>`;
+    const issue = view === "issues";
+    const run = issue && t.status === "cancelled"
+      ? button("resume-one", "恢复排期")
+      : (t.status === "completed" ? "" : button("run", issue ? "重新发送" : "立即执行"));
+    return run + button("edit", "编辑") + (issue ? "" : button("del", "删除"));
+  }
+
+  async function reviewPost(button) {
+    const id = button.dataset.calReview;
+    const version = Number(button.dataset.version);
+    const published = button.dataset.published === "yes";
+    const task = [...calAttentionTasks, ...calTasks].find((t) => t.id === id && t.version === version);
+    if (!task?.review_required) return window.loadSocialCalendar();
+    if ($("calDayDetailMask")?.open) closeModal("calDayDetailMask");
+    const label = published ? "已发布" : "未发布";
+    const decision = published ? "标记为已发布" : "转回草稿";
+    const confirmed = await askConfirm({
+      title: "核对发布结果",
+      text: `请在 ${esc(task.platform)} 核对窗口「${esc(task.profile_name || "未绑定窗口")}」的《${esc(task.title)}》。确认<strong>${label}</strong>后，系统将${decision}。此操作不会发送内容。`,
+      okText: decision,
+    });
+    if (!confirmed) return;
+    try {
+      const result = await api(`/social-ops/calendar/${encodeURIComponent(id)}/review`, {
+        method: "POST",
+        body: JSON.stringify({ published, version }),
+      });
+      toast(result.summary);
+    } catch (err) {
+      toast(err.message, true);
+    }
+    await window.loadSocialCalendar();
   }
 
   function detectWebhookChannelLabel(url) {
@@ -633,6 +680,9 @@
   }
 
   function openCalendarTaskModal(prefill = {}) {
+    if (prefill.review_required) return setCalendarView("issues");
+    if (prefill.status === "running") return toast("排期正在执行中");
+    $("calTaskId").dataset.version = String(prefill.version || "");
     $("calTaskProfile").innerHTML = profileOptionsHtml("不指定（仅日历备忘）");
     $("calTaskId").value = prefill.id || "";
     $("calTaskModalTitle").textContent = prefill.id ? "编辑定时发帖" : "新建定时发帖";
@@ -743,9 +793,8 @@
               <div class="cal-issue-actions">
                 ${canFocus ? `<button class="btn small primary" type="button" data-cal-focus="${esc(t.id)}">置顶窗口去验证</button>` : ""}
                 ${t.evidence_url ? `<button class="btn small" type="button" data-cal-shot="${esc(t.id)}">现场截图</button>` : ""}
-                ${isPaused ? `<button class="btn small primary" type="button" data-cal-resume-one="${esc(t.id)}">恢复排期</button>` : `<button class="btn small" type="button" data-cal-run="${esc(t.id)}">重新发送</button>`}
+                ${taskControls(t, "issues")}
                 ${t.profile_id ? `<button class="btn small" type="button" data-cal-manage="${esc(t.id)}">去删帖/管理</button>` : ""}
-                <button class="btn small" type="button" data-cal-edit="${esc(t.id)}">编辑</button>
               </div>
             </div>`;
           }).join("")
@@ -943,7 +992,10 @@
         const stCls = bucket === "failed"
           ? "st-failed"
           : (bucket === "waiting_verify" ? "st-pending" : (bucket === "paused" ? "st-paused" : ""));
-        const miniState = item.attention_kind === "captcha_waiting"
+        const locked = item.review_required || item.status === "running";
+        const miniState = item.review_required
+          ? '<span class="cal-item-media-tag">待核对</span>'
+          : item.attention_kind === "captcha_waiting"
           ? '<span class="cal-item-media-tag" style="background:#fef3c7;color:#b45309">待验证</span>'
           : (bucket === "failed"
               ? '<span class="cal-item-media-tag" style="background:#fee2e2;color:#b91c1c">失败</span>'
@@ -955,7 +1007,7 @@
         const mediaTag = (!miniState && mItems.length)
           ? `<span class="cal-item-media-tag">${hasVid ? "视频" : `${mItems.length}图`}</span>`
           : miniState;
-        return `<button type="button" class="cal-item type-${esc(item.task_type)} ${doneCls} ${stCls}" draggable="true" data-cal-drag-id="${esc(item.id)}" data-cal-edit="${esc(item.id)}" title="${esc(`${hm} [${item.platform}] ${item.title}${item.result_summary ? ` — ${item.result_summary}` : ""}（可拖拽到其他日期改期）`)}">
+        return `<button type="button" class="cal-item type-${esc(item.task_type)} ${doneCls} ${stCls}" draggable="${!locked}" ${locked ? "" : `data-cal-drag-id="${esc(item.id)}"`} data-cal-edit="${esc(item.id)}" title="${esc(`${hm} [${item.platform}] ${item.title}${item.result_summary ? ` — ${item.result_summary}` : ""}${locked ? "" : "（可拖拽到其他日期改期）"}`)}">
           <span class="cal-item-time">${esc(hm)}</span>
           ${mediaTag}
           <span class="cal-item-title">${esc(item.platform)} · ${esc(item.title)}</span>
@@ -1017,9 +1069,7 @@
               ${(t.profile_id && (t.status === "completed" || t.status === "pending_approval" || t.status === "failed"))
                 ? `<button class="btn small" type="button" data-cal-manage="${esc(t.id)}" title="唤醒该窗口并直达平台作品管理页，方便快速删帖或补发">去删帖/管理</button>`
                 : ""}
-              <button class="btn small" type="button" data-cal-run="${esc(t.id)}">立即执行</button>
-              <button class="btn small" type="button" data-cal-edit="${esc(t.id)}">编辑</button>
-              <button class="btn small" type="button" data-cal-del="${esc(t.id)}">删除</button>
+              ${taskControls(t, "list")}
             </td>
           </tr>`;
         }).join("")
@@ -1366,7 +1416,7 @@
       calDraggingTaskId = "";
       const task = calTasks.find((t) => t.id === draggedId);
       const targetDay = cell.dataset.calDay;
-      if (!task || !targetDay) return;
+      if (!task || !targetDay || task.review_required || task.status === "running") return;
       const oldDay = String(task.scheduled_at || "").slice(0, 10);
       if (oldDay === targetDay) return;
       const oldHm = String(task.scheduled_at || "").slice(11, 16) || "20:00";
@@ -1374,7 +1424,7 @@
       try {
         await api(`/social-ops/calendar/${encodeURIComponent(draggedId)}`, {
           method: "PATCH",
-          body: JSON.stringify({ scheduled_at: nextDt }),
+          body: JSON.stringify({ scheduled_at: nextDt, version: task.version }),
         });
         toast(`已改期至 ${targetDay} ${oldHm}`);
         window.loadSocialCalendar();
@@ -1418,9 +1468,7 @@
               <div class="cal-issue-meta">${esc(profLabel)}${t.result_summary ? ` · ${esc(t.result_summary)}` : ""}</div>
             </div>
             <div class="cal-issue-actions">
-              <button class="btn small" type="button" data-day-edit="${esc(t.id)}">编辑</button>
-              <button class="btn small" type="button" data-day-run="${esc(t.id)}">立即执行</button>
-              <button class="btn small" type="button" data-day-del="${esc(t.id)}">删除</button>
+              ${taskControls(t, "day")}
             </div>
           </div>`;
         }).join("")
@@ -1434,6 +1482,8 @@
     openCalendarTaskModal({ scheduled_at: `${d}T20:00` });
   });
   $("calDayDetailList")?.addEventListener("click", async (e) => {
+    const review = e.target.closest("[data-cal-review]");
+    if (review) return reviewPost(review);
     const ed = e.target.closest("[data-day-edit]");
     if (ed) {
       const item = calTasks.find((x) => x.id === ed.dataset.dayEdit);
@@ -1446,7 +1496,7 @@
       closeModal("calDayDetailMask");
       try {
         toast("已分配时间片启动任务执行…");
-        const res = await api(`/social-ops/calendar/${rn.dataset.dayRun}/run`, { method: "POST", body: "{}" });
+        const res = await api(`/social-ops/calendar/${rn.dataset.dayRun}/run?version=${rn.dataset.version}`, { method: "POST", body: "{}" });
         toast(res.summary || "时间片任务执行完毕");
         await refresh();
         await refreshSideMemSummary();
@@ -1457,7 +1507,7 @@
     const dl = e.target.closest("[data-day-del]");
     if (dl) {
       try {
-        await api(`/social-ops/calendar/${dl.dataset.dayDel}`, { method: "DELETE" });
+        await api(`/social-ops/calendar/${dl.dataset.dayDel}?version=${dl.dataset.version}`, { method: "DELETE" });
         toast("已删除排期");
         await window.loadSocialCalendar();
         openCalDayDetailModal(calDayDetailIso);
@@ -1614,6 +1664,7 @@
     };
     try {
       if (id) {
+        payload.version = Number($("calTaskId").dataset.version);
         await api(`/social-ops/calendar/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
         toast("排期任务已更新");
       } else {
@@ -1647,6 +1698,8 @@
   });
 
   $("page-social-calendar")?.addEventListener("click", async (e) => {
+    const review = e.target.closest("[data-cal-review]");
+    if (review) return reviewPost(review);
     if (e.target.closest("[data-cal-goto-issues]")) {
       setCalendarView("issues");
       return;
@@ -1665,7 +1718,7 @@
       try {
         await api(`/social-ops/calendar/${encodeURIComponent(resumeOneBtn.dataset.calResumeOne)}`, {
           method: "PATCH",
-          body: JSON.stringify({ status: "scheduled" }),
+          body: JSON.stringify({ status: "scheduled", version: Number(resumeOneBtn.dataset.version) }),
         });
         toast("已恢复该条待发排期");
         window.loadSocialCalendar();
@@ -1718,7 +1771,7 @@
     if (runBtn) {
       try {
         toast("已分配时间片启动任务执行…");
-        const res = await api(`/social-ops/calendar/${runBtn.dataset.calRun}/run`, { method: "POST", body: "{}" });
+        const res = await api(`/social-ops/calendar/${runBtn.dataset.calRun}/run?version=${runBtn.dataset.version}`, { method: "POST", body: "{}" });
         toast(res.summary || "时间片任务执行完毕");
         await refresh();
         await refreshSideMemSummary();
@@ -1729,7 +1782,7 @@
     const delBtn = e.target.closest("[data-cal-del]");
     if (delBtn) {
       try {
-        await api(`/social-ops/calendar/${delBtn.dataset.calDel}`, { method: "DELETE" });
+        await api(`/social-ops/calendar/${delBtn.dataset.calDel}?version=${delBtn.dataset.version}`, { method: "DELETE" });
         toast("已删除排期");
         window.loadSocialCalendar();
       } catch (err) { toast(err.message, true); }

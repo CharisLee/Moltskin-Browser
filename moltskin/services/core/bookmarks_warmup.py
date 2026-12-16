@@ -12,7 +12,7 @@ from typing import Any
 from urllib.parse import urlparse
 import uuid
 
-from . import cdp
+from . import cdp, db
 
 WARMUP_PRESETS: dict[str, list[str]] = {
     "social_global": [
@@ -256,6 +256,45 @@ def sync_bookmarks_to_chromium_profile(profile_dir: str | Path, bookmarks: list[
             prefs_path.write_text(json.dumps(prefs, ensure_ascii=False), encoding="utf-8")
 
     return len(bookmarks)
+
+
+class WarmupFailed(ValueError):
+    """No completed visit or the window no longer exists."""
+
+
+def record_successful_warmup(profile_id: str, report: dict[str, Any]) -> str:
+    if not report.get("succeeded"):
+        raise WarmupFailed("没有成功访问任何页面，未更新预热记录")
+    ts = db.now()
+    with db.session() as conn:
+        saved = conn.execute(
+            "UPDATE profiles SET cookie_robot_warmed_at=?, updated_at=? WHERE id=?", (ts, ts, profile_id)
+        )
+        if saved.rowcount != 1:
+            raise WarmupFailed("窗口已变化，未能保存预热记录")
+    return ts
+
+
+def warmup_window(
+    profile_id: str, urls: list[str], *, directory: Path | None,
+    dwell_seconds: float, scroll_rounds: int, source: str = "panel",
+) -> dict[str, Any]:
+    """Run under the caller's lease. Close only the exact session we started."""
+    from . import launcher
+    from .profile_helpers import _running_chromium_dir
+
+    session_id = ""
+    try:
+        if directory is None:
+            session_id = launcher.launch(profile_id, background=True, temporary_headless=True)["session_id"]
+            directory = _running_chromium_dir(profile_id)
+        report = run_cookie_robot_on_directory(directory, urls, dwell_seconds=dwell_seconds, scroll_rounds=scroll_rounds)
+    finally:
+        if session_id:
+            launcher.stop(session_id)
+    ts = record_successful_warmup(profile_id, report)
+    db.log("profile.warmup", profile_id, {"visited": report["visited_total"], "ok": report["succeeded"], "source": source})
+    return {"profile_id": profile_id, "warmed_at": ts, **report}
 
 
 def run_cookie_robot_on_directory(

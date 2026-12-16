@@ -9,22 +9,18 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException
 
-from ..core import bookmarks_warmup, config, db, scheduler
+from ..core import bookmarks_warmup, config, db, scheduler, task_state
 from .common import ScheduleCreate, ScheduleUpdate, new_id
 
 router = APIRouter(tags=["schedules"])
 
 
 def _serialize_schedule(row: sqlite3.Row) -> dict[str, Any]:
-    data = dict(row)
-    action = str(data.get("action") or "launch")
-    data["weekdays"] = json.loads(data.get("weekdays") or "[]")
-    data["target_ids"] = json.loads(data.get("target_ids") or "[]")
+    data = scheduler.load_schedule(row)
+    data["running"] = bool(data.pop("run_owner", 0))
     data.setdefault("mode", "daily")
     data.setdefault("interval_minutes", 60)
     data["warmup_preset"] = data.get("warmup_preset") or "social_global"
-    data["task_config"] = scheduler.normalize_task_config(data.get("task_config"), action)
-    data["permissions"] = scheduler.normalize_permissions(data.get("permissions"), action)
     data["enabled"] = bool(data["enabled"])
     try:
         data["last_result"] = json.loads(data["last_result"]) if data.get("last_result") else None
@@ -140,13 +136,17 @@ def create_schedule(payload: ScheduleCreate):
 @router.patch("/api/v1/schedules/{schedule_id}")
 def update_schedule(schedule_id: str, payload: ScheduleUpdate):
     fields = {k: v for k, v in payload.model_dump().items() if v is not None}
+    version = fields.pop("version", None)
     _validate_schedule(fields)
     if not fields:
         raise HTTPException(422, detail={"code": "EMPTY_PAYLOAD", "message": "没有要更新的字段"})
     with db.session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         cur = conn.execute("SELECT * FROM schedules WHERE id=?", (schedule_id,)).fetchone()
         if cur is None:
             raise HTTPException(404, detail={"code": "SCHEDULE_NOT_FOUND", "message": "定时任务不存在"})
+        if cur["run_owner"] or (version is not None and cur["version"] != version):
+            raise task_state.TaskConflict("定时任务正在执行或已发生变化，请刷新后重试")
         eff_action = str(fields.get("action") or cur["action"])
         if "weekdays" in fields:
             fields["weekdays"] = json.dumps(sorted(set(fields["weekdays"])))
@@ -166,27 +166,33 @@ def update_schedule(schedule_id: str, payload: ScheduleUpdate):
             fields["enabled"] = 1 if fields["enabled"] else 0
         fields["updated_at"] = db.now()
         assignments = ", ".join(f"{key}=?" for key in fields)
-        conn.execute(
-            f"UPDATE schedules SET {assignments} WHERE id=?", (*fields.values(), schedule_id)
+        updated = conn.execute(
+            f"UPDATE schedules SET {assignments}, version=version+1 WHERE id=?", (*fields.values(), schedule_id)
         )
+        if updated.rowcount != 1:
+            raise task_state.TaskConflict("定时任务更新失败，请刷新后重试")
         row = conn.execute("SELECT * FROM schedules WHERE id=?", (schedule_id,)).fetchone()
     return {"data": _serialize_schedule(row)}
 
 
 @router.delete("/api/v1/schedules/{schedule_id}")
-def delete_schedule(schedule_id: str):
+def delete_schedule(schedule_id: str, version: int | None = None):
     with db.session() as conn:
-        conn.execute("DELETE FROM schedules WHERE id=?", (schedule_id,))
+        deleted = conn.execute(
+            "DELETE FROM schedules WHERE id=? AND run_owner=0 AND (? IS NULL OR version=?)",
+            (schedule_id, version, version),
+        )
+        if deleted.rowcount != 1:
+            raise task_state.TaskConflict("定时任务正在执行或已发生变化，请刷新后重试")
     db.log("schedule.delete", schedule_id, {})
     return {"data": {"id": schedule_id, "deleted": True}}
 
 
 @router.post("/api/v1/schedules/{schedule_id}/run")
-def run_schedule_now(schedule_id: str):
+def run_schedule_now(schedule_id: str, version: int | None = None):
     with db.session() as conn:
-        row = conn.execute("SELECT * FROM schedules WHERE id=?", (schedule_id,)).fetchone()
+        row = conn.execute("SELECT version FROM schedules WHERE id=?", (schedule_id,)).fetchone()
     if row is None:
         raise HTTPException(404, detail={"code": "SCHEDULE_NOT_FOUND", "message": "定时任务不存在"})
-    schedule = _serialize_schedule(row)
-    result = scheduler.run_schedule(schedule)
+    result = scheduler.run_schedule({"id": schedule_id, "version": row["version"] if version is None else version})
     return {"data": result}

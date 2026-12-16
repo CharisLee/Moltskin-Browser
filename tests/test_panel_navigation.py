@@ -1474,3 +1474,39 @@ def test_dark_mode_proxy_box_and_ui_mode_sync(panel, data_dir):
     # Verify panel_ui_mode file synced for macOS native titlebar shim
     panel.wait_for_timeout(300)
     assert (data_dir / "panel_ui_mode").read_text(encoding="utf-8").strip() == "dark"
+
+
+def test_calendar_review_requires_explicit_versioned_decision_without_dispatch(panel):
+    from moltskin.services.core import db, social_ops
+
+    panel.wait_for_function("!state.loading && !dashboardLoading")
+    tasks = [social_ops.create_calendar_task({"title": title, "status": "draft"})
+             for title in ("Already posted", "Unsent", "In flight")]
+    with db.session() as conn:
+        conn.execute("UPDATE ops_calendar_tasks SET status='pending_approval', review_required=1")
+        conn.execute("UPDATE ops_calendar_tasks SET status='running', review_required=0,run_owner=? WHERE id=?",
+                     (os.getpid(), tasks[2]["id"]))
+    sent = []
+    panel.on("request", lambda req: sent.append(req.url) if "/run" in req.url else None)
+    panel.evaluate("go('social-calendar')")
+    first, second, active = (t["id"] for t in tasks)
+    expect(panel.locator(f'#calMonthGrid [data-cal-edit="{first}"]')).to_have_attribute("draggable", "false")
+    panel.locator(f'#calMonthGrid [data-cal-edit="{first}"]').click()
+    expect(panel.locator("#calIssuesWrap")).to_be_visible()
+    expect(panel.locator(f'[data-cal-run="{first}"]')).to_have_count(0)
+    expect(panel.locator(f'[data-cal-del="{active}"]')).to_have_count(0)
+    review = panel.locator(f'#calAttentionList [data-cal-review="{first}"][data-published="yes"]')
+    review.click()
+    panel.keyboard.press("Escape")
+    expect(review).to_be_visible()
+    review.click()
+    panel.click("#confirmOk")
+    expect(review).to_have_count(0)
+    panel.click('[data-cal-view="list"]')
+    panel.click(f'#calListWrap [data-cal-review="{second}"][data-published="no"]')
+    panel.click("#confirmOk")
+    expect(panel.locator(f'#calListWrap [data-cal-run="{second}"]')).to_be_visible()
+    assert {t["id"]: t["status"] for t in social_ops.list_calendar_tasks()} == {
+        first: "completed", second: "draft", active: "running",
+    }
+    assert sent == []

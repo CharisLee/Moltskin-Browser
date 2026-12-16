@@ -350,7 +350,9 @@ def test_social_warmup_cold_start_lock_and_graduation(api):
 
 
 def test_media_vault_batch_calendar_and_mcp_tools(api, tmp_path, monkeypatch):
-    from moltskin.services.core import cdp, launcher, mcp_server, security
+    from types import SimpleNamespace
+    import time
+    from moltskin.services.core import cdp, launcher, mcp_server, security, social_publishers
 
     # 1. Stage local .mp4 via file_path (Claude Code / Codex path) and raw stream upload (UI drag-drop path)
     vid_file = tmp_path / "codex_hook_01.mp4"
@@ -412,6 +414,13 @@ def test_media_vault_batch_calendar_and_mcp_tools(api, tmp_path, monkeypatch):
 
     # 3. Verify time-sliced post execution injects staged media via cdp.set_file_input + types caption
     uploaded_calls: list[list[str]] = []
+    submitted: list[str] = []
+    monkeypatch.setattr(social_publishers, "time", SimpleNamespace(time=time.time, sleep=lambda _: None))
+    monkeypatch.setattr(social_publishers, "_wait_any_selector", lambda _d, selectors, **kw: selectors[0])
+    monkeypatch.setattr(social_publishers, "_is_selector_enabled", lambda *_: True)
+    monkeypatch.setattr(cdp, "evaluate", lambda *a, **kw: {"result": None})
+    monkeypatch.setattr(cdp, "click", lambda _d, selector, **kw: submitted.append(selector))
+    monkeypatch.setattr(cdp, "screenshot", lambda *a, **kw: {})
     monkeypatch.setattr(launcher, "launch", lambda *a, **kw: {"session_id": "s_mock"})
     monkeypatch.setattr(cdp, "navigate", lambda *a, **kw: {"ok": True})
     monkeypatch.setattr(cdp, "set_file_input", lambda _d, files, **kw: (uploaded_calls.append(list(files)) or {"uploaded_count": len(files)}))
@@ -419,6 +428,7 @@ def test_media_vault_batch_calendar_and_mcp_tools(api, tmp_path, monkeypatch):
 
     ran = api.post(f"/api/v1/social-ops/calendar/{created_tasks[0]['id']}/run", json={}).json()["data"]
     assert "上传 1 个素材" in ran["summary"]
+    assert ran["status"] == "completed" and len(submitted) == 1
     assert len(uploaded_calls) == 1
     assert uploaded_calls[0][0].endswith("codex_hook_01.mp4")
 

@@ -15,6 +15,7 @@ from ..core import (
     db,
     jobs,
     launcher,
+    memory_governor,
     social_accounts,
     vault as secret_vault,
     window_manager,
@@ -77,42 +78,12 @@ def _execute_profile_warmup(
 ) -> dict[str, Any]:
     from ..core import main as _main
 
-    row = _main.get_profile_row(profile_id)
-    already_running = _resolve_running_dir_if_alive(profile_id) is not None
-    launched_temp = False
-    orig_headless = int(row["headless"])
-    try:
-        if not already_running:
-            if not orig_headless:
-                with db.session() as conn:
-                    conn.execute("UPDATE profiles SET headless=1 WHERE id=?", (profile_id,))
-            launcher.launch(profile_id)
-            launched_temp = True
-        directory = _running_chromium_dir(profile_id)
-        report = bookmarks_warmup.run_cookie_robot_on_directory(
-            directory,
-            urls,
-            dwell_seconds=dwell_seconds,
-            scroll_rounds=scroll_rounds,
+    with memory_governor.WindowLease(profile_id, "warmup"):
+        _main.get_profile_row(profile_id)
+        return bookmarks_warmup.warmup_window(
+            profile_id, urls, directory=_resolve_running_dir_if_alive(profile_id),
+            dwell_seconds=dwell_seconds, scroll_rounds=scroll_rounds,
         )
-    finally:
-        if launched_temp:
-            try:
-                launcher.stop_profile(profile_id)
-            except Exception:  # noqa: BLE001
-                pass
-            if not orig_headless:
-                with db.session() as conn:
-                    conn.execute("UPDATE profiles SET headless=0 WHERE id=?", (profile_id,))
-
-    warmed_at = db.now()
-    with db.session() as conn:
-        conn.execute(
-            "UPDATE profiles SET cookie_robot_warmed_at=?, updated_at=? WHERE id=?",
-            (warmed_at, warmed_at, profile_id),
-        )
-    db.log("profile.warmup", profile_id, {"visited": report["visited_total"], "ok": report["succeeded"]})
-    return {"profile_id": profile_id, "warmed_at": warmed_at, **report}
 
 
 @router.get("/api/v1/social/platforms")
@@ -588,6 +559,8 @@ def warmup_single_profile(profile_id: str, payload: dict[str, Any] | None = None
         )
     except launcher.LaunchError as exc:
         _main.raise_launch_error(exc)
+    except bookmarks_warmup.WarmupFailed as exc:
+        raise HTTPException(409, detail={"code": "WARMUP_FAILED", "message": str(exc)}) from exc
     return {"data": result}
 
 

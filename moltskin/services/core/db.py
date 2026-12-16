@@ -237,6 +237,8 @@ CREATE TABLE IF NOT EXISTS schedules (
   enabled          INTEGER NOT NULL DEFAULT 1,
   last_run_at      TEXT,
   last_result      TEXT,
+  version          INTEGER NOT NULL DEFAULT 1,
+  run_owner        INTEGER NOT NULL DEFAULT 0,
   created_at       TEXT NOT NULL,
   updated_at       TEXT NOT NULL
 );
@@ -310,6 +312,8 @@ CREATE TABLE IF NOT EXISTS ops_calendar_tasks (
   result_summary     TEXT NOT NULL DEFAULT '',
   evidence_screenshot TEXT NOT NULL DEFAULT '',
   version            INTEGER NOT NULL DEFAULT 1,
+  run_owner          INTEGER NOT NULL DEFAULT 0,
+  review_required    INTEGER NOT NULL DEFAULT 0,
   created_at         TEXT NOT NULL,
   updated_at         TEXT NOT NULL
 );
@@ -2304,6 +2308,15 @@ def _migrate(conn: sqlite3.Connection) -> None:
         )
         conn.execute("DROP TABLE schedules")
         conn.execute("ALTER TABLE schedules__new RENAME TO schedules")
+
+    for table, fields in (
+        ("schedules", (("version", 1), ("run_owner", 0))),
+        ("ops_calendar_tasks", (("run_owner", 0), ("review_required", 0))),
+    ):
+        current = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+        for name, default in fields:
+            if current and name not in current:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} INTEGER NOT NULL DEFAULT {default}")
 
     mem_columns = {row["name"] for row in conn.execute("PRAGMA table_info(agent_window_memories)")}
     mem_additions = {

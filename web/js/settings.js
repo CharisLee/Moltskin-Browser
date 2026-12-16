@@ -2479,8 +2479,8 @@ function renderSchedules() {
     else if (cfg.jitter_minutes > 0) triggerMain = `${s.time_of_day} ±${cfg.jitter_minutes}m`;
 
     const resSummary = s.last_result?.summary ? ` · ${s.last_result.summary.slice(0, 26)}` : "";
-    const result = s.last_result
-      ? `成功 ${s.last_result.ok}${s.last_result.failed ? ` · 失败 ${s.last_result.failed}` : ""}${resSummary}`
+    const result = s.running ? "执行中" : s.last_result
+      ? `成功 ${s.last_result.ok ?? 0}${s.last_result.failed ? ` · 失败 ${s.last_result.failed}` : ""}${resSummary}`
       : "尚未执行";
 
     const actMap = {
@@ -2516,8 +2516,8 @@ function renderSchedules() {
       <td><div class="proxy-lines"><span class="mono">${esc(triggerMain)}</span><span class="proxy-detail">${esc(days)}</span></div></td>
       <td><div class="proxy-lines"><span class="mono">${s.enabled && s.next_run_at ? esc(fmtTime(s.next_run_at)) : "已暂停"}</span><span class="proxy-detail" title="${esc(result)}">${esc(result)}</span></div></td>
       <td><div class="action-cell" style="gap:7px">
-        <label class="switch" title="${s.enabled ? "已启用" : "已暂停"}"><input type="checkbox" data-sch-toggle="${s.id}" ${s.enabled ? "checked" : ""}><span></span></label>
-        <button class="btn small" type="button" data-sch-run="${s.id}">运行</button>
+        <label class="switch" title="${s.enabled ? "已启用" : "已暂停"}"><input type="checkbox" data-sch-toggle="${s.id}" data-version="${s.version}" ${s.enabled ? "checked" : ""}><span></span></label>
+        <button class="btn small" type="button" data-sch-run="${s.id}" data-version="${s.version}">运行</button>
         <button class="icon-btn" type="button" data-sch-edit="${s.id}" aria-label="编辑">${icon("edit")}</button>
         <button class="icon-btn danger" type="button" data-sch-del="${s.id}" aria-label="删除">${icon("trash")}</button>
       </div></td>
@@ -2526,6 +2526,7 @@ function renderSchedules() {
 }
 
 let editingSchedule = null;
+let editingScheduleVersion = null;
 async function populateScheduleWarmupTemplates(selectedKey = "") {
   const sel = $("scSocialWarmupTpl");
   if (!sel) return;
@@ -2543,6 +2544,7 @@ async function populateScheduleWarmupTemplates(selectedKey = "") {
 
 async function openScheduleModal(schedule = null) {
   editingSchedule = schedule && schedule.id ? schedule.id : null;
+  editingScheduleVersion = schedule?.version ?? null;
   $("scheduleModalTitle").textContent = editingSchedule ? "编辑定制化定时任务" : "新建定制化定时任务";
   const act = schedule?.action || "ai_agent";
   const cfg = schedule?.task_config || {};
@@ -2807,6 +2809,7 @@ $("saveSchedule").onclick = async () => {
   btn.disabled = true;
   try {
     if (editingSchedule) {
+      payload.version = editingScheduleVersion;
       await api(`/schedules/${editingSchedule}`, { method: "PATCH", body: JSON.stringify(payload) });
     } else {
       await api("/schedules", { method: "POST", body: JSON.stringify(payload) });
@@ -2827,7 +2830,7 @@ $("scheduleRows").addEventListener("change", async (e) => {
   try {
     await api(`/schedules/${toggle.dataset.schToggle}`, {
       method: "PATCH",
-      body: JSON.stringify({ enabled: toggle.checked }),
+      body: JSON.stringify({ enabled: toggle.checked, version: Number(toggle.dataset.version) }),
     });
     await loadSchedules();
   } catch (err) {
@@ -2844,8 +2847,8 @@ $("scheduleRows").addEventListener("click", async (e) => {
     run.disabled = true;
     run.textContent = "执行中…";
     try {
-      const result = await api(`/schedules/${run.dataset.schRun}/run`, { method: "POST" });
-      toast(`成功 ${result.ok}${result.failed ? `，失败 ${result.failed}` : ""}${result.skipped ? `，跳过 ${result.skipped}` : ""}`, result.failed > 0);
+      const result = await api(`/schedules/${run.dataset.schRun}/run?version=${run.dataset.version}`, { method: "POST" });
+      toast(result.reason === "profile_busy" ? result.summary : `成功 ${result.ok}${result.failed ? `，失败 ${result.failed}` : ""}${result.skipped ? `，跳过 ${result.skipped}` : ""}`, result.failed > 0);
     } catch (err) {
       toast(err.message, true);
     }
@@ -2867,7 +2870,7 @@ $("scheduleRows").addEventListener("click", async (e) => {
     });
     if (!ok) return;
     try {
-      await api(`/schedules/${schedule.id}`, { method: "DELETE" });
+      await api(`/schedules/${schedule.id}?version=${schedule.version}`, { method: "DELETE" });
       toast("已删除");
       await loadSchedules();
     } catch (err) { toast(err.message, true); }

@@ -62,6 +62,7 @@ class ScheduleCreate(BaseModel):
 
 
 class ScheduleUpdate(BaseModel):
+    version: int | None = None
     name: str | None = None
     action: str | None = None
     mode: str | None = None

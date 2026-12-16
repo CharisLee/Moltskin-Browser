@@ -129,6 +129,7 @@ class PublishResult:
     published: bool = False
     steps: list[str] = field(default_factory=list)
     warning: str = ""
+    submitted: bool = False
 
     @property
     def summary(self) -> str:
@@ -195,7 +196,8 @@ def _check_login_required(profile_dir: Path) -> bool:
 
 def _detect_post_publish_blocker(profile_dir: Path) -> tuple[bool, str]:
     """Inspect the live DOM right after clicking Publish for CAPTCHA or explicit error banners."""
-    info = _eval_js(
+    # Losing the tab or the CDP reply after the click is an unknown outcome.
+    raw = cdp.evaluate(
         profile_dir,
         """(() => {
           const captchaEl = document.querySelector(
@@ -219,6 +221,7 @@ def _detect_post_publish_blocker(profile_dir: Path) -> tuple[bool, str]:
           return null;
         })()""",
     )
+    info = _unwrap_cdp_eval(raw)
     if isinstance(info, dict) and info.get("msg"):
         return bool(info.get("captcha")), str(info["msg"])
     return False, ""
@@ -275,6 +278,7 @@ def _click_first(
     *,
     timeout: float = 4.0,
     require_enabled: bool = True,
+    final_action: bool = False,
 ) -> bool:
     """Click the first enabled CSS selector (waiting for upload/transcode enablement), else visible text match."""
     deadline = time.time() + max(0.5, timeout)
@@ -287,7 +291,13 @@ def _click_first(
             try:
                 cdp.click(profile_dir, selector=sel, humanize_input=True)
                 return True
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                # A lost acknowledgement may follow a successful click. Only
+                # known pre-click failures allow a different final button.
+                if final_action and not (
+                    isinstance(exc, cdp.CDPError) and exc.code in {"ELEMENT_NOT_FOUND", "ELEMENT_HIDDEN"}
+                ):
+                    raise
                 continue
         if texts:
             texts_json = json.dumps([t.lower() for t in texts])
@@ -317,13 +327,23 @@ def _click_first(
                       return false;
                     }})()""",
                 )
-                clicked = bool(_unwrap_cdp_eval(raw))
+                clicked = _unwrap_cdp_eval(raw)
+                if final_action and type(clicked) is not bool:
+                    raise RuntimeError("无法确认发布按钮是否已点击")
             except Exception:  # noqa: BLE001
+                if final_action:
+                    raise
                 return False
             if clicked:
                 return True
         time.sleep(0.4)
     return False
+
+
+def _submit_once(
+    profile_dir: Path, selectors: tuple[str, ...], texts: tuple[str, ...], *, timeout: float,
+) -> bool:
+    return _click_first(profile_dir, selectors, texts, timeout=timeout, final_action=True)
 
 
 def _fill_first(
@@ -453,6 +473,7 @@ def publish_to_platform(
         _publish_generic(pdir, result, title=title, body=body, files=files, auto=auto)
 
     if auto and result.published:
+        result.submitted = True
         time.sleep(1.0)
         is_cap, err_msg = _detect_post_publish_blocker(pdir)
         if is_cap:
@@ -479,7 +500,7 @@ def _publish_x(pdir: Path, res: PublishResult, *, title: str, body: str, files: 
         )
     if auto and (res.body_filled or res.uploaded_count):
         time.sleep(0.8)
-        res.published = _click_first(
+        res.published = _submit_once(
             pdir,
             ("[data-testid='tweetButton']", "[data-testid='tweetButtonInline']"),
             ("post", "发帖", "发布"),
@@ -504,7 +525,7 @@ def _publish_tiktok(pdir: Path, res: PublishResult, *, title: str, body: str, fi
     if auto and (res.uploaded_count or res.body_filled):
         time.sleep(1.5)
         wait_pub = 50.0 if _has_video(files) else 15.0
-        res.published = _click_first(
+        res.published = _submit_once(
             pdir,
             ("button[data-e2e='post_video_button']", "button[data-e2e='post-btn']"),
             ("post", "发布"),
@@ -542,7 +563,7 @@ def _publish_youtube(pdir: Path, res: PublishResult, *, title: str, body: str, f
                 time.sleep(0.7)
         _click_first(pdir, ("tp-yt-paper-radio-button[name='PUBLIC']",), ("public", "公开"), timeout=3.0)
         time.sleep(0.6)
-        res.published = _click_first(pdir, ("#done-button",), ("publish", "发布", "保存"), timeout=35.0 if _has_video(files) else 10.0)
+        res.published = _submit_once(pdir, ("#done-button",), ("publish", "发布", "保存"), timeout=35.0 if _has_video(files) else 10.0)
 
 
 def _publish_instagram(pdir: Path, res: PublishResult, *, title: str, body: str, files: list[str], auto: bool) -> None:
@@ -565,7 +586,7 @@ def _publish_instagram(pdir: Path, res: PublishResult, *, title: str, body: str,
         )
     if auto and (res.uploaded_count or res.body_filled):
         time.sleep(0.8)
-        res.published = _click_first(pdir, (), ("share", "分享", "发布"), timeout=6.0)
+        res.published = _submit_once(pdir, (), ("share", "分享", "发布"), timeout=6.0)
 
 
 def _publish_xiaohongshu(pdir: Path, res: PublishResult, *, title: str, body: str, files: list[str], auto: bool) -> None:
@@ -593,7 +614,7 @@ def _publish_xiaohongshu(pdir: Path, res: PublishResult, *, title: str, body: st
         )
     if auto and (res.uploaded_count or res.title_filled or res.body_filled):
         time.sleep(1.0)
-        res.published = _click_first(pdir, ("button.publishBtn", ".publishBtn"), ("发布", "发布笔记"), timeout=45.0 if _has_video(files) else 15.0)
+        res.published = _submit_once(pdir, ("button.publishBtn", ".publishBtn"), ("发布", "发布笔记"), timeout=45.0 if _has_video(files) else 15.0)
 
 
 def _publish_douyin(pdir: Path, res: PublishResult, *, title: str, body: str, files: list[str], auto: bool) -> None:
@@ -621,7 +642,7 @@ def _publish_douyin(pdir: Path, res: PublishResult, *, title: str, body: str, fi
         )
     if auto and (res.uploaded_count or res.body_filled):
         time.sleep(1.2)
-        res.published = _click_first(
+        res.published = _submit_once(
             pdir,
             ("button[class*='publish']", "button[data-e2e='publish-btn']", "button[type='submit']"),
             ("发布", "立即发布"),
@@ -639,7 +660,7 @@ def _publish_bilibili(pdir: Path, res: PublishResult, *, title: str, body: str, 
         res.body_filled = _fill_first(pdir, (".ql-editor", "textarea[placeholder*='简介']", "textarea"), b, max_len=2000, timeout=5.0)
     if auto and res.uploaded_count:
         time.sleep(1.2)
-        res.published = _click_first(pdir, (".submit-add",), ("立即投稿", "投稿"), timeout=50.0 if _has_video(files) else 20.0)
+        res.published = _submit_once(pdir, (".submit-add",), ("立即投稿", "投稿"), timeout=50.0 if _has_video(files) else 20.0)
 
 
 def _publish_threads(pdir: Path, res: PublishResult, *, title: str, body: str, files: list[str], auto: bool) -> None:
@@ -652,7 +673,7 @@ def _publish_threads(pdir: Path, res: PublishResult, *, title: str, body: str, f
         res.body_filled = _fill_first(pdir, ("div[role='textbox'][contenteditable='true']", "[contenteditable='true']"), caption, max_len=500, timeout=6.0)
     if auto and (res.body_filled or res.uploaded_count):
         time.sleep(0.8)
-        res.published = _click_first(pdir, (), ("post", "发布"), timeout=6.0)
+        res.published = _submit_once(pdir, (), ("post", "发布"), timeout=6.0)
 
 
 def _publish_reddit(pdir: Path, res: PublishResult, *, title: str, body: str, files: list[str], auto: bool) -> None:
@@ -666,7 +687,7 @@ def _publish_reddit(pdir: Path, res: PublishResult, *, title: str, body: str, fi
         res.body_filled = _fill_first(pdir, ("div[role='textbox'][contenteditable='true']", "textarea[name='body']", "textarea"), b, max_len=4000, timeout=4.0)
     if auto and (res.title_filled or res.body_filled or res.uploaded_count):
         time.sleep(0.8)
-        res.published = _click_first(pdir, ("button[type='submit']", "#submit-post-button"), ("post",), timeout=6.0)
+        res.published = _submit_once(pdir, ("button[type='submit']", "#submit-post-button"), ("post",), timeout=6.0)
 
 
 def _publish_linkedin(pdir: Path, res: PublishResult, *, title: str, body: str, files: list[str], auto: bool) -> None:
@@ -679,7 +700,7 @@ def _publish_linkedin(pdir: Path, res: PublishResult, *, title: str, body: str, 
         res.body_filled = _fill_first(pdir, (".ql-editor[contenteditable='true']", "div[role='textbox']"), caption, max_len=3000, timeout=6.0)
     if auto and (res.body_filled or res.uploaded_count):
         time.sleep(0.8)
-        res.published = _click_first(pdir, ("button.share-actions__primary-action",), ("post", "发布"), timeout=6.0)
+        res.published = _submit_once(pdir, ("button.share-actions__primary-action",), ("post", "发布"), timeout=6.0)
 
 
 def _publish_facebook(pdir: Path, res: PublishResult, *, title: str, body: str, files: list[str], auto: bool) -> None:
@@ -690,7 +711,7 @@ def _publish_facebook(pdir: Path, res: PublishResult, *, title: str, body: str, 
         res.body_filled = _fill_first(pdir, ("div[role='textbox'][contenteditable='true']", "[contenteditable='true']"), caption, max_len=4000, timeout=6.0)
     if auto and (res.body_filled or res.uploaded_count):
         time.sleep(0.8)
-        res.published = _click_first(pdir, (), ("publish", "post", "发布"), timeout=6.0)
+        res.published = _submit_once(pdir, (), ("publish", "post", "发布"), timeout=6.0)
 
 
 def _publish_pinterest(pdir: Path, res: PublishResult, *, title: str, body: str, files: list[str], auto: bool) -> None:
@@ -703,7 +724,7 @@ def _publish_pinterest(pdir: Path, res: PublishResult, *, title: str, body: str,
         res.body_filled = _fill_first(pdir, (".public-DraftEditor-content", "[contenteditable='true']", "textarea"), b, max_len=500, timeout=5.0)
     if auto and (res.uploaded_count or res.title_filled or res.body_filled):
         time.sleep(0.8)
-        res.published = _click_first(pdir, ("button[data-test-id='storyboard-creation-nav-done']",), ("publish", "发布"), timeout=6.0)
+        res.published = _submit_once(pdir, ("button[data-test-id='storyboard-creation-nav-done']",), ("publish", "发布"), timeout=6.0)
 
 
 def _publish_generic(pdir: Path, res: PublishResult, *, title: str, body: str, files: list[str], auto: bool) -> None:
@@ -713,4 +734,4 @@ def _publish_generic(pdir: Path, res: PublishResult, *, title: str, body: str, f
     if caption:
         res.body_filled = _fill_first(pdir, ("[contenteditable='true']", "textarea", "[role='textbox']"), caption, max_len=4000)
     if auto and (res.body_filled or res.uploaded_count):
-        res.published = _click_first(pdir, (), ("publish", "post", "发布", "立即发布"), timeout=4.0)
+        res.published = _submit_once(pdir, (), ("publish", "post", "发布", "立即发布"), timeout=4.0)

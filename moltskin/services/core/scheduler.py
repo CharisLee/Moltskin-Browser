@@ -22,13 +22,17 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 import hashlib
 import json
+import logging
+import os
 import threading
 import time
 from typing import Any
 
 import httpx
 
-from . import bookmarks_warmup, cdp, config, db, launcher, memory_governor
+from . import bookmarks_warmup, cdp, config, db, launcher, memory_governor, task_state
+
+_log = logging.getLogger(__name__)
 
 CHECK_INTERVAL = 20  # 秒
 GRACE_MINUTES = 10  # 服务重启后，错过不久的任务仍然补跑
@@ -202,7 +206,7 @@ def _due_interval(schedule: dict[str, Any]) -> bool:
         return False
     if minutes <= 0:
         return False
-    last = schedule.get("last_run_at")
+    last = schedule.get("last_run_at") or schedule.get("created_at")
     if not last:
         return False
     try:
@@ -253,64 +257,27 @@ def resolve_profiles(schedule: dict[str, Any]) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
-def _apply_post_action(pid: str, post_action: str, launched_temp: bool, orig_headless: int) -> None:
-    try:
-        if post_action == "hibernate":
-            memory_governor.hibernate_profile(pid, reason="schedule_post_hibernate", force=True)
-        elif post_action == "stop" or (launched_temp and post_action != "keep"):
-            launcher.stop_profile(pid)
-    except Exception:  # noqa: BLE001
-        pass
-    finally:
-        if launched_temp and not orig_headless:
-            with db.session() as conn:
-                conn.execute("UPDATE profiles SET headless=0 WHERE id=?", (pid,))
+def _apply_post_action(lease: memory_governor.WindowLease, post_action: str, launched_temp: bool) -> None:
+    if not launched_temp:
+        return
+    if post_action == "hibernate":
+        lease.hibernate_after = "schedule_post_hibernate"
+    elif post_action != "keep":
+        launcher.stop_profile(lease.profile_id)
 
 
 def _warmup_scheduled_profile(profile: dict[str, Any], urls: list[str]) -> None:
     pid = profile["id"]
-    was_running = profile.get("status") == "running"
-    orig_headless = int(profile.get("headless") or 0)
-    launched_temp = False
-    try:
-        if not was_running:
-            if not orig_headless:
-                with db.session() as conn:
-                    conn.execute("UPDATE profiles SET headless=1 WHERE id=?", (pid,))
-            launcher.launch(pid, background=True)
-            launched_temp = True
-        with db.session() as conn:
-            row = conn.execute("SELECT user_data_dir FROM profiles WHERE id=?", (pid,)).fetchone()
-        raw_dir = row["user_data_dir"] if row else profile.get("user_data_dir")
-        directory = config.stored_profile_directory(pid, raw_dir)
-        report = bookmarks_warmup.run_cookie_robot_on_directory(
-            directory,
-            urls,
-            dwell_seconds=1.8,
-            scroll_rounds=2,
-        )
-    finally:
-        if launched_temp:
-            try:
-                launcher.stop_profile(pid)
-            except Exception:  # noqa: BLE001
-                pass
-            if not orig_headless:
-                with db.session() as conn:
-                    conn.execute("UPDATE profiles SET headless=0 WHERE id=?", (pid,))
-    warmed_at = db.now()
-    with db.session() as conn:
-        conn.execute(
-            "UPDATE profiles SET cookie_robot_warmed_at=?, updated_at=? WHERE id=?",
-            (warmed_at, warmed_at, pid),
-        )
-    db.log("profile.warmup", pid, {"visited": report["visited_total"], "ok": report["succeeded"], "source": "schedule"})
+    directory = (config.stored_profile_directory(pid, profile["user_data_dir"])
+                 if profile.get("status") == "running" else None)
+    bookmarks_warmup.warmup_window(pid, urls, directory=directory, dwell_seconds=1.8, scroll_rounds=2, source="schedule")
 
 
 def _run_custom_flow_on_profile(
     profile: dict[str, Any],
     cfg: dict[str, Any],
     perms: dict[str, bool],
+    lease: memory_governor.WindowLease,
 ) -> str:
     if not perms["page_read"]:
         raise PermissionError("当前任务未开启「网页访问与内容读取」权限")
@@ -319,16 +286,12 @@ def _run_custom_flow_on_profile(
 
     pid = profile["id"]
     was_running = profile.get("status") == "running"
-    orig_headless = int(profile.get("headless") or 0)
     launched_temp = False
 
     if not was_running:
         if not perms["window_lifecycle"]:
             raise PermissionError("窗口未打开，且任务未开启「窗口自动唤醒与回收」权限")
-        if cfg["headless_run"] and not orig_headless:
-            with db.session() as conn:
-                conn.execute("UPDATE profiles SET headless=1 WHERE id=?", (pid,))
-        launcher.launch(pid, background=True)
+        launcher.launch(pid, background=True, temporary_headless=cfg["headless_run"])
         launched_temp = True
         time.sleep(0.6)
 
@@ -357,10 +320,7 @@ def _run_custom_flow_on_profile(
             extracted = str(snap.get("title") or snap.get("text") or "")[:180]
     finally:
         if perms["window_lifecycle"]:
-            _apply_post_action(pid, cfg["post_action"], launched_temp, orig_headless)
-        elif launched_temp and not orig_headless:
-            with db.session() as conn:
-                conn.execute("UPDATE profiles SET headless=0 WHERE id=?", (pid,))
+            _apply_post_action(lease, cfg["post_action"], launched_temp)
     return extracted or f"已完成 {len(cfg['custom_urls'])} 个网址动作流"
 
 
@@ -369,6 +329,7 @@ def _run_ai_agent_on_profile(
     profile: dict[str, Any],
     cfg: dict[str, Any],
     perms: dict[str, bool],
+    lease: memory_governor.WindowLease,
 ) -> str:
     from . import agent as side_agent
 
@@ -378,16 +339,12 @@ def _run_ai_agent_on_profile(
 
     pid = profile["id"]
     was_running = profile.get("status") == "running"
-    orig_headless = int(profile.get("headless") or 0)
     launched_temp = False
 
     if not was_running:
         if not perms["window_lifecycle"]:
             raise PermissionError("窗口未打开，且任务未开启「窗口自动唤醒与回收」权限")
-        if cfg["headless_run"] and not orig_headless:
-            with db.session() as conn:
-                conn.execute("UPDATE profiles SET headless=1 WHERE id=?", (pid,))
-        launcher.launch(pid, background=True)
+        launcher.launch(pid, background=True, temporary_headless=cfg["headless_run"])
         launched_temp = True
         time.sleep(0.6)
 
@@ -398,7 +355,7 @@ def _run_ai_agent_on_profile(
     elif not perms["publish"]:
         perm_guard_note = "【定时任务权限约束：允许浏览与普通交互，高敏发布/提交动作需暂停待人工确认】\n"
 
-    sess_id = f"sch_{schedule['id']}_{int(time.time())}"
+    sess_id = f"sch_{schedule['id']}_{schedule['version']}_{pid}"
     last_err = ""
     reply_chunks: list[str] = []
     paused = False
@@ -428,10 +385,7 @@ def _run_ai_agent_on_profile(
     finally:
         # Keep window open if paused awaiting human publish approval
         if not paused and perms["window_lifecycle"]:
-            _apply_post_action(pid, cfg["post_action"], launched_temp, orig_headless)
-        elif launched_temp and not orig_headless and not paused:
-            with db.session() as conn:
-                conn.execute("UPDATE profiles SET headless=0 WHERE id=?", (pid,))
+            _apply_post_action(lease, cfg["post_action"], launched_temp)
 
     if paused:
         return "已暂停等待高敏操作人工审批（可在右侧 AI 中控查看）"
@@ -500,10 +454,10 @@ def _post_webhook_if_configured(schedule: dict[str, Any], cfg: dict[str, Any], r
         pass
 
 
-def run_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
+def _execute_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
     action = str(schedule["action"])
-    cfg = normalize_task_config(schedule.get("task_config"), action)
-    perms = normalize_permissions(schedule.get("permissions"), action)
+    cfg = schedule["task_config"]
+    perms = schedule["permissions"]
 
     if action == "proxy_check":
         result = _run_proxy_check_schedule(schedule)
@@ -517,7 +471,7 @@ def run_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
                 bookmarks_warmup.WARMUP_PRESETS.get(preset_key, bookmarks_warmup.WARMUP_PRESETS["social_global"])
             )
 
-        ok, failed, skipped = 0, 0, 0
+        ok, failed, skipped, busy = 0, 0, 0, 0
         errors: list[str] = []
         notes: list[str] = []
 
@@ -525,52 +479,66 @@ def run_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
             if idx > 0 and cfg["stagger_seconds"] > 0 and action in ("launch", "warmup", "social_warmup", "custom_flow", "ai_agent"):
                 time.sleep(min(cfg["stagger_seconds"], 30))
             try:
-                if action == "launch":
-                    if profile["status"] == "running":
-                        skipped += 1
-                        continue
-                    launcher.launch(profile["id"], background=True)
-                elif action == "stop":
-                    if profile["status"] != "running":
-                        skipped += 1
-                        continue
-                    launcher.stop_profile(profile["id"])
-                elif action == "hibernate":
-                    if profile["status"] != "running":
-                        skipped += 1
-                        continue
-                    memory_governor.hibernate_profile(profile["id"], reason="scheduled_hibernate", force=True)
-                elif action == "warmup":
-                    _warmup_scheduled_profile(profile, warmup_urls)
-                elif action == "social_warmup":
-                    from . import social_ops
-                    tpl_key = cfg["warmup_template_key"]
+                with memory_governor.WindowLease(profile["id"], f"schedule:{action}") as lease:
+                    # A preceding profile can take minutes. Refresh runtime state after acquiring the window.
                     with db.session() as conn:
-                        existing_plan = conn.execute(
-                            "SELECT id FROM social_warmup_plans WHERE profile_id = ?",
+                        fresh = conn.execute(
+                            "SELECT id, name, status, headless, pinned_resident, user_data_dir FROM profiles WHERE id=?",
                             (profile["id"],),
                         ).fetchone()
-                    if existing_plan is None:
-                        enr = social_ops.enroll_warmup_plan(
-                            {"profile_ids": [profile["id"]], "template_key": tpl_key or "tiktok_7d"}
-                        )
-                        plan_id = enr["plans"][0]["id"]
+                    if fresh is None:
+                        skipped += 1
+                        continue
+                    profile = dict(fresh)
+                    if action == "launch":
+                        if profile["status"] == "running":
+                            skipped += 1
+                            continue
+                        launcher.launch(profile["id"], background=True)
+                    elif action == "stop":
+                        if profile["status"] != "running":
+                            skipped += 1
+                            continue
+                        launcher.stop_profile(profile["id"])
+                    elif action == "hibernate":
+                        if profile["status"] != "running":
+                            skipped += 1
+                            continue
+                        memory_governor.hibernate_profile(profile["id"], reason="scheduled_hibernate", force=True)
+                    elif action == "warmup":
+                        _warmup_scheduled_profile(profile, warmup_urls)
+                    elif action == "social_warmup":
+                        from . import social_ops
+                        tpl_key = cfg["warmup_template_key"]
+                        with db.session() as conn:
+                            existing_plan = conn.execute(
+                                "SELECT id FROM social_warmup_plans WHERE profile_id = ?",
+                                (profile["id"],),
+                            ).fetchone()
+                        if existing_plan is None:
+                            enr = social_ops.enroll_warmup_plan(
+                                {"profile_ids": [profile["id"]], "template_key": tpl_key or "tiktok_7d"}
+                            )
+                            plan_id = enr["plans"][0]["id"]
+                        else:
+                            plan_id = str(existing_plan["id"])
+                        adv = social_ops.advance_warmup_day(plan_id, auto_launch_slice=True, window_lease=lease)
+                        notes.append(f"{profile['name']}: Day {adv['current_day']}/{adv['total_days']}")
+                    elif action == "custom_flow":
+                        note = _run_custom_flow_on_profile(profile, cfg, perms, lease)
+                        if note:
+                            notes.append(f"{profile['name']}: {note}")
+                    elif action == "ai_agent":
+                        note = _run_ai_agent_on_profile(schedule, profile, cfg, perms, lease)
+                        if note:
+                            notes.append(f"{profile['name']}: {note}")
                     else:
-                        plan_id = str(existing_plan["id"])
-                    adv = social_ops.advance_warmup_day(plan_id, auto_launch_slice=True)
-                    notes.append(f"{profile['name']}: Day {adv['current_day']}/{adv['total_days']}")
-                elif action == "custom_flow":
-                    note = _run_custom_flow_on_profile(profile, cfg, perms)
-                    if note:
-                        notes.append(f"{profile['name']}: {note}")
-                elif action == "ai_agent":
-                    note = _run_ai_agent_on_profile(schedule, profile, cfg, perms)
-                    if note:
-                        notes.append(f"{profile['name']}: {note}")
-                else:
-                    skipped += 1
-                    continue
-                ok += 1
+                        skipped += 1
+                        continue
+                    ok += 1
+            except memory_governor.ProfileBusy:
+                skipped += 1
+                busy += 1
             except Exception as exc:  # noqa: BLE001
                 failed += 1
                 errors.append(f"{profile['name']}: {exc}"[:160])
@@ -583,39 +551,94 @@ def run_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
             "summary": notes[0] if notes else "",
         }
 
-    is_once = str(schedule.get("mode") or "daily") == "once"
+        if busy:
+            result["busy"] = busy
+            result["summary"] = f"{busy} 个窗口被其他任务占用，已跳过"
+            if busy == len(profiles):
+                result["reason"] = "profile_busy"
+    return result
+
+
+def load_schedule(row: Any) -> dict[str, Any]:
+    schedule = dict(row)
+    for field in ("weekdays", "target_ids"):
+        schedule[field] = json.loads(schedule.get(field) or "[]")
+    schedule["task_config"] = normalize_task_config(schedule.get("task_config"), schedule["action"])
+    schedule["permissions"] = normalize_permissions(schedule.get("permissions"), schedule["action"])
+    return schedule
+
+
+def _claim_schedule(candidate: dict[str, Any], scheduled_only: bool) -> dict[str, Any]:
+    """Read, verify and claim one revision before any browser or network action."""
+    with db.session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT * FROM schedules WHERE id=?", (candidate["id"],)).fetchone()
+        if row is None or row["version"] != candidate["version"]:
+            raise task_state.TaskConflict("定时任务已变更或删除，请刷新后重试")
+        if row["run_owner"]:
+            raise task_state.TaskConflict("定时任务正在执行中")
+        schedule = load_schedule(row)
+        if scheduled_only and not _due(schedule):
+            raise task_state.TaskConflict("定时任务已暂停或未到执行时间")
+        claimed = conn.execute(
+            "UPDATE schedules SET run_owner=?, version=version+1 "
+            "WHERE id=? AND version=? AND run_owner=0",
+            (os.getpid(), schedule["id"], schedule["version"]),
+        )
+        if claimed.rowcount != 1:
+            raise task_state.TaskConflict("定时任务领取失败")
+        schedule["version"] += 1
+    return schedule
+
+
+def _finish_schedule(schedule: dict[str, Any], result: dict[str, Any], *, interrupted: bool = False) -> None:
+    # An entirely busy wave must not consume a once-only schedule. Never repeat a partially executed wave.
+    consumed = result.get("reason") != "profile_busy"
+    disable = interrupted or (consumed and schedule["mode"] == "once")
     ts = db.now()
     with db.session() as conn:
-        if is_once:
-            conn.execute(
-                "UPDATE schedules SET last_run_at=?, last_result=?, enabled=0, updated_at=? WHERE id=?",
-                (ts, json.dumps(result, ensure_ascii=False), ts, schedule["id"]),
-            )
-        else:
-            conn.execute(
-                "UPDATE schedules SET last_run_at=?, last_result=?, updated_at=? WHERE id=?",
-                (ts, json.dumps(result, ensure_ascii=False), ts, schedule["id"]),
-            )
-    db.log("schedule.run", schedule["id"], {"action": action, **result})
-    _post_webhook_if_configured(schedule, cfg, result)
+        updated = conn.execute(
+            "UPDATE schedules SET last_run_at=COALESCE(?,last_run_at), last_result=?, "
+            "enabled=CASE WHEN ? THEN 0 ELSE enabled END, updated_at=?, run_owner=0, version=version+1 "
+            "WHERE id=? AND version=? AND run_owner=?",
+            (ts if consumed else None, json.dumps(result, ensure_ascii=False), disable, ts,
+             schedule["id"], schedule["version"], os.getpid()),
+        )
+        if updated.rowcount != 1:
+            raise task_state.TaskConflict("定时任务结果写入失败，请核对后再运行")
+
+
+def run_schedule(schedule: dict[str, Any], *, scheduled_only: bool = False) -> dict[str, Any]:
+    schedule = _claim_schedule(schedule, scheduled_only)
+    try:
+        result = _execute_schedule(schedule)
+        _finish_schedule(schedule, result)
+    except Exception:
+        # Some actions may already have taken effect. Pause rather than re-running them.
+        _finish_schedule(schedule, {"ok": 0, "failed": 1, "summary": "执行中断，请核对后再启用"}, interrupted=True)
+        raise
+    try:
+        db.log("schedule.run", schedule["id"], {"action": schedule["action"], **result})
+        if result.get("reason") != "profile_busy":
+            _post_webhook_if_configured(schedule, schedule["task_config"], result)
+    except Exception:
+        _log.exception("Failed to report the result of schedule %s", schedule["id"])
     return result
 
 
 def _tick() -> None:
     with db.session() as conn:
-        rows = conn.execute("SELECT * FROM schedules WHERE enabled=1").fetchall()
+        rows = conn.execute("SELECT * FROM schedules WHERE enabled=1 AND run_owner=0 ORDER BY rowid").fetchall()
     for row in rows:
-        schedule = dict(row)
-        schedule["weekdays"] = json.loads(schedule.get("weekdays") or "[]")
-        schedule["target_ids"] = json.loads(schedule.get("target_ids") or "[]")
-        schedule["task_config"] = normalize_task_config(schedule.get("task_config"), schedule["action"])
-        schedule["permissions"] = normalize_permissions(schedule.get("permissions"), schedule["action"])
-        if not _due(schedule):
-            continue
         try:
-            run_schedule(schedule)
+            schedule = load_schedule(row)
+            if _due(schedule):
+                run_schedule(schedule, scheduled_only=True)
+        except task_state.TaskConflict:
+            # Another run, pause, edit or deletion won after this tick read the queue.
+            continue
         except Exception as exc:  # noqa: BLE001
-            db.log("schedule.error", schedule["id"], {"error": str(exc)[:300]})
+            db.log("schedule.error", row["id"], {"error": str(exc)[:300]})
 
 
 def loop(stop_event: threading.Event) -> None:
@@ -650,11 +673,13 @@ def next_run(schedule: dict[str, Any]) -> str | None:
         minutes = int(schedule.get("interval_minutes") or 0)
         if minutes <= 0:
             return None
-        last = schedule.get("last_run_at")
+        last = schedule.get("last_run_at") or schedule.get("created_at")
         base = now
         if last:
             try:
                 base = datetime.fromisoformat(last)
+                if base.tzinfo is None:
+                    base = base.replace(tzinfo=now.tzinfo)
             except ValueError:
                 base = now
         candidate = base + timedelta(minutes=minutes)

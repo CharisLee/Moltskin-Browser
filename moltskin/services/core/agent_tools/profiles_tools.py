@@ -664,9 +664,7 @@ def _tool_warmup_profile(args: dict[str, Any]) -> dict[str, Any]:
     pdir = _hook("_running_profile_dir", _running_profile_dir)(pid)
     live_view.live_manager.ensure_passive_ready(pid, pdir, wait_client_ms=120)
     rep = bookmarks_warmup.run_cookie_robot_on_directory(pdir, urls, dwell_seconds=1.2, scroll_rounds=1)
-    ts = db.now()
-    with db.session() as conn:
-        conn.execute("UPDATE profiles SET cookie_robot_warmed_at=?, updated_at=? WHERE id=?", (ts, ts, pid))
+    bookmarks_warmup.record_successful_warmup(pid, rep)
     snap = _hook("_capture_preview_jpeg", _capture_preview_jpeg)(pid)
     _hook("upsert_window_memory", upsert_window_memory)(pid, append_recent=f"执行 Cookie Robot 养号 ({preset})")
     prof_pub = _strip_dir(_hook("_profile_brief", _profile_brief)(pid))

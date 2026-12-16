@@ -14,7 +14,7 @@ import sys
 import time
 from typing import Any
 
-from .. import cdp, config, db, memory_governor, social_publishers, webhooks
+from .. import cdp, config, db, memory_governor, social_publishers, task_state, webhooks
 
 
 from .common import PLATFORM_STUDIO_URLS
@@ -293,6 +293,7 @@ def focus_task_window(task_id: str) -> dict[str, Any]:
 
 def list_social_notifications(limit: int = 50) -> dict[str, Any]:
     """Return all cross-month tasks needing human attention (failed / CAPTCHA / login / draft / paused) plus notification history."""
+    task_state.recover_interrupted(markers_only=True)
     cap = max(5, min(int(limit or 50), 200))
     with db.session() as conn:
         att_rows = conn.execute(

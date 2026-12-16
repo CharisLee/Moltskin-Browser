@@ -32,6 +32,7 @@ from . import (
     scheduler,
     secret_store,
     selftest,
+    task_state,
     updater,
     workspace_defaults,
 )
@@ -151,6 +152,7 @@ def proxy_health_loop(stop_event: Event) -> None:
 async def lifespan(app: FastAPI):
     config.ensure_dirs()
     db.init_db()
+    task_state.recover_interrupted()
     if os.environ.get("MOLTSKIN_SEED_DEFAULTS") == "1":
         workspace_defaults.ensure_default_workspace()
     get_token()
@@ -309,6 +311,11 @@ async def http_exception_handler(request: Request, exc: HTTPException):
     else:
         error = {"code": "HTTP_ERROR", "message": str(detail)}
     return JSONResponse(status_code=exc.status_code, content={"error": error})
+
+
+@app.exception_handler(task_state.TaskConflict)
+async def task_conflict_handler(request: Request, exc: task_state.TaskConflict):
+    return JSONResponse(status_code=409, content={"error": {"code": "TASK_CONFLICT", "message": str(exc)}})
 
 
 @app.exception_handler(memory_governor.ProfileBusy)
