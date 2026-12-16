@@ -1195,7 +1195,7 @@ svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none;
         stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
            overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 44%, transparent); outline-offset: 2px; }
 
 .skip-content { position: fixed; inset: 8px auto auto 8px; z-index: 100; padding: 8px 14px;
   border-radius: 5px; transform: translateY(-160%); background: #fff; color: var(--accent-strong); }
