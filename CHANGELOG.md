@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.0.12 — 2026-12-16
+
+### Security, Data-Safety, Cookie Quarantine, Scale & Vault CSV Batch Import (`Issues #37–#42`)
+
+> **Community Thanks**: Warm thanks again to **[@jayck88](https://github.com/jayck88)** for continued source audits and real-world 567-profile macOS ARM64 migration testing covering **Issues #37–#42**.
+
+- **Extension Delete Path Traversal & Symlink Guard (Issue #39)**:
+  - Added strict allowlist `validate_ext_id()` (`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`, rejecting `.`, `..`, `..` substrings, `/`, `\`, and `\x00`) and realpath containment + symlink rejection in `extensions.addon_dir()` and `extensions.remove()`; `paths_for()` safely skips invalid/symlinked IDs.
+  - Enforced `_require_safe_ext_id()` across `PATCH /api/v1/extensions/{ext_id}`, `DELETE /api/v1/extensions/{ext_id}`, and `PUT /api/v1/extensions/{ext_id}/profiles`, returning `422 INVALID_EXTENSION_ID` on invalid or symlinked targets.
+- **0-Byte SQLite DB Fail-Closed Protection (Issue #40)**:
+  - Added `allow_empty` to `db.check_db_integrity()` and `_has_prior_data_evidence()` (checking sibling pre-migrate backups and non-empty, non-hidden `profiles/` subdirectories).
+  - `_backup_db_before_migration()` now raises `DatabaseCorruptionError` listing verified healthy backups when a 0-byte DB coexists with prior-data evidence (never overwriting backups), while fresh empty installs still initialize cleanly.
+  - Updated `db_health_status()`, `list_pre_migrate_backups(verify=True)`, and `backup.py` staged + post-commit restore checks to pass `allow_empty=False` so 0-byte backups and restores are rejected as unhealthy.
+- **Pending-Cookie Quarantine, Metadata & Recovery UI (Issue #37)**:
+  - Added non-secret failure metadata (`moltskin-pending-cookie-errors.json`, storing `domain`, `path`, `name`, `reason`, `attempts`, `updated_at` — never `value`) and Fernet-encrypted `moltskin-quarantined-cookies.enc`, keeping the `#31`/`#32` snapshot guard active until stuck entries are retried, quarantined, or removed.
+  - Extended `GET /api/v1/profiles/{profile_id}/cookies` with `pending_count`, `snapshot_blocked`, and `quarantined_count`, and added redacted management endpoints: `GET`/`DELETE .../cookies/pending` (clearing corrupt unreadable pending files when called without keys), `POST .../cookies/pending/quarantine`, `POST .../cookies/pending/retry`, and `DELETE .../cookies/quarantined`.
+  - Added launch `cookie_warnings` error toasts and the `#cookiePendingBox` management panel in profile details (retry while running, quarantine & restore snapshots, delete single, clear pending, clear quarantine).
+- **Table-Import Cookie Failure Backfill (Issue #38)**:
+  - Cookie write failures after DB commit now include `profile_id` and `code: "COOKIE_WRITE_FAILED"` in `failed` / `cookie_failed_rows`, return `cookie_failed_count`, and log `profile.table_import_cookie_failed`.
+  - Re-importing matching `external_id` rows automatically backfills missing cookies when previously flagged as failed (or explicitly when `backfill_missing_cookies=true`), guarded so only stopped profiles with no stored cookies are backfilled; added the Step 3 **一键补写失败 Cookie** button and stat card.
+- **Batch Operations Beyond 500 Profiles (Issue #41)**:
+  - Raised `POST /api/v1/profiles/batch` limits to `5,000` for `move`, `module`, `tag`, `trash`, and `delete` while keeping synchronous `launch` and `stop` capped at `500`.
+  - Chunked SQL `IN (?)` queries to `400` IDs in `jobs.py` (`batch-async`) and `table_import.py` (`export_profiles_table`, preserving `created_at DESC, id ASC` order), and added `window.postProfilesBatch(..., chunkSize = 200)` across batch actions and proxy assignment.
+- **Vault Strict Site Matching & Password CSV Batch Import (Issue #42)**:
+  - Stopped promoting `site_url`- or `platform`-scoped vault items into `default_creds`; added `resolve_profile_site_credentials()` and `match_site_credential()` (exact origin > exact host > `www.` alias > subdomain under non-public-suffix host; blocks lookalike domains, bare second-level public suffixes such as `co.uk`, and `https` → `http` downgrade).
+  - Enforced `allowed_hosts` on `autofill_item()`, returned `422 NO_MATCHING_SITE_CREDENTIAL` from `POST /api/v1/profiles/{id}/autofill` on unrelated active URLs when `platform` is omitted, and updated `tests/test_social_media_suite.py` to assert the guard before invoking explicit `platform="x"` autofill.
+  - Extended `POST /api/v1/vault/import-csv` with `user_id`/`external_id`/`acc_id`/`profile_id`/`env_id` (and Chinese) header aliases, `dry_run` preview (with `by_profile`, `unmatched_rows`, `ambiguous_rows`), strict `external_id` matching (exact `profiles.id` fallback), unmatched/ambiguous skip, token ACL filtering, `(profile_id, origin, username)` upsert, 5 MB / 20,000-row caps, zero plaintext passwords in logs/responses, backward-compatible 4-key single-profile responses, and a frontend `dry_run=1` confirmation dialog when uploading with no profile filter selected.
+  - *Scope note*: Direct copying or external rewriting of Chromium `Login Data` is intentionally not implemented because Chromium provides no `PasswordStore` write CDP API and OS-level encryption (macOS Keychain / Windows DPAPI & ABE `v20`) makes external SQLite writes unsafe.
+- **i18n Completeness & Regression Tests**:
+  - Synced 60 missing open-source translation keys across all 19 `web/i18n/*.json` packs and added `tests/test_issues_37_to_42.py`.
+
 ## 1.0.11 — 2026-12-15
 
 ### One-Step Batch Local Directory Import, Cross-Browser Migration Safety, Extension/Password Discovery & AI Automation Aura (`Issues #35–#36`)
