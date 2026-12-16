@@ -20,12 +20,12 @@
   const FONT_STORAGE_KEY = "moltskin_ui_font";
   const FONTSIZE_STORAGE_KEY = "moltskin_ui_font_size";
   const MODES = new Set(["light", "dark"]);
-  const ACCENTS = new Set(["blue", "emerald", "violet", "amber", "rose", "slate"]);
+  const ACCENTS = new Set(["pine", "blue", "emerald", "violet", "amber", "rose", "slate"]);
   const FONTS = new Set(["sans", "system", "serif", "mono"]);
   const FONTSIZES = new Set(["sm", "md", "lg"]);
 
   let currentMode = "light";
-  let currentAccent = "blue";
+  let currentAccent = "pine";
   let currentFont = "sans";
   let currentFontSize = "md";
   try {
@@ -57,7 +57,7 @@
     } else {
       document.documentElement.removeAttribute("data-mode");
     }
-    if (currentAccent === "blue") {
+    if (currentAccent === "pine") {
       document.documentElement.removeAttribute("data-accent");
     } else {
       document.documentElement.setAttribute("data-accent", currentAccent);

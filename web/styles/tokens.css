@@ -42,11 +42,14 @@
   --text: #0f172a;
   --muted: #475569;
   --dim: #64748b;
-  --accent: #2563eb;
-  --accent-border: #bfdbfe;
-  --accent-hover: #dbeafe;
-  --accent-strong: #1d4ed8;
-  --accent-soft: #eff6ff;
+  --accent: #176251;
+  --accent-border: #b5d6cc;
+  --accent-hover: #d8ece6;
+  --accent-strong: #114b3e;
+  --accent-soft: #eef7f4;
+  --nav-accent: var(--accent);
+  --nav-accent-fg: var(--accent-strong);
+  --nav-accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
   --ok: #15803d;
   --err: #dc2626;
   --warn: #b45309;
@@ -63,6 +66,13 @@
 }
 
 /* Color Mode (Light / Dark) + Accent + UI Font */
+:root[data-accent="blue"] {
+  --accent: #2563eb;
+  --accent-border: #bfdbfe;
+  --accent-hover: #dbeafe;
+  --accent-strong: #1d4ed8;
+  --accent-soft: #eff6ff;
+}
 :root[data-accent="emerald"] {
   --accent: #059669;
   --accent-border: #a7f3d0;
@@ -109,17 +119,23 @@
   --text: #e8eef7;
   --muted: #9aa8bc;
   --dim: #7c8ca3;
-  --accent: #3b82f6;
-  --accent-border: #1e3a5f;
-  --accent-hover: #1d3252;
-  --accent-strong: #60a5fa;
-  --accent-soft: #17253a;
+  --accent: #1f836c;
+  --accent-border: #194d41;
+  --accent-hover: #14332c;
+  --accent-strong: #34c7a4;
+  --accent-soft: #0e241f;
+  --nav-accent: var(--accent-strong);
+  --nav-accent-fg: var(--accent-strong);
+  --nav-accent-soft: color-mix(in srgb, var(--accent) 18%, transparent);
   --ok: #22c55e;
   --err: #f87171;
   --warn: #fbbf24;
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 28%);
   --shadow-md: 0 8px 24px rgb(0 0 0 / 38%);
   --shadow-lg: 0 24px 64px rgb(0 0 0 / 55%);
+}
+:root[data-mode="dark"][data-accent="blue"] {
+  --accent: #3b82f6; --accent-strong: #60a5fa; --accent-border: #1e3a5f; --accent-soft: #17253a; --accent-hover: #1d3252;
 }
 :root[data-mode="dark"][data-accent="emerald"] {
   --accent: #10b981; --accent-strong: #34d399; --accent-border: #065f46; --accent-soft: #0c2620; --accent-hover: #11352c;
@@ -136,13 +152,29 @@
 :root[data-mode="dark"][data-accent="slate"] {
   --accent: #94a3b8; --accent-strong: #cbd5e1; --accent-border: #334155; --accent-soft: #1e293b; --accent-hover: #293548;
 }
-:root[data-mode="dark"] .side { background: #131922; border-right-color: var(--border); }
-:root[data-mode="dark"] .nav-item { color: var(--muted); }
-:root[data-mode="dark"] .nav-item:hover { background: rgb(255 255 255 / 6%); color: var(--text); }
-:root[data-mode="dark"] .nav-item.active { background: var(--raised); color: var(--text); box-shadow: 0 0 0 1px var(--border); }
-:root[data-mode="dark"] .nav-item.active .i,
-:root[data-mode="dark"] .nav-item:hover .i { color: var(--text); }
-:root[data-mode="dark"] .nav-item.active .count { background: var(--panel); color: var(--text); }
+:root[data-mode="dark"] .side { background: #121821; border-right-color: var(--border); }
+:root[data-mode="dark"] .nav-sec-label { color: #677489; }
+:root[data-mode="dark"] .nav-rule { background: #212a38; }
+:root[data-mode="dark"] .nav-item { color: #a3b1c6; }
+:root[data-mode="dark"] .nav-item:hover { background: rgb(255 255 255 / 5.5%); color: #f8fafc; }
+:root[data-mode="dark"] .nav-item.active {
+  background: #1c2432; color: #f8fafc;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 28%), 0 0 0 1px rgb(255 255 255 / 9%);
+}
+:root[data-mode="dark"] .nav-item .i {
+  color: #c0cce0;
+  --ico-fill-op: 0.06; --ico-fill2-op: 0.14; --ico-sec-op: 0.44; --ico-secm-op: 0.68;
+}
+:root[data-mode="dark"] .nav-item:hover .i {
+  color: #f8fafc;
+  --ico-fill-op: 0.10; --ico-fill2-op: 0.18; --ico-sec-op: 0.62; --ico-secm-op: 0.80;
+}
+:root[data-mode="dark"] .nav-item.active .i {
+  color: var(--nav-accent);
+  --ico-fill-op: 0.18; --ico-fill2-op: 0.28; --ico-sec-op: 0.72; --ico-secm-op: 0.88;
+}
+:root[data-mode="dark"] .nav-item .count { color: #7e8da4; }
+:root[data-mode="dark"] .nav-item.active .count { background: var(--nav-accent-soft); color: var(--nav-accent-fg); }
 :root[data-mode="dark"] .side-foot { border-top-color: var(--border); }
 :root[data-mode="dark"] .engine-card,
 :root[data-mode="dark"] .side-cmd-btn { background: var(--panel); border-color: var(--border); color: var(--muted); }
