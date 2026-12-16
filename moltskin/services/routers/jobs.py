@@ -31,13 +31,16 @@ def batch_async(payload: BatchRequest, request: Request):
         raise HTTPException(403, detail={"code": acl_code, "message": acl_msg, "required_scope": "profile-acl"})
     if payload.action not in ("launch", "stop"):
         raise HTTPException(422, detail={"code": "INVALID_ACTION", "message": "只有打开/关闭支持进度"})
-    names = {}
+    names: dict[str, str] = {}
     with db.session() as conn:
-        rows = conn.execute(
-            f"SELECT id, name FROM profiles WHERE id IN ({','.join('?' for _ in payload.ids)})",
-            payload.ids,
-        ).fetchall()
-        names = {row["id"]: row["name"] for row in rows}
+        for start in range(0, len(payload.ids), 400):
+            chunk = payload.ids[start : start + 400]
+            rows = conn.execute(
+                f"SELECT id, name FROM profiles WHERE id IN ({','.join('?' for _ in chunk)})",
+                chunk,
+            ).fetchall()
+            for row in rows:
+                names[row["id"]] = row["name"]
     items = [{"id": pid, "name": names.get(pid, pid)} for pid in payload.ids]
 
     def worker(profile_id: str) -> None:

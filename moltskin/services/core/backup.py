@@ -663,7 +663,7 @@ def _restore_locked(archive: bytes, *, passphrase: str | None = None) -> dict[st
             staged_db = stage_root / "db" / config.DB_PATH.name
             staged_db.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             _copy_database(incoming.resolve(), staged_db)
-            db_ok, db_detail = db.check_db_integrity(staged_db, quick=True)
+            db_ok, db_detail = db.check_db_integrity(staged_db, quick=True, allow_empty=False)
             if not db_ok:
                 raise ValueError(f"备份数据库完整性校验失败，已中止恢复：{db_detail}")
 
@@ -745,7 +745,7 @@ def _restore_locked(archive: bytes, *, passphrase: str | None = None) -> dict[st
                 # rollback + integrity check from ``rollback_db`` (Issue #34).
                 db_touched = True
                 _copy_database(staged_db.resolve(), config.DB_PATH)
-                live_ok, live_detail = db.check_db_integrity(config.DB_PATH, quick=True)
+                live_ok, live_detail = db.check_db_integrity(config.DB_PATH, quick=True, allow_empty=False)
                 if not live_ok:
                     raise sqlite3.DatabaseError(f"写入后数据库完整性校验失败：{live_detail}")
 

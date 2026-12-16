@@ -90,17 +90,27 @@ def import_vault_from_csv(
     request: Request,
     file: UploadFile = File(...),
     profile_id: str = Form(""),
+    dry_run: bool = Form(False),
 ):
     pid = (profile_id or "").strip()
-    if pid:
-        auth = getattr(request.state, "auth", None)
-        if auth is not None:
-            ok_acl, acl_code, acl_msg = security.check_profile_acl(auth, [pid])
-            if not ok_acl:
-                raise HTTPException(403, detail={"code": acl_code or "PROFILE_ACL_DENIED", "message": acl_msg})
+    auth = getattr(request.state, "auth", None)
+    allowed_ids: set[str] | frozenset[str] | None = None
+    if pid and auth is not None:
+        ok_acl, acl_code, acl_msg = security.check_profile_acl(auth, [pid])
+        if not ok_acl:
+            raise HTTPException(403, detail={"code": acl_code or "PROFILE_ACL_DENIED", "message": acl_msg})
+    elif auth is not None:
+        scoped = security.allowed_profile_ids_for_auth(auth)
+        if scoped:
+            allowed_ids = scoped
     raw = file.file.read(5 * 1024 * 1024 + 1)
     try:
-        res = secret_vault.import_password_csv(raw, profile_id=pid)
+        res = secret_vault.import_password_csv(
+            raw,
+            profile_id=pid,
+            dry_run=bool(dry_run),
+            allowed_profile_ids=allowed_ids,
+        )
     except ValueError as exc:
         raise HTTPException(422, detail={"code": "INVALID_PASSWORD_CSV", "message": str(exc)}) from exc
     return {"data": res}

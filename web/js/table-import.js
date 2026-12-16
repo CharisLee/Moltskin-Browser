@@ -396,6 +396,7 @@
       { label: "自动新建分组", val: res.groups_created || 0, cls: "" },
       { label: "同步密码保险箱", val: res.vault_synced || 0, cls: "" },
       { label: "写入 Cookie 窗口", val: res.cookies_imported || 0, cls: "" },
+      ...(res.cookies_backfilled ? [{ label: "补写缺失 Cookie", val: res.cookies_backfilled, cls: "ok" }] : []),
       ...(typeof res.hardware_collision_pairs === "number"
         ? [{
             label: res.hardware_pool_exhausted ? "硬件画像碰撞（池已用尽）" : "本批硬件画像碰撞",
@@ -423,6 +424,13 @@
     if ($("tiProxyCheckStatus")) $("tiProxyCheckStatus").textContent = "";
 
     const failed = Array.isArray(res.failed) ? res.failed : [];
+    const cookieFailedCnt = Number(res.cookie_failed_count || 0);
+    const retryCookieBtn = $("tiRetryCookiesBtn");
+    if (retryCookieBtn) {
+      retryCookieBtn.hidden = cookieFailedCnt <= 0;
+      retryCookieBtn.disabled = false;
+      retryCookieBtn.textContent = `一键补写失败 Cookie (${cookieFailedCnt})`;
+    }
     if ($("tiDownloadFailedBtn")) $("tiDownloadFailedBtn").hidden = !failed.length;
     if ($("tiFailedWrap")) $("tiFailedWrap").hidden = !failed.length;
     if ($("tiFailedRows")) {
@@ -433,6 +441,33 @@
           <td style="color:#dc2626">${esc(f.reason || "")}</td>
         </tr>
       `).join("");
+    }
+  }
+
+  async function _retryFailedCookies() {
+    if (tiState.busy) return;
+    const btn = $("tiRetryCookiesBtn");
+    tiState.busy = true;
+    if (btn) { btn.disabled = true; btn.textContent = "正在补写 Cookie…"; }
+    try {
+      const fd = _buildFormData(true);
+      fd.append("excluded_rows", JSON.stringify([...tiState.excluded]));
+      fd.append("backfill_missing_cookies", "1");
+      const res = await _postTableForm("/import/table/commit", fd);
+      tiState.result = res;
+      _renderStep3(res);
+      const bf = Number(res.cookies_backfilled || 0);
+      const cf = Number(res.cookie_failed_count || 0);
+      toast(
+        cf > 0 ? `已补写 ${bf} 个窗口的 Cookie，仍有 ${cf} 个失败` : `已补写 ${bf} 个窗口的 Cookie`,
+        cf > 0
+      );
+      if (typeof refresh === "function") await refresh({ silent: true });
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      tiState.busy = false;
+      if (btn && !btn.hidden) btn.disabled = false;
     }
   }
 
@@ -755,6 +790,7 @@
       }
     };
   }
+  if ($("tiRetryCookiesBtn")) $("tiRetryCookiesBtn").onclick = _retryFailedCookies;
   if ($("tiCheckNewProxiesBtn")) $("tiCheckNewProxiesBtn").onclick = _checkNewlyImportedProxies;
   if ($("tiDownloadFailedBtn")) $("tiDownloadFailedBtn").onclick = _downloadFailedCsv;
 

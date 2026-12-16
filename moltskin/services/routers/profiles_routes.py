@@ -803,11 +803,12 @@ def batch_profiles(payload: BatchRequest, request: Request):
     ok_acl, acl_code, acl_msg = security.check_profile_acl(getattr(request.state, "auth", None), payload.ids)
     if not ok_acl:
         raise HTTPException(403, detail={"code": acl_code, "message": acl_msg, "required_scope": "profile-acl"})
-    if len(payload.ids) > 500:
-        raise HTTPException(422, detail={"code": "BATCH_TOO_LARGE", "message": "一次最多操作 500 个环境"})
     action = payload.action
     if action not in ("launch", "stop", "delete", "trash", "move", "module", "tag"):
         raise HTTPException(422, detail={"code": "INVALID_ACTION", "message": "不支持的操作"})
+    max_batch = 500 if action in ("launch", "stop") else 5000
+    if len(payload.ids) > max_batch:
+        raise HTTPException(422, detail={"code": "BATCH_TOO_LARGE", "message": f"一次最多操作 {max_batch} 个环境"})
 
     results: list[dict[str, Any]] = []
 

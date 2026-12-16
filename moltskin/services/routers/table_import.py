@@ -66,6 +66,7 @@ async def _extract_table_payload(request: Request) -> dict[str, Any]:
             "sync_vault": _parse_bool(form.get("sync_vault"), True),
             "randomize_fingerprint": _parse_bool(form.get("randomize_fingerprint"), True),
             "os_family": str(form.get("os_family") or "auto").strip() or "auto",
+            "backfill_missing_cookies": _parse_bool(form.get("backfill_missing_cookies"), False),
         }
 
     try:
@@ -103,6 +104,7 @@ async def _extract_table_payload(request: Request) -> dict[str, Any]:
         "sync_vault": _parse_bool(body.get("sync_vault"), True),
         "randomize_fingerprint": _parse_bool(body.get("randomize_fingerprint"), True),
         "os_family": str(body.get("os_family") or "auto").strip() or "auto",
+        "backfill_missing_cookies": _parse_bool(body.get("backfill_missing_cookies"), False),
     }
 
 
@@ -159,6 +161,7 @@ async def commit_table_import(request: Request):
             sync_vault=payload["sync_vault"],
             randomize_fingerprint=payload["randomize_fingerprint"],
             os_family=payload["os_family"],
+            backfill_missing_cookies=payload["backfill_missing_cookies"],
         )
     except table_import.TableImportError as exc:
         raise HTTPException(422, detail={"code": "TABLE_IMPORT_ERROR", "message": str(exc)}) from exc

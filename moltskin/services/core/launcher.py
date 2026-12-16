@@ -533,8 +533,9 @@ def _auto_autofill_watcher(profile_id: str, profile_dir: Path, proc: subprocess.
         if proc.poll() is None:
             try:
                 (u, p, t), plat_map = secret_vault.resolve_profile_credentials_map(profile_id)
+                site_creds = secret_vault.resolve_profile_site_credentials(profile_id)
             except Exception:  # noqa: BLE001
-                u, p, t, plat_map = "", "", "", {}
+                u, p, t, plat_map, site_creds = "", "", "", {}, []
             try:
                 with db.session() as conn:
                     erow = conn.execute(
@@ -547,12 +548,12 @@ def _auto_autofill_watcher(profile_id: str, profile_dir: Path, proc: subprocess.
                 bound_sms_phone = ""
         else:
             break
-        if not (u or p or t or plat_map or bound_email_pid or bound_sms_phone):
+        if not (u or p or t or plat_map or site_creds or bound_email_pid or bound_sms_phone):
             if step >= len(delays):
                 time.sleep(5.5)
             continue
         filled: list[str] = []
-        if u or p or t or plat_map:
+        if u or p or t or plat_map or site_creds:
             try:
                 filled = social_accounts.auto_autofill_open_tabs(
                     str(profile_dir),
@@ -560,6 +561,7 @@ def _auto_autofill_watcher(profile_id: str, profile_dir: Path, proc: subprocess.
                     password=p,
                     totp_secret=t,
                     platform_credentials=plat_map,
+                    site_credentials=site_creds,
                     seen_keys=seen_keys,
                 )
                 if filled:
@@ -1273,6 +1275,7 @@ def _launch_impl(
                     cookie_store.save_pending_session_cookies(
                         profile_dir, [entry["cookie"] for entry in failed_entries]
                     )
+                    cookie_store.record_pending_cookie_errors(profile_dir, failed_entries)
                     failed_cookie_count = len(failed_entries)
                     samples = [
                         f"{e['cookie'].get('domain', '')}/{e['cookie'].get('name', '')}: {str(e.get('reason', ''))[:120]}"
@@ -1300,6 +1303,10 @@ def _launch_impl(
                     )
         except Exception as exc:  # noqa: BLE001 - fake test binaries without CDP still start cleanly
             if pending_session_cookies:
+                cookie_store.record_pending_cookie_errors(
+                    profile_dir,
+                    [{"cookie": c, "reason": str(exc)[:160]} for c in pending_session_cookies],
+                )
                 failed_cookie_count = len(pending_session_cookies)
                 cookie_warnings.append(
                     f"Cookie 注入失败（{failed_cookie_count} 条待注入 Cookie 已保留，关窗不会覆盖原快照）：{str(exc)[:160]}"

@@ -25,6 +25,10 @@ class CookiePayload(BaseModel):
     text: str | None = None
 
 
+class PendingCookieKeysPayload(BaseModel):
+    keys: list[dict[str, str]] | None = None
+
+
 @contextmanager
 def _cookie_write_target(profile_id: str, action: str):
     with db.session() as conn:
@@ -72,8 +76,136 @@ def _read_profile_cookies(row: sqlite3.Row, domain: str = "") -> list[dict[str, 
 @router.get("/api/v1/profiles/{profile_id}/cookies")
 def list_cookies(profile_id: str, domain: str = ""):
     row = get_profile_basic(profile_id)
+    pdir = config.stored_profile_directory(row["id"], row["user_data_dir"])
     items = _read_profile_cookies(row, domain)
-    return {"data": {"cookies": items, "total": len(items)}}
+    pending_blocked = cookie_store.has_pending_session_cookies(pdir)
+    pending_count = len(cookie_store.read_pending_session_cookies(pdir)) if pending_blocked else 0
+    quarantined_count = len(cookie_store.read_quarantined_cookies(pdir))
+    return {
+        "data": {
+            "cookies": items,
+            "total": len(items),
+            "pending_count": pending_count,
+            "snapshot_blocked": pending_blocked,
+            "quarantined_count": quarantined_count,
+        }
+    }
+
+
+def _parse_pending_keys(
+    payload: PendingCookieKeysPayload | None,
+    domain: str = "",
+    path: str = "/",
+    name: str = "",
+) -> list[tuple[str, str, str]] | None:
+    if payload is not None and payload.keys is not None:
+        return [
+            (str(k.get("domain") or ""), str(k.get("path") or "/"), str(k.get("name") or ""))
+            for k in payload.keys
+            if isinstance(k, dict) and k.get("domain") and k.get("name")
+        ]
+    if domain and name:
+        return [(domain, path or "/", name)]
+    return None
+
+
+@router.get("/api/v1/profiles/{profile_id}/cookies/pending")
+def list_pending_cookies(profile_id: str):
+    row = get_profile_basic(profile_id)
+    pdir = config.stored_profile_directory(row["id"], row["user_data_dir"])
+    items = cookie_store.list_pending_cookie_summaries(pdir)
+    quarantined = cookie_store.list_quarantined_cookie_summaries(pdir)
+    return {
+        "data": {
+            "count": len(items),
+            "snapshot_blocked": cookie_store.has_pending_session_cookies(pdir),
+            "items": items,
+            "quarantined_count": len(quarantined),
+            "quarantined": quarantined,
+        }
+    }
+
+
+@router.delete("/api/v1/profiles/{profile_id}/cookies/pending")
+def delete_pending_cookies(
+    profile_id: str,
+    domain: str = "",
+    path: str = "/",
+    name: str = "",
+    payload: PendingCookieKeysPayload | None = None,
+):
+    row = get_profile_basic(profile_id)
+    pdir = config.stored_profile_directory(row["id"], row["user_data_dir"])
+    keys = _parse_pending_keys(payload, domain, path, name)
+    res = cookie_store.remove_pending_session_cookies(pdir, keys)
+    blocked = cookie_store.has_pending_session_cookies(pdir)
+    db.log("profile.cookies_pending_delete", profile_id, {"removed": res["removed"], "remaining": res["remaining"]})
+    return {"data": {**res, "snapshot_blocked": blocked}}
+
+
+@router.post("/api/v1/profiles/{profile_id}/cookies/pending/quarantine")
+def quarantine_pending_cookies(profile_id: str, payload: PendingCookieKeysPayload | None = None):
+    row = get_profile_basic(profile_id)
+    pdir = config.stored_profile_directory(row["id"], row["user_data_dir"])
+    keys = _parse_pending_keys(payload)
+    res = cookie_store.quarantine_pending_cookies(pdir, keys)
+    blocked = cookie_store.has_pending_session_cookies(pdir)
+    db.log(
+        "profile.cookies_pending_quarantine",
+        profile_id,
+        {"quarantined": res["quarantined"], "remaining": res["remaining"]},
+    )
+    return {"data": {**res, "snapshot_blocked": blocked}}
+
+
+@router.delete("/api/v1/profiles/{profile_id}/cookies/quarantined")
+def clear_quarantined_cookies(profile_id: str):
+    row = get_profile_basic(profile_id)
+    pdir = config.stored_profile_directory(row["id"], row["user_data_dir"])
+    removed = cookie_store.clear_quarantined_cookies(pdir)
+    db.log("profile.cookies_quarantined_clear", profile_id, {"removed": removed})
+    return {"data": {"removed": removed}}
+
+
+@router.post("/api/v1/profiles/{profile_id}/cookies/pending/retry")
+def retry_pending_cookies(profile_id: str):
+    row = get_profile_basic(profile_id)
+    if row["status"] != "running":
+        raise HTTPException(409, detail={"code": "PROFILE_NOT_RUNNING", "message": "请先启动该环境再重试注入 Cookie"})
+    pdir = config.stored_profile_directory(row["id"], row["user_data_dir"])
+    pending = cookie_store.read_pending_session_cookies(pdir)
+    if not pending:
+        cookie_store.clear_pending_session_cookies(pdir)
+        return {"data": {"applied": 0, "failed": 0, "remaining": 0, "snapshot_blocked": False, "warnings": []}}
+    try:
+        inject_res = cdp.apply_session_cookies_and_open(pdir, pending, [], timeout=15.0)
+    except Exception as exc:  # noqa: BLE001
+        cookie_store.record_pending_cookie_errors(
+            pdir, [{"cookie": c, "reason": str(exc)[:160]} for c in pending]
+        )
+        raise HTTPException(502, detail={"code": "COOKIE_RETRY_FAILED", "message": f"重试注入失败：{exc}"}) from exc
+    failed_entries = inject_res.get("failed", []) if isinstance(inject_res, dict) else []
+    applied_cnt = int(inject_res.get("applied", len(pending))) if isinstance(inject_res, dict) else len(pending)
+    warnings: list[str] = []
+    if not failed_entries:
+        cookie_store.clear_pending_session_cookies(pdir)
+        launcher._save_portable_snapshot(pdir, retry=False)
+        remaining = 0
+    else:
+        remaining = cookie_store.save_pending_session_cookies(pdir, [e["cookie"] for e in failed_entries])
+        cookie_store.record_pending_cookie_errors(pdir, failed_entries)
+        warnings.append(f"仍有 {remaining} 条 Cookie 注入失败，可移入隔离区或删除以恢复快照保存")
+    blocked = cookie_store.has_pending_session_cookies(pdir)
+    db.log("profile.cookies_pending_retry", profile_id, {"applied": applied_cnt, "failed": len(failed_entries)})
+    return {
+        "data": {
+            "applied": applied_cnt,
+            "failed": len(failed_entries),
+            "remaining": remaining,
+            "snapshot_blocked": blocked,
+            "warnings": warnings,
+        }
+    }
 
 
 @router.get("/api/v1/profiles/{profile_id}/cookies/export")

@@ -443,10 +443,12 @@ async function openModulePicker(ids) {
     }
     let okTotal = 0, failedTotal = 0, firstErr = "";
     for (const grp of groups.values()) {
-      const batchRes = await api("/profiles/batch", {
-        method: "POST",
-        body: JSON.stringify({ action: "module", ids: grp.ids, modules: grp.modules, module: grp.modules.join(",") }),
-      });
+      const batchRes = typeof window.postProfilesBatch === "function"
+        ? await window.postProfilesBatch("module", grp.ids, { modules: grp.modules, module: grp.modules.join(",") })
+        : await api("/profiles/batch", {
+            method: "POST",
+            body: JSON.stringify({ action: "module", ids: grp.ids, modules: grp.modules, module: grp.modules.join(",") }),
+          });
       okTotal += Number(batchRes?.ok || 0);
       failedTotal += Number(batchRes?.failed || 0);
       if (!firstErr) {

@@ -2186,6 +2186,7 @@ $("bldInstallExtBtn")?.addEventListener("click", async () => {
 /* ---------------- Cookie ---------------- */
 async function loadCookieSummary(id) {
   const box = $("cookieSummary");
+  const pendingBox = $("cookiePendingBox");
   try {
     const data = await api(`/profiles/${id}/cookies`);
     if (detailId !== id) return;
@@ -2193,10 +2194,115 @@ async function loadCookieSummary(id) {
     box.textContent = data.total
       ? `共 ${data.total} 条，覆盖 ${domains.size} 个域名`
       : "该环境还没有 Cookie";
+    if (pendingBox) {
+      if (data.pending_count || data.snapshot_blocked || data.quarantined_count) {
+        const pdata = await api(`/profiles/${id}/cookies/pending`);
+        if (detailId !== id) return;
+        renderPendingCookiesBox(id, pdata);
+      } else {
+        pendingBox.hidden = true;
+        pendingBox.innerHTML = "";
+      }
+    }
   } catch (err) {
-    if (detailId === id) box.textContent = err.message;
+    if (detailId === id) {
+      box.textContent = err.message;
+      if (pendingBox) { pendingBox.hidden = true; pendingBox.innerHTML = ""; }
+    }
   }
 }
+
+function renderPendingCookiesBox(profileId, pdata) {
+  const pendingBox = $("cookiePendingBox");
+  if (!pendingBox) return;
+  const items = Array.isArray(pdata?.items) ? pdata.items : [];
+  const quarantined = Array.isArray(pdata?.quarantined) ? pdata.quarantined : [];
+  const blocked = Boolean(pdata?.snapshot_blocked);
+  if (!items.length && !blocked && !quarantined.length) {
+    pendingBox.hidden = true;
+    pendingBox.innerHTML = "";
+    return;
+  }
+  const profile = state.profiles.find((p) => p.id === profileId);
+  const running = profile?.status === "running";
+  const parts = [];
+  if (items.length || blocked) {
+    const head = items.length
+      ? `有 ${items.length} 条待注入 / 失败 Cookie，关窗快照已暂停覆盖以防丢失。`
+      : "检测到无法读取的待注入 Cookie 队列，关窗快照已暂停覆盖。";
+    const rows = items.slice(0, 20).map((it, idx) => `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 0;border-top:1px solid rgba(148,163,184,.2)">
+        <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(it.reason || "")}">
+          <span class="mono">${esc(it.domain)}/${esc(it.name)}</span>
+          ${it.reason ? `<span class="hint" style="margin-left:6px">${esc(it.reason)}</span>` : ""}
+        </div>
+        <button type="button" class="btn small danger" data-pc-act="del-one" data-pc-idx="${idx}">删除</button>
+      </div>`).join("");
+    const extra = items.length > 20 ? `<div class="hint" style="margin-top:4px">仅显示前 20 条，共 ${items.length} 条</div>` : "";
+    parts.push(`
+      <div style="font-weight:600;color:#b45309;margin-bottom:6px">${esc(head)}</div>
+      <div class="field-row" style="flex-wrap:wrap;margin-bottom:${items.length ? "6px" : "0"}">
+        ${running && items.length ? `<button type="button" class="btn small" data-pc-act="retry">重试注入</button>` : ""}
+        ${items.length ? `<button type="button" class="btn small" data-pc-act="quarantine">移入隔离区并恢复快照</button>` : ""}
+        <button type="button" class="btn small danger" data-pc-act="clear-all">清空待注入</button>
+      </div>
+      ${rows}${extra}`);
+  }
+  if (quarantined.length) {
+    parts.push(`
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:${parts.length ? "8px" : "0"};padding-top:${parts.length ? "6px" : "0"};border-top:${parts.length ? "1px solid rgba(148,163,184,.25)" : "none"}">
+        <span class="hint">隔离区现有 ${quarantined.length} 条失败 Cookie（不再阻塞快照）</span>
+        <button type="button" class="btn small danger" data-pc-act="clear-q">清空隔离区</button>
+      </div>`);
+  }
+  pendingBox._items = items;
+  pendingBox._profileId = profileId;
+  pendingBox.innerHTML = parts.join("");
+  pendingBox.hidden = false;
+}
+
+$("cookiePendingBox")?.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-pc-act]");
+  const box = $("cookiePendingBox");
+  if (!btn || !box) return;
+  const pid = box._profileId;
+  const items = box._items || [];
+  const act = btn.dataset.pcAct;
+  if (!pid) return;
+  btn.disabled = true;
+  try {
+    if (act === "del-one") {
+      const it = items[Number(btn.dataset.pcIdx)];
+      if (!it) return;
+      const qs = new URLSearchParams({ domain: it.domain, path: it.path || "/", name: it.name });
+      await api(`/profiles/${pid}/cookies/pending?${qs}`, { method: "DELETE" });
+      toast("已删除该条待注入 Cookie");
+    } else if (act === "clear-all") {
+      const ok = await askConfirm({
+        title: "清空待注入 Cookie",
+        text: "清除全部待注入 / 失败 Cookie 并恢复快照保存？已注入到浏览器的 Cookie 不受影响。",
+        okText: "清空", danger: true,
+      });
+      if (!ok) return;
+      await api(`/profiles/${pid}/cookies/pending`, { method: "DELETE" });
+      toast("已清空待注入队列，快照保存已恢复");
+    } else if (act === "quarantine") {
+      const res = await api(`/profiles/${pid}/cookies/pending/quarantine`, { method: "POST" });
+      toast(`已将 ${res.quarantined} 条移入隔离区，快照保存已恢复`);
+    } else if (act === "retry") {
+      const res = await api(`/profiles/${pid}/cookies/pending/retry`, { method: "POST" });
+      toast(res.failed ? (res.warnings?.[0] || `仍有 ${res.failed} 条失败`) : `重试成功（已注入 ${res.applied} 条）`, Boolean(res.failed));
+    } else if (act === "clear-q") {
+      await api(`/profiles/${pid}/cookies/quarantined`, { method: "DELETE" });
+      toast("已清空隔离区");
+    }
+    if (detailId === pid) await loadCookieSummary(pid);
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 $("cookieRefresh").onclick = () => detailId && loadCookieSummary(detailId);
 

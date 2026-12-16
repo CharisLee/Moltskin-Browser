@@ -201,30 +201,43 @@ def install_extension_from_store(payload: dict[str, Any]):
     }
 
 
+def _require_safe_ext_id(ext_id: str) -> str:
+    try:
+        return extensions.validate_ext_id(ext_id)
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_EXTENSION_ID", "message": str(exc)}) from exc
+
+
 @router.patch("/api/v1/extensions/{ext_id}")
 def update_extension(ext_id: str, payload: dict[str, Any]):
+    safe_id = _require_safe_ext_id(ext_id)
     if "enabled" in payload:
         with db.session() as conn:
             conn.execute(
                 "UPDATE extensions SET enabled=? WHERE id=?",
-                (1 if payload["enabled"] else 0, ext_id),
+                (1 if payload["enabled"] else 0, safe_id),
             )
-    return {"data": {"id": ext_id}}
+    return {"data": {"id": safe_id}}
 
 
 @router.delete("/api/v1/extensions/{ext_id}")
 def delete_extension(ext_id: str):
-    extensions.remove(ext_id)
+    safe_id = _require_safe_ext_id(ext_id)
+    try:
+        extensions.remove(safe_id)
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_EXTENSION_ID", "message": str(exc)}) from exc
     with db.session() as conn:
-        conn.execute("DELETE FROM profile_extensions WHERE ext_id=?", (ext_id,))
-        conn.execute("DELETE FROM extensions WHERE id=?", (ext_id,))
-    db.log("extension.delete", ext_id, {})
-    return {"data": {"id": ext_id, "deleted": True}}
+        conn.execute("DELETE FROM profile_extensions WHERE ext_id=?", (safe_id,))
+        conn.execute("DELETE FROM extensions WHERE id=?", (safe_id,))
+    db.log("extension.delete", safe_id, {})
+    return {"data": {"id": safe_id, "deleted": True}}
 
 
 @router.put("/api/v1/extensions/{ext_id}/profiles")
 def assign_extension_profiles(ext_id: str, payload: dict[str, Any]):
     """Non-destructively set which browser profiles mount `ext_id`, preserving other extensions."""
+    ext_id = _require_safe_ext_id(ext_id)
     raw_ids = [str(x).strip() for x in (payload.get("profile_ids") or []) if str(x).strip()]
     with db.session() as conn:
         conn.execute("BEGIN IMMEDIATE")

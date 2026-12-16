@@ -27,6 +27,8 @@ from . import secret_store
 
 CHROMIUM_PORTABLE_FILENAME = "moltskin-portable-cookies.enc"
 PENDING_SESSION_FILENAME = "moltskin-pending-session-cookies.enc"
+PENDING_ERRORS_FILENAME = "moltskin-pending-cookie-errors.json"
+QUARANTINED_COOKIES_FILENAME = "moltskin-quarantined-cookies.enc"
 CHROMIUM_COOKIE_DATABASES = ("Default/Network/Cookies", "Default/Cookies")
 CHROMIUM_COOKIE_FILES = (
     CHROMIUM_PORTABLE_FILENAME, PENDING_SESSION_FILENAME,
@@ -456,10 +458,12 @@ def save_pending_session_cookies(
     target = base / PENDING_SESSION_FILENAME
     if not pending_items:
         target.unlink(missing_ok=True)
+        clear_pending_cookie_errors(base)
         return 0
     encoded = secret_store.encrypt(json.dumps(pending_items, ensure_ascii=False), key=key)
     assert encoded is not None
     secret_store._write_atomic_bytes(target, encoded.encode("utf-8"))
+    _prune_pending_cookie_errors(base, {(c["domain"], c["path"], c["name"]) for c in pending_items})
     return len(pending_items)
 
 
@@ -487,13 +491,227 @@ def read_pending_session_cookies(
 
 
 def clear_pending_session_cookies(user_data_dir: str | Path) -> None:
-    (Path(user_data_dir) / PENDING_SESSION_FILENAME).unlink(missing_ok=True)
+    base = Path(user_data_dir)
+    (base / PENDING_SESSION_FILENAME).unlink(missing_ok=True)
+    clear_pending_cookie_errors(base)
 
 
 def has_pending_session_cookies(user_data_dir: str | Path) -> bool:
     """Return True if an encrypted pending-cookie queue still awaits CDP injection (fail-closed)."""
     path = Path(user_data_dir) / PENDING_SESSION_FILENAME
     return path.exists() or path.is_symlink()
+
+
+def _cookie_key_str(domain: str, path: str, name: str) -> str:
+    return f"{domain}\t{path or '/'}\t{name}"
+
+
+def read_pending_cookie_errors(user_data_dir: str | Path) -> dict[str, dict[str, Any]]:
+    path = Path(user_data_dir) / PENDING_ERRORS_FILENAME
+    try:
+        if path.is_symlink() or not path.is_file():
+            return {}
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_pending_cookie_errors(user_data_dir: str | Path, errors: dict[str, dict[str, Any]]) -> None:
+    path = Path(user_data_dir) / PENDING_ERRORS_FILENAME
+    if not errors:
+        path.unlink(missing_ok=True)
+        return
+    Path(user_data_dir).mkdir(mode=0o700, parents=True, exist_ok=True)
+    secret_store._write_atomic_bytes(path, json.dumps(errors, ensure_ascii=False).encode("utf-8"))
+
+
+def _prune_pending_cookie_errors(user_data_dir: str | Path, keep_keys: set[tuple[str, str, str]]) -> None:
+    existing = read_pending_cookie_errors(user_data_dir)
+    if not existing:
+        return
+    allowed = {_cookie_key_str(d, p, n) for d, p, n in keep_keys}
+    pruned = {k: v for k, v in existing.items() if k in allowed}
+    if len(pruned) != len(existing):
+        _write_pending_cookie_errors(user_data_dir, pruned)
+
+
+def clear_pending_cookie_errors(user_data_dir: str | Path) -> None:
+    (Path(user_data_dir) / PENDING_ERRORS_FILENAME).unlink(missing_ok=True)
+
+
+def record_pending_cookie_errors(user_data_dir: str | Path, failed_entries: Iterable[dict[str, Any]]) -> None:
+    """Persist non-secret failure metadata (domain/path/name/reason/attempts) for rejected pending cookies."""
+    existing = read_pending_cookie_errors(user_data_dir)
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    for entry in failed_entries:
+        cookie = entry.get("cookie") if isinstance(entry, dict) else None
+        if not isinstance(cookie, dict):
+            continue
+        domain = str(cookie.get("domain") or "")
+        path = str(cookie.get("path") or "/")
+        name = str(cookie.get("name") or "")
+        if not domain or not name:
+            continue
+        key = _cookie_key_str(domain, path, name)
+        prev = existing.get(key) if isinstance(existing.get(key), dict) else {}
+        existing[key] = {
+            "domain": domain,
+            "path": path,
+            "name": name,
+            "reason": str(entry.get("reason") or "Chromium rejected cookie")[:240],
+            "attempts": int(prev.get("attempts") or 0) + 1,
+            "updated_at": now,
+        }
+    _write_pending_cookie_errors(user_data_dir, existing)
+
+
+def list_pending_cookie_summaries(user_data_dir: str | Path) -> list[dict[str, Any]]:
+    """Return redacted pending-cookie metadata (never exposing cookie values)."""
+    items = read_pending_session_cookies(user_data_dir)
+    errors = read_pending_cookie_errors(user_data_dir)
+    out: list[dict[str, Any]] = []
+    for c in items:
+        key = _cookie_key_str(c["domain"], c.get("path") or "/", c["name"])
+        err = errors.get(key) if isinstance(errors.get(key), dict) else {}
+        out.append(
+            {
+                "domain": c["domain"],
+                "path": c.get("path") or "/",
+                "name": c["name"],
+                "secure": bool(c.get("secure")),
+                "httpOnly": bool(c.get("httpOnly")),
+                "sameSite": str(c.get("sameSite") or "unspecified"),
+                "reason": str(err.get("reason") or ""),
+                "attempts": int(err.get("attempts") or 0),
+                "updated_at": str(err.get("updated_at") or ""),
+            }
+        )
+    return out
+
+
+def remove_pending_session_cookies(
+    user_data_dir: str | Path,
+    keys: Iterable[tuple[str, str, str]] | None = None,
+) -> dict[str, int]:
+    """Delete specified pending cookies (or all when ``keys is None``)."""
+    base = Path(user_data_dir)
+    if keys is None:
+        had_file = has_pending_session_cookies(base)
+        count = len(read_pending_session_cookies(base))
+        clear_pending_session_cookies(base)
+        return {"removed": count if count else (1 if had_file else 0), "remaining": 0}
+    target_keys = {(str(d), str(p or "/"), str(n)) for d, p, n in keys}
+    items = read_pending_session_cookies(base)
+    kept = [c for c in items if (c["domain"], c.get("path") or "/", c["name"]) not in target_keys]
+    removed = len(items) - len(kept)
+    remaining = save_pending_session_cookies(base, kept)
+    return {"removed": removed, "remaining": remaining}
+
+
+def read_quarantined_cookies(user_data_dir: str | Path, *, key: bytes | None = None) -> list[dict[str, Any]]:
+    path = Path(user_data_dir) / QUARANTINED_COOKIES_FILENAME
+    try:
+        if path.is_symlink() or not path.is_file():
+            return []
+        encoded = path.read_text(encoding="utf-8").strip()
+        parsed = json.loads(secret_store.decrypt(encoded, key=key) or "")
+        return parsed if isinstance(parsed, list) else []
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def _save_quarantined_cookies(
+    user_data_dir: str | Path, items: list[dict[str, Any]], *, key: bytes | None = None
+) -> int:
+    base = Path(user_data_dir)
+    target = base / QUARANTINED_COOKIES_FILENAME
+    if not items:
+        target.unlink(missing_ok=True)
+        return 0
+    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    encoded = secret_store.encrypt(json.dumps(items, ensure_ascii=False), key=key)
+    assert encoded is not None
+    secret_store._write_atomic_bytes(target, encoded.encode("utf-8"))
+    return len(items)
+
+
+def quarantine_pending_cookies(
+    user_data_dir: str | Path,
+    keys: Iterable[tuple[str, str, str]] | None = None,
+) -> dict[str, int]:
+    """Move selected (or all) pending cookies into encrypted quarantine to unblock snapshot saving."""
+    base = Path(user_data_dir)
+    items = read_pending_session_cookies(base)
+    errors = read_pending_cookie_errors(base)
+    target_keys = {(str(d), str(p or "/"), str(n)) for d, p, n in keys} if keys is not None else None
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    moved: list[dict[str, Any]] = []
+    kept: list[dict[str, Any]] = []
+    for c in items:
+        triple = (c["domain"], c.get("path") or "/", c["name"])
+        if target_keys is None or triple in target_keys:
+            err = errors.get(_cookie_key_str(*triple)) or {}
+            moved.append(
+                {
+                    "cookie": c,
+                    "reason": str(err.get("reason") or ""),
+                    "quarantined_at": now,
+                }
+            )
+        else:
+            kept.append(c)
+
+    if moved:
+        existing_q = read_quarantined_cookies(base)
+        merged_q: dict[tuple[str, str, str], dict[str, Any]] = {}
+        for entry in existing_q + moved:
+            ck = entry.get("cookie") if isinstance(entry, dict) else None
+            if isinstance(ck, dict) and ck.get("domain") and ck.get("name"):
+                merged_q[(str(ck["domain"]), str(ck.get("path") or "/"), str(ck["name"]))] = entry
+        q_total = _save_quarantined_cookies(base, list(merged_q.values()))
+    else:
+        q_total = len(read_quarantined_cookies(base))
+
+    remaining = save_pending_session_cookies(base, kept)
+    return {"quarantined": len(moved), "remaining": remaining, "quarantined_total": q_total}
+
+
+def list_quarantined_cookie_summaries(user_data_dir: str | Path) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for entry in read_quarantined_cookies(user_data_dir):
+        ck = entry.get("cookie") if isinstance(entry, dict) else None
+        if not isinstance(ck, dict):
+            continue
+        out.append(
+            {
+                "domain": str(ck.get("domain") or ""),
+                "path": str(ck.get("path") or "/"),
+                "name": str(ck.get("name") or ""),
+                "reason": str(entry.get("reason") or ""),
+                "quarantined_at": str(entry.get("quarantined_at") or ""),
+            }
+        )
+    return out
+
+
+def clear_quarantined_cookies(user_data_dir: str | Path) -> int:
+    base = Path(user_data_dir)
+    count = len(read_quarantined_cookies(base))
+    (base / QUARANTINED_COOKIES_FILENAME).unlink(missing_ok=True)
+    return count
+
+
+def has_stored_cookies(user_data_dir: str | Path) -> bool:
+    """Return True if the profile directory already has pending or portable Chromium cookies."""
+    base = Path(user_data_dir)
+    if has_pending_session_cookies(base):
+        return True
+    portable = base / CHROMIUM_PORTABLE_FILENAME
+    if portable.is_symlink() or (portable.is_file() and portable.stat().st_size > 0):
+        return True
+    return False
 
 
 def confirm_empty_after_exit(base: Path, started_at: str) -> None:

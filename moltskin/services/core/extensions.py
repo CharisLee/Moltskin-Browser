@@ -55,6 +55,25 @@ _P256_ORDER = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
 _MSG_RE = re.compile(r"^__MSG_([A-Za-z0-9_@]+)__$")
 
 
+_SAFE_EXT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+
+
+def validate_ext_id(ext_id: str) -> str:
+    """Validate that an extension identifier is a single safe directory name."""
+    raw = str(ext_id or "")
+    if (
+        not raw
+        or raw in (".", "..")
+        or ".." in raw
+        or "/" in raw
+        or "\\" in raw
+        or "\x00" in raw
+        or not _SAFE_EXT_ID_RE.fullmatch(raw)
+    ):
+        raise ValueError("扩展 ID 无效或包含非法路径字符")
+    return raw
+
+
 def store_dir() -> Path:
     path = config.DATA_DIR / "extensions"
     path.mkdir(parents=True, exist_ok=True)
@@ -62,7 +81,16 @@ def store_dir() -> Path:
 
 
 def addon_dir(ext_id: str) -> Path:
-    return store_dir() / ext_id
+    safe_id = validate_ext_id(ext_id)
+    root = store_dir()
+    root_resolved = root.resolve()
+    candidate = root / safe_id
+    if candidate.is_symlink():
+        raise ValueError("扩展目录不允许为符号链接")
+    resolved = candidate.resolve()
+    if resolved == root_resolved or not resolved.is_relative_to(root_resolved):
+        raise ValueError("扩展目录路径越界")
+    return candidate
 
 
 def _read_manifest(path: Path) -> dict[str, Any]:
@@ -368,14 +396,21 @@ def install(ext_id: str, archive: bytes, filename: str) -> dict[str, Any]:
 
 
 def remove(ext_id: str) -> None:
-    shutil.rmtree(addon_dir(ext_id), ignore_errors=True)
+    target = addon_dir(ext_id)
+    if target.is_symlink():
+        raise ValueError("扩展目录不允许为符号链接")
+    if target.exists():
+        shutil.rmtree(target, ignore_errors=True)
 
 
 def paths_for(ext_ids: list[str], engine: str | None = None) -> list[str]:
-    """返回可用的 Chromium 扩展解压目录；已删除的自动跳过。"""
+    """返回可用的 Chromium 扩展解压目录；已删除或路径非法的自动跳过。"""
     result = []
     for ext_id in ext_ids or []:
-        path = addon_dir(ext_id)
+        try:
+            path = addon_dir(ext_id)
+        except ValueError:
+            continue
         if not _read_manifest(path):
             continue
         result.append(str(path.resolve()))

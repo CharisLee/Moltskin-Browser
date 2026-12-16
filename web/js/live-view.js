@@ -1010,10 +1010,32 @@ function openLiveViewport(profileId) {
     const fd = new FormData();
     fd.append("file", file);
     const boundPid = $("vaultProfileFilter")?.value || "";
-    if (boundPid) fd.append("profile_id", boundPid);
     try {
+      if (!boundPid) {
+        const previewFd = new FormData();
+        previewFd.append("file", file);
+        previewFd.append("dry_run", "1");
+        const prev = await api("/vault/import-csv", { method: "POST", body: previewFd });
+        if (prev?.has_external_id_column) {
+          const extra = [];
+          if (prev.unmatched) extra.push(`未匹配 ${prev.unmatched} 条`);
+          if (prev.ambiguous) extra.push(`歧义跳过 ${prev.ambiguous} 条`);
+          const ok = await askConfirm({
+            title: "按外部编号批量导入密码 CSV",
+            text: `检测到外部编号列：将匹配 <b>${prev.matched_profile_count || 0}</b> 个环境，预计新增 <b>${prev.created || 0}</b> 条、更新 <b>${prev.updated || 0}</b> 条、跳过 ${prev.skipped || 0} 条${extra.length ? `（${extra.join("，")}）` : ""}。明文 CSV 仅在本机加密写入保险箱。`,
+            okText: "确认导入",
+          });
+          if (!ok) return;
+        }
+      }
+      if (boundPid) fd.append("profile_id", boundPid);
       const res = await api("/vault/import-csv", { method: "POST", body: fd });
-      toast(`已导入 ${res.created || 0} 条密码（更新 ${res.updated || 0} 条，跳过 ${res.skipped || 0} 条）`);
+      let msg = `已导入 ${res.created || 0} 条密码（更新 ${res.updated || 0} 条，跳过 ${res.skipped || 0} 条`;
+      if (res.matched_profile_count) msg += `，匹配 ${res.matched_profile_count} 个环境`;
+      if (res.unmatched) msg += `，未匹配 ${res.unmatched} 条`;
+      if (res.ambiguous) msg += `，歧义 ${res.ambiguous} 条`;
+      msg += "）";
+      toast(msg);
       loadVault();
     } catch (err) { toast(err.message, true); }
   });

@@ -852,6 +852,7 @@
           </details>
         </div>
         <div class="ti-result-actions" id="tiResultActions">
+          <button class="btn small" type="button" id="tiRetryCookiesBtn" hidden>一键补写失败 Cookie</button>
           <button class="btn small" type="button" id="tiCheckNewProxiesBtn" hidden>批量检测新导入代理 IP</button>
           <button class="btn small" type="button" id="tiDownloadFailedBtn" hidden>导出失败明细 CSV</button>
         </div>
@@ -1083,6 +1084,7 @@
       <section class="section">
         <h3>Cookie<button class="btn small" id="cookieRefresh">刷新</button></h3>
         <div id="cookieSummary" class="hint">加载中…</div>
+        <div id="cookiePendingBox" hidden style="margin:8px 0;padding:10px 12px;border-radius:8px;border:1px solid rgba(217,119,6,.45);background:rgba(245,158,11,.08);font-size:12px"></div>
         <div class="field-row" style="flex-wrap:wrap">
           <button class="btn small" id="cookieImportBtn">导入</button>
           <button class="btn small" id="cookieExportJson">导出 JSON</button>

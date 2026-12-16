@@ -901,10 +901,12 @@ $("quickGroupSaveBtn")?.addEventListener("click", async (e) => {
         body: JSON.stringify({ group_id: targetGroupId }),
       });
     } else {
-      const moveRes = await api("/profiles/batch", {
-        method: "POST",
-        body: JSON.stringify({ action: "move", ids, group_id: targetGroupId }),
-      });
+      const moveRes = typeof window.postProfilesBatch === "function"
+        ? await window.postProfilesBatch("move", ids, { group_id: targetGroupId })
+        : await api("/profiles/batch", {
+            method: "POST",
+            body: JSON.stringify({ action: "move", ids, group_id: targetGroupId }),
+          });
       const okCnt = Number(moveRes?.ok || 0);
       const failCnt = Number(moveRes?.failed || 0);
       const firstFail = (moveRes?.results || []).find((r) => !r.ok)?.error?.message || "";

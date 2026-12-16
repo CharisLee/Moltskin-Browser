@@ -253,12 +253,23 @@ def autofill_item(item_id: str, profile_id: str = "", *, submit: bool = False) -
             raise ValueError(f"窗口「{prof['name']}」尚未启动，请先打开窗口后再填入")
     pw = secret_store.decrypt(row["password_enc"]) if row["password_enc"] else ""
     totp = secret_store.decrypt(row["totp_secret_enc"]) if row["totp_secret_enc"] else ""
+    _SAFE_URL_SCHEMES = ("http", "https")
+    allowed_hosts: list[str] | None = None
+    enforce_domain = False
+    raw_site = str(row["site_url"] or "").strip()
+    if raw_site:
+        parsed_site = urlparse(raw_site if "://" in raw_site else f"https://{raw_site}")
+        if parsed_site.scheme.lower() in _SAFE_URL_SCHEMES and parsed_site.hostname:
+            allowed_hosts = [parsed_site.hostname.lower()]
+            enforce_domain = True
     result = social_accounts.autofill_credentials(
         str(prof["user_data_dir"]),
         username=row["username"] or "",
         password=pw or "",
         totp_secret=totp or "",
         submit=submit,
+        allowed_hosts=allowed_hosts,
+        enforce_domain=enforce_domain,
     )
     db.log("vault.autofill", item_id, {"profile_id": target_pid, "filled": result.get("filled_fields", [])})
     return result
@@ -512,8 +523,8 @@ def resolve_profile_credentials_map(profile_id: str) -> tuple[tuple[str, str, st
         try:
             _ensure_table(conn)
             vrows = conn.execute(
-                "SELECT platform, username, password_enc, totp_secret_enc FROM vault_items "
-                "WHERE profile_id = ? ORDER BY updated_at DESC",
+                "SELECT platform, site_url, username, password_enc, totp_secret_enc FROM vault_items "
+                "WHERE profile_id = ? ORDER BY updated_at DESC, id DESC",
                 (profile_id,),
             ).fetchall()
         except Exception:  # noqa: BLE001
@@ -524,18 +535,45 @@ def resolve_profile_credentials_map(profile_id: str) -> tuple[tuple[str, str, st
             vt = (secret_store.decrypt(vr["totp_secret_enc"]) or "") if vr["totp_secret_enc"] else ""
             if not (vu or vp or vt):
                 continue
-            if not any(default_creds):
-                default_creds = (vu, vp, vt)
+            v_site = str(vr["site_url"] or "").strip()
             try:
                 vp_list = social_accounts.parse_platforms(vr["platform"] or "")
             except ValueError:
                 vp_list = []
+            # Only promote unscoped (no site_url and no platform) vault items to default_creds
+            # so site-specific credentials are never blindly auto-filled onto unrelated domains.
+            if not any(default_creds) and not v_site and not vp_list:
+                default_creds = (vu, vp, vt)
             if vp_list:
                 pk = vp_list[0]
                 if pk not in plat_map or vr["password_enc"] or vr["totp_secret_enc"]:
                     prev_u, prev_p, prev_t = plat_map.get(pk, ("", "", ""))
                     plat_map[pk] = (vu or prev_u, vp or prev_p, vt or prev_t)
     return default_creds, plat_map
+
+
+def resolve_profile_site_credentials(profile_id: str) -> list[dict[str, Any]]:
+    """Return site-scoped vault credentials for `profile_id` ordered newest-first (for strict URL matching)."""
+    out: list[dict[str, Any]] = []
+    with db.session() as conn:
+        try:
+            _ensure_table(conn)
+            vrows = conn.execute(
+                "SELECT site_url, username, password_enc, totp_secret_enc FROM vault_items "
+                "WHERE profile_id = ? AND site_url != '' ORDER BY updated_at DESC, id DESC",
+                (profile_id,),
+            ).fetchall()
+        except Exception:  # noqa: BLE001
+            return out
+    for vr in vrows:
+        vu = str(vr["username"] or "").strip()
+        vp = (secret_store.decrypt(vr["password_enc"]) or "") if vr["password_enc"] else ""
+        vt = (secret_store.decrypt(vr["totp_secret_enc"]) or "") if vr["totp_secret_enc"] else ""
+        site_url = str(vr["site_url"] or "").strip()
+        if not site_url or not (vu or vp or vt):
+            continue
+        out.append({"site_url": site_url, "username": vu, "password": vp, "totp_secret": vt})
+    return out
 
 
 def generate_password(length: int = 18) -> str:
@@ -583,7 +621,33 @@ _CSV_HEADER_ALIASES = {
     "2fa": "totp_secret",
     "fakey": "totp_secret",
     "totp_secret": "totp_secret",
+    "external_id": "external_id",
+    "externalid": "external_id",
+    "user_id": "external_id",
+    "userid": "external_id",
+    "acc_id": "external_id",
+    "profile_id": "external_id",
+    "env_id": "external_id",
+    "外部编号": "external_id",
+    "环境编号": "external_id",
+    "用户id": "external_id",
+    "环境id": "external_id",
 }
+
+
+def _normalize_dedupe_site(site_url: str) -> str:
+    raw = str(site_url or "").strip()
+    if not raw:
+        return ""
+    parsed = urlparse(raw if "://" in raw else f"https://{raw}")
+    if parsed.scheme.lower() in ("http", "https") and parsed.hostname:
+        scheme = parsed.scheme.lower()
+        host = parsed.hostname.lower().rstrip(".")
+        port = parsed.port
+        if port and not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
+            return f"{scheme}://{host}:{port}"
+        return f"{scheme}://{host}"
+    return raw.lower()
 
 
 def _decode_csv_text(raw: bytes | str) -> str:
@@ -599,8 +663,20 @@ def _decode_csv_text(raw: bytes | str) -> str:
     raise ValueError("无法识别 CSV 文件编码，请保存为 UTF-8 格式")
 
 
-def import_password_csv(raw: bytes | str, *, profile_id: str = "") -> dict[str, Any]:
-    """Import Chrome / AdsPower / Edge / BitBrowser exported password CSV into the Vault."""
+def import_password_csv(
+    raw: bytes | str,
+    *,
+    profile_id: str = "",
+    dry_run: bool = False,
+    match_by_external_id: bool = True,
+    allowed_profile_ids: set[str] | frozenset[str] | None = None,
+) -> dict[str, Any]:
+    """Import Chrome / AdsPower / Edge / BitBrowser exported password CSV into the Vault.
+
+    When ``profile_id`` is empty and the CSV contains a ``user_id`` / ``external_id`` column,
+    rows are matched strictly against ``profiles.external_id`` (with exact ``profiles.id``
+    fallback), skipping unmatched or ambiguous rows. Passwords are never logged or returned.
+    """
     text = _decode_csv_text(raw)
     if not text.strip():
         raise ValueError("密码 CSV 内容为空")
@@ -620,9 +696,19 @@ def import_password_csv(raw: bytes | str, *, profile_id: str = "") -> dict[str, 
         raise ValueError("CSV 缺少 username / password 列，请使用浏览器导出的标准密码 CSV")
 
     pid = (profile_id or "").strip()
+    has_ext_col = "external_id" in col_map.values()
+    use_ext_match = (not pid) and has_ext_col and match_by_external_id
     created = 0
     updated = 0
     skipped = 0
+    unmatched = 0
+    ambiguous = 0
+    unmatched_rows: list[dict[str, Any]] = []
+    ambiguous_rows: list[dict[str, Any]] = []
+    per_profile_counts: dict[str, int] = {}
+    profile_info: dict[str, tuple[str, str]] = {}
+    ext_to_pids: dict[str, list[str]] = {}
+    id_set: set[str] = set()
     now = db.now()
 
     with db.session() as conn:
@@ -631,18 +717,42 @@ def import_password_csv(raw: bytes | str, *, profile_id: str = "") -> dict[str, 
             exists = conn.execute("SELECT 1 FROM profiles WHERE id = ?", (pid,)).fetchone()
             if exists is None:
                 raise ValueError("指定的绑定窗口不存在")
+            existing_rows = conn.execute(
+                "SELECT id, profile_id, site_url, username, password_enc, totp_secret_enc, notes "
+                "FROM vault_items WHERE profile_id = ?",
+                (pid,),
+            ).fetchall()
+        elif use_ext_match:
+            for pr in conn.execute("SELECT id, name, external_id FROM profiles").fetchall():
+                p_id = str(pr["id"])
+                p_name = str(pr["name"] or "")
+                p_ext = str(pr["external_id"] or "").strip()
+                id_set.add(p_id)
+                profile_info[p_id] = (p_name, p_ext)
+                if p_ext:
+                    ext_to_pids.setdefault(p_ext, []).append(p_id)
+            existing_rows = conn.execute(
+                "SELECT id, profile_id, site_url, username, password_enc, totp_secret_enc, notes "
+                "FROM vault_items WHERE profile_id != ''"
+            ).fetchall()
+        else:
+            existing_rows = conn.execute(
+                "SELECT id, profile_id, site_url, username, password_enc, totp_secret_enc, notes "
+                "FROM vault_items WHERE profile_id = ''",
+            ).fetchall()
 
-        existing_rows = conn.execute(
-            "SELECT id, site_url, username, password_enc, notes FROM vault_items WHERE profile_id = ?",
-            (pid,),
-        ).fetchall()
-        existing_index: dict[tuple[str, str], Any] = {
-            ((r["site_url"] or "").strip().lower(), (r["username"] or "").strip().lower()): r
-            for r in existing_rows
-        }
+        existing_index: dict[tuple[str, str, str], dict[str, Any]] = {}
+        for r in existing_rows:
+            r_dict = dict(r)
+            d_key = (
+                str(r_dict["profile_id"] or ""),
+                _normalize_dedupe_site(r_dict["site_url"] or ""),
+                str(r_dict["username"] or "").strip().lower(),
+            )
+            existing_index.setdefault(d_key, r_dict)
 
         for row_idx, raw_row in enumerate(reader, start=1):
-            if row_idx > 5000:
+            if row_idx > 20000:
                 break
             mapped: dict[str, str] = {}
             for src_col, canonical in col_map.items():
@@ -658,45 +768,151 @@ def import_password_csv(raw: bytes | str, *, profile_id: str = "") -> dict[str, 
                 skipped += 1
                 continue
 
+            row_pid = pid
+            if use_ext_match:
+                ext_key = mapped.get("external_id", "")
+                if not ext_key:
+                    unmatched += 1
+                    if len(unmatched_rows) < 100:
+                        unmatched_rows.append({"row_num": row_idx, "external_id": "", "site_url": site_url[:200], "username": username[:120], "reason": "缺少外部编号"})
+                    continue
+                cands = ext_to_pids.get(ext_key)
+                if cands is None and ext_key in id_set:
+                    cands = [ext_key]
+                if not cands:
+                    unmatched += 1
+                    if len(unmatched_rows) < 100:
+                        unmatched_rows.append({"row_num": row_idx, "external_id": ext_key[:80], "site_url": site_url[:200], "username": username[:120], "reason": "未找到对应外部编号的环境"})
+                    continue
+                if len(cands) > 1:
+                    ambiguous += 1
+                    if len(ambiguous_rows) < 100:
+                        ambiguous_rows.append({"row_num": row_idx, "external_id": ext_key[:80], "matched_profile_ids": cands[:10], "reason": "存在多个相同外部编号的环境，已跳过防串号"})
+                    continue
+                row_pid = cands[0]
+                if allowed_profile_ids is not None and row_pid not in allowed_profile_ids:
+                    unmatched += 1
+                    if len(unmatched_rows) < 100:
+                        unmatched_rows.append({"row_num": row_idx, "external_id": ext_key[:80], "site_url": site_url[:200], "username": username[:120], "reason": "当前 token 无权写入该环境"})
+                    continue
+                per_profile_counts[row_pid] = per_profile_counts.get(row_pid, 0) + 1
+
             title = mapped.get("title", "")
             if not title:
-                host = urlparse(site_url).netloc if site_url else ""
+                parsed_t = urlparse(site_url if "://" in site_url else f"https://{site_url}") if site_url else None
+                host = (parsed_t.hostname or parsed_t.netloc) if parsed_t else ""
                 title = (host or site_url or username or "导入凭证")[:80]
 
-            dedupe_key = (site_url.lower(), username.lower())
+            dedupe_key = (row_pid, _normalize_dedupe_site(site_url), username.lower())
             prev = existing_index.get(dedupe_key)
             if prev is not None:
-                prev_pw = (secret_store.decrypt(prev["password_enc"]) or "") if prev["password_enc"] else ""
-                if (password and password != prev_pw) or (notes and notes != (prev["notes"] or "")):
-                    pw_enc = secret_store.encrypt(password) if password else prev["password_enc"]
-                    conn.execute(
-                        "UPDATE vault_items SET password_enc = ?, notes = ?, updated_at = ? WHERE id = ?",
-                        (pw_enc, notes or prev["notes"] or "", now, prev["id"]),
-                    )
+                prev_pw = (
+                    prev["_dry_pw"]
+                    if (dry_run and "_dry_pw" in prev)
+                    else ((secret_store.decrypt(prev["password_enc"]) or "") if prev.get("password_enc") else "")
+                )
+                prev_totp = (
+                    prev["_dry_totp"]
+                    if (dry_run and "_dry_totp" in prev)
+                    else ((secret_store.decrypt(prev["totp_secret_enc"]) or "") if prev.get("totp_secret_enc") else "")
+                )
+                changed_pw = bool(password and password != prev_pw)
+                changed_totp = bool(totp_secret and totp_secret != prev_totp)
+                changed_notes = bool(notes and notes != (prev.get("notes") or ""))
+                if changed_pw or changed_totp or changed_notes:
+                    if dry_run:
+                        prev["_dry_pw"] = password or prev_pw
+                        prev["_dry_totp"] = totp_secret or prev_totp
+                    else:
+                        pw_enc = secret_store.encrypt(password) if password else (prev.get("password_enc") or "")
+                        totp_enc = secret_store.encrypt(totp_secret) if totp_secret else (prev.get("totp_secret_enc") or "")
+                        conn.execute(
+                            "UPDATE vault_items SET password_enc = ?, totp_secret_enc = ?, notes = ?, updated_at = ? WHERE id = ?",
+                            (pw_enc, totp_enc, notes or prev.get("notes") or "", now, prev["id"]),
+                        )
+                        prev["password_enc"] = pw_enc
+                        prev["totp_secret_enc"] = totp_enc
+                    prev["notes"] = notes or prev.get("notes") or ""
                     updated += 1
                 else:
                     skipped += 1
                 continue
 
             item_id = f"vt_{uuid.uuid4().hex[:12]}"
-            pw_enc = secret_store.encrypt(password) if password else ""
-            totp_enc = secret_store.encrypt(totp_secret) if totp_secret else ""
-            conn.execute(
-                """
-                INSERT INTO vault_items
-                (id, title, platform, site_url, username, password_enc, totp_secret_enc, profile_id, notes, created_at, updated_at)
-                VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (item_id, title[:120], site_url[:500], username[:200], pw_enc, totp_enc, pid, notes[:1000], now, now),
-            )
-            existing_index[dedupe_key] = {
-                "id": item_id,
-                "site_url": site_url,
-                "username": username,
-                "password_enc": pw_enc,
-                "notes": notes,
-            }
+            if dry_run:
+                existing_index[dedupe_key] = {
+                    "id": item_id,
+                    "profile_id": row_pid,
+                    "site_url": site_url,
+                    "username": username,
+                    "password_enc": "",
+                    "totp_secret_enc": "",
+                    "_dry_pw": password,
+                    "_dry_totp": totp_secret,
+                    "notes": notes,
+                }
+            else:
+                pw_enc = secret_store.encrypt(password) if password else ""
+                totp_enc = secret_store.encrypt(totp_secret) if totp_secret else ""
+                conn.execute(
+                    """
+                    INSERT INTO vault_items
+                    (id, title, platform, site_url, username, password_enc, totp_secret_enc, profile_id, notes, created_at, updated_at)
+                    VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (item_id, title[:120], site_url[:500], username[:200], pw_enc, totp_enc, row_pid, notes[:1000], now, now),
+                )
+                existing_index[dedupe_key] = {
+                    "id": item_id,
+                    "profile_id": row_pid,
+                    "site_url": site_url,
+                    "username": username,
+                    "password_enc": pw_enc,
+                    "totp_secret_enc": totp_enc,
+                    "notes": notes,
+                }
             created += 1
 
-    db.log("vault.import_csv", pid or None, {"created": created, "updated": updated, "skipped": skipped})
-    return {"created": created, "updated": updated, "skipped": skipped, "total": created + updated + skipped}
+    if not dry_run:
+        db.log(
+            "vault.import_csv",
+            pid or None,
+            {
+                "created": created,
+                "updated": updated,
+                "skipped": skipped,
+                "unmatched": unmatched,
+                "ambiguous": ambiguous,
+                "matched_profiles": len(per_profile_counts),
+                "by_external_id": use_ext_match,
+            },
+        )
+    by_profile = [
+        {
+            "profile_id": p_id,
+            "name": profile_info.get(p_id, ("", ""))[0],
+            "external_id": profile_info.get(p_id, ("", ""))[1],
+            "count": cnt,
+        }
+        for p_id, cnt in sorted(per_profile_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:200]
+    ]
+    result: dict[str, Any] = {
+        "created": created,
+        "updated": updated,
+        "skipped": skipped,
+        "total": created + updated + skipped + unmatched + ambiguous,
+    }
+    if dry_run or use_ext_match:
+        result.update(
+            {
+                "unmatched": unmatched,
+                "ambiguous": ambiguous,
+                "dry_run": dry_run,
+                "has_external_id_column": has_ext_col,
+                "matched_profile_count": len(per_profile_counts),
+                "by_profile": by_profile,
+                "unmatched_rows": unmatched_rows,
+                "ambiguous_rows": ambiguous_rows,
+            }
+        )
+    return result

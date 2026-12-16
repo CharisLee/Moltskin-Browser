@@ -685,11 +685,33 @@ def _file_sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def check_db_integrity(db_path: str | Path, *, quick: bool = True) -> tuple[bool, str]:
+def _has_prior_data_evidence(db_path: Path) -> bool:
+    """Return True when sibling pre-migrate backups or existing profile folders suggest prior data."""
+    if list_pre_migrate_backups(db_path, verify=False):
+        return True
+    profiles_dir = db_path.parent / "profiles"
+    try:
+        if profiles_dir.is_dir() and not profiles_dir.is_symlink():
+            return any(p.is_dir() and not p.name.startswith(".") for p in profiles_dir.iterdir())
+    except OSError:
+        return False
+    return False
+
+
+def check_db_integrity(
+    db_path: str | Path,
+    *,
+    quick: bool = True,
+    allow_empty: bool = True,
+) -> tuple[bool, str]:
     """Run SQLite ``PRAGMA quick_check`` / ``integrity_check`` without mutating the file."""
     target = Path(db_path)
-    if not target.is_file() or target.stat().st_size == 0:
-        return True, "empty"
+    if not target.is_file():
+        return (True, "empty") if allow_empty else (False, "数据库文件不存在")
+    if target.stat().st_size == 0:
+        if allow_empty:
+            return True, "empty"
+        return False, "数据库文件为 0 字节（疑似异常截断）"
     conn: sqlite3.Connection | None = None
     try:
         conn = sqlite3.connect(str(target), timeout=5)
@@ -749,7 +771,7 @@ def list_pre_migrate_backups(
             "mtime": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(timespec="seconds"),
         }
         if verify:
-            ok, detail = check_db_integrity(p, quick=True)
+            ok, detail = check_db_integrity(p, quick=True, allow_empty=False)
             item["healthy"] = ok
             item["detail"] = detail
         out.append(item)
@@ -761,7 +783,8 @@ def db_health_status(db_path: str | Path | None = None) -> dict[str, Any]:
     target = Path(db_path) if db_path is not None else config.DB_PATH
     exists = target.is_file()
     size = target.stat().st_size if exists else 0
-    ok, detail = check_db_integrity(target, quick=True)
+    truncated_empty = exists and size == 0 and _has_prior_data_evidence(target)
+    ok, detail = check_db_integrity(target, quick=True, allow_empty=not truncated_empty)
     backups = list_pre_migrate_backups(target, verify=True)
     healthy = [b for b in backups if b.get("healthy")]
     return {
@@ -782,7 +805,12 @@ def _backup_db_before_migration(*, keep: int = PRE_MIGRATE_BACKUP_KEEP) -> Path 
     Never overwrites existing backups when the live DB is corrupted.
     """
     db_path = config.DB_PATH
-    if not db_path.is_file() or db_path.stat().st_size == 0:
+    if not db_path.is_file():
+        return None
+    if db_path.stat().st_size == 0:
+        if _has_prior_data_evidence(db_path):
+            healthy = [b["path"] for b in list_pre_migrate_backups(db_path, verify=True) if b.get("healthy")]
+            raise DatabaseCorruptionError(str(db_path), "数据库文件为 0 字节（疑似异常截断）", healthy)
         return None
 
     ok, detail = check_db_integrity(db_path, quick=True)

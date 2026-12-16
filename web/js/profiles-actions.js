@@ -169,6 +169,29 @@ $("batchBar").addEventListener("click", async (e) => {
   await runBatch(btn.dataset.batch);
 });
 
+async function postProfilesBatch(action, ids, extra = {}, chunkSize = 200) {
+  const list = Array.isArray(ids) ? ids : [];
+  if (!list.length) return { ok: 0, affected: 0, failed: 0, failed_ids: [], results: [] };
+  const size = Math.max(1, Number(chunkSize) || 200);
+  const allResults = [];
+  const failedIds = [];
+  let ok = 0;
+  let failed = 0;
+  for (let i = 0; i < list.length; i += size) {
+    const chunk = list.slice(i, i + size);
+    const res = await api("/profiles/batch", {
+      method: "POST",
+      body: JSON.stringify({ ...extra, action, ids: chunk }),
+    });
+    ok += Number(res?.ok || 0);
+    failed += Number(res?.failed || 0);
+    if (Array.isArray(res?.results)) allResults.push(...res.results);
+    if (Array.isArray(res?.failed_ids)) failedIds.push(...res.failed_ids);
+  }
+  return { ok, affected: ok, failed, failed_ids: failedIds, results: allResults };
+}
+window.postProfilesBatch = postProfilesBatch;
+
 async function runBatch(action) {
   const ids = [...state.selected];
   if (!ids.length) return;
@@ -202,7 +225,8 @@ async function runBatch(action) {
   }
 
   try {
-    const data = await api("/profiles/batch", { method: "POST", body: JSON.stringify(body) });
+    const { action: _act, ids: _ids, ...extra } = body;
+    const data = await postProfilesBatch(action, ids, extra);
     if (action === "trash") {
       const failure = data.results.find((r) => !r.ok);
       for (const result of data.results) if (result.ok) state.selected.delete(result.id);
@@ -249,7 +273,9 @@ async function startProfile(id, opts = {}) {
       body: JSON.stringify({ background: Boolean(opts.background) }),
     });
     if (visible()) closeModal("launchMask");
-    if (!opts.openLive) {
+    if (Array.isArray(result?.cookie_warnings) && result.cookie_warnings.length) {
+      toast(`「${profile.name}」${result.cookie_warnings.join("；")}`, true);
+    } else if (!opts.openLive) {
       toast(result?.state === "running" ? `「${profile.name}」已启动` : `「${profile.name}」已提交启动请求`);
     }
   } catch (err) {

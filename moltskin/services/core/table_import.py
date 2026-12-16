@@ -1918,6 +1918,7 @@ def commit_table(
     sync_vault: bool = True,
     randomize_fingerprint: bool = True,
     os_family: str = "auto",
+    backfill_missing_cookies: bool = False,
 ) -> dict[str, Any]:
     headers, data_rows, had_header, source_hint = _parse_input_table_with_source(
         filename=filename,
@@ -1943,6 +1944,9 @@ def commit_table(
     reused_proxy_count = 0
     created_groups: list[str] = []
     cookie_imported_profiles = 0
+    cookie_backfilled_profiles = 0
+    cookie_backfilled: list[dict[str, Any]] = []
+    cookie_failed: list[dict[str, Any]] = []
     vault_synced = 0
     failed: list[dict[str, Any]] = []
     skipped_duplicates: list[dict[str, Any]] = []
@@ -1970,10 +1974,29 @@ def commit_table(
                 str(pr["username"] or "").strip(),
             )
             existing_proxies[key] = pr["id"]
-        existing_external_ids: dict[str, str] = {
-            str(r["external_id"]).strip(): r["id"]
-            for r in conn.execute("SELECT id, external_id FROM profiles WHERE external_id != ''").fetchall()
-        }
+        existing_external_ids: dict[str, str] = {}
+        existing_profile_meta: dict[str, tuple[str, str]] = {}
+        for r in conn.execute(
+            "SELECT id, external_id, status, user_data_dir FROM profiles WHERE external_id != ''"
+        ).fetchall():
+            pid_ex = str(r["id"])
+            existing_external_ids[str(r["external_id"]).strip()] = pid_ex
+            existing_profile_meta[pid_ex] = (str(r["status"] or ""), str(r["user_data_dir"] or ""))
+        failed_cookie_profile_ids: set[str] = set()
+        for lr in conn.execute(
+            "SELECT target_id, action FROM logs "
+            "WHERE target_id IS NOT NULL AND action IN ("
+            "'profile.table_import_cookie_failed', "
+            "'profile.table_import_cookie_backfilled', "
+            "'profile.cookies_import', "
+            "'profile.cookies_clear') "
+            "ORDER BY id ASC"
+        ).fetchall():
+            tid = str(lr["target_id"])
+            if lr["action"] == "profile.table_import_cookie_failed":
+                failed_cookie_profile_ids.add(tid)
+            else:
+                failed_cookie_profile_ids.discard(tid)
         used_hw_sigs = chromium_presets.load_existing_hardware_signatures(conn)
 
     for item in parsed_rows:
@@ -1992,12 +2015,69 @@ def commit_table(
             continue
 
         if item.external_id and item.external_id in existing_external_ids:
+            existing_id = existing_external_ids[item.external_id]
+            if item.cookies and (backfill_missing_cookies or existing_id in failed_cookie_profile_ids):
+                ex_status, ex_udd = existing_profile_meta.get(existing_id, ("", ""))
+                ex_dir = config.stored_profile_directory(existing_id, ex_udd) if ex_udd else (config.PROFILES_DIR / existing_id)
+                if not cookie_store.has_stored_cookies(ex_dir):
+                    if ex_status == "running":
+                        cf_entry = {
+                            "row_num": item.row_num,
+                            "name": item.name,
+                            "external_id": item.external_id,
+                            "profile_id": existing_id,
+                            "code": "COOKIE_WRITE_FAILED",
+                            "reason": "窗口已存在且正在运行，无法补写 Cookie，请关闭后重试",
+                        }
+                        failed.append(cf_entry)
+                        cookie_failed.append(cf_entry)
+                        continue
+                    try:
+                        c_res = cookie_store.write_cookies(ex_dir, item.cookies, mode="replace", engine="chromium")
+                        c_written = int(c_res.get("applied") or 0)
+                        if c_written > 0:
+                            cookie_backfilled_profiles += 1
+                            cookie_imported_profiles += 1
+                            failed_cookie_profile_ids.discard(existing_id)
+                            cookie_backfilled.append(
+                                {
+                                    "row_num": item.row_num,
+                                    "name": item.name,
+                                    "external_id": item.external_id,
+                                    "profile_id": existing_id,
+                                    "cookies_applied": c_written,
+                                }
+                            )
+                            db.log(
+                                "profile.table_import_cookie_backfilled",
+                                existing_id,
+                                {"external_id": item.external_id, "applied": c_written},
+                            )
+                            continue
+                    except Exception as exc:  # noqa: BLE001
+                        cf_entry = {
+                            "row_num": item.row_num,
+                            "name": item.name,
+                            "external_id": item.external_id,
+                            "profile_id": existing_id,
+                            "code": "COOKIE_WRITE_FAILED",
+                            "reason": f"窗口已存在，但补写 Cookie 失败：{exc}",
+                        }
+                        failed.append(cf_entry)
+                        cookie_failed.append(cf_entry)
+                        failed_cookie_profile_ids.add(existing_id)
+                        db.log(
+                            "profile.table_import_cookie_failed",
+                            existing_id,
+                            {"external_id": item.external_id, "error": str(exc)[:240]},
+                        )
+                        continue
             skipped_duplicates.append(
                 {
                     "row_num": item.row_num,
                     "name": item.name,
                     "external_id": item.external_id,
-                    "existing_profile_id": existing_external_ids[item.external_id],
+                    "existing_profile_id": existing_id,
                     "reason": f"外部编号 {item.external_id} 已存在，已幂等跳过",
                 }
             )
@@ -2395,13 +2475,22 @@ def commit_table(
                 if cookie_written > 0:
                     cookie_imported_profiles += 1
             except Exception as exc:  # noqa: BLE001
-                failed.append(
-                    {
-                        "row_num": item.row_num,
-                        "name": final_name,
-                        "external_id": item.external_id,
-                        "reason": f"窗口已创建，但 Cookie 写入失败：{exc}",
-                    }
+                cf_entry = {
+                    "row_num": item.row_num,
+                    "name": final_name,
+                    "external_id": item.external_id,
+                    "profile_id": profile_id,
+                    "code": "COOKIE_WRITE_FAILED",
+                    "reason": f"窗口已创建，但 Cookie 写入失败：{exc}",
+                }
+                failed.append(cf_entry)
+                cookie_failed.append(cf_entry)
+                failed_cookie_profile_ids.add(profile_id)
+                existing_profile_meta[profile_id] = ("stopped", str(user_data_dir))
+                db.log(
+                    "profile.table_import_cookie_failed",
+                    profile_id,
+                    {"external_id": item.external_id, "error": str(exc)[:240]},
                 )
 
         created_profiles.append(
@@ -2450,6 +2539,10 @@ def commit_table(
         "groups_created": len(created_groups),
         "vault_synced": vault_synced,
         "cookies_imported": cookie_imported_profiles,
+        "cookies_backfilled": cookie_backfilled_profiles,
+        "cookie_backfilled_rows": cookie_backfilled,
+        "cookie_failed_count": len(cookie_failed),
+        "cookie_failed_rows": cookie_failed,
         "hardware_collision_pairs": hw_collision_pairs,
         "hardware_existing_collisions": hw_existing_collisions,
         "hardware_pool_exhausted": hw_pool_exhausted,
@@ -2475,22 +2568,28 @@ def export_profiles_table(
     """Export active browser profiles with bound proxies & accounts as .xlsx or .csv."""
     with db.session() as conn:
         if profile_ids:
-            placeholders = ",".join("?" for _ in profile_ids)
-            rows = conn.execute(
-                f"""
-                SELECT p.*, g.name AS group_name, pm.module AS module_str,
-                       px.protocol AS px_protocol, px.host AS px_host, px.port AS px_port,
-                       px.username AS px_username, px.password AS px_password,
-                       px.exit_ip AS px_exit_ip, px.country AS px_country
-                FROM profiles p
-                LEFT JOIN groups g ON g.id = p.group_id
-                LEFT JOIN profile_modules pm ON pm.profile_id = p.id
-                LEFT JOIN proxies px ON px.id = p.proxy_id
-                WHERE p.id IN ({placeholders})
-                ORDER BY p.created_at DESC, p.id
-                """,
-                profile_ids,
-            ).fetchall()
+            rows = []
+            for start in range(0, len(profile_ids), 400):
+                chunk = profile_ids[start : start + 400]
+                placeholders = ",".join("?" for _ in chunk)
+                rows.extend(
+                    conn.execute(
+                        f"""
+                        SELECT p.*, g.name AS group_name, pm.module AS module_str,
+                               px.protocol AS px_protocol, px.host AS px_host, px.port AS px_port,
+                               px.username AS px_username, px.password AS px_password,
+                               px.exit_ip AS px_exit_ip, px.country AS px_country
+                        FROM profiles p
+                        LEFT JOIN groups g ON g.id = p.group_id
+                        LEFT JOIN profile_modules pm ON pm.profile_id = p.id
+                        LEFT JOIN proxies px ON px.id = p.proxy_id
+                        WHERE p.id IN ({placeholders})
+                        """,
+                        chunk,
+                    ).fetchall()
+                )
+            rows.sort(key=lambda r: str(r["id"]))
+            rows.sort(key=lambda r: str(r["created_at"] or ""), reverse=True)
         else:
             rows = conn.execute(
                 """

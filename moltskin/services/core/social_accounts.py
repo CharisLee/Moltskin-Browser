@@ -693,6 +693,87 @@ _LOGIN_URL_HINT_RE = re.compile(
 )
 
 
+_SECOND_LEVEL_PUBLIC_SUFFIXES = frozenset({
+    "co.uk", "org.uk", "ac.uk", "gov.uk", "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn",
+    "com.hk", "com.tw", "com.au", "com.br", "com.mx", "com.sg", "com.my", "co.jp", "co.kr",
+    "co.in", "co.id", "co.nz", "co.za", "ne.jp", "or.jp",
+})
+
+
+def _parse_origin_host(raw_url: str, *, allow_bare: bool = False) -> tuple[str, str, int | None, bool] | None:
+    """Return ``(scheme, host, port, had_scheme)`` for an http/https URL, or None."""
+    raw = str(raw_url or "").strip()
+    if not raw:
+        return None
+    had_scheme = "://" in raw
+    if not had_scheme and not allow_bare:
+        return None
+    parsed = urlparse(raw if had_scheme else f"https://{raw}")
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https") or not parsed.hostname:
+        return None
+    host = parsed.hostname.lower().rstrip(".")
+    if not host:
+        return None
+    port = parsed.port
+    if (scheme == "http" and port == 80) or (scheme == "https" and port == 443):
+        port = None
+    return scheme, host, port, had_scheme
+
+
+def match_site_credential(
+    current_url: str,
+    site_credentials: list[dict[str, Any]] | None,
+) -> tuple[str, str, str] | None:
+    """Return the strictest matching ``(username, password, totp_secret)`` for ``current_url``.
+
+    Priority: exact origin (scheme+host+port) > exact host (without downgrading https to http)
+    > www-alias / subdomain under a non-public-suffix saved host. Never falls back to unrelated sites.
+    """
+    if not site_credentials:
+        return None
+    cur = _parse_origin_host(current_url, allow_bare=False)
+    if cur is None:
+        return None
+    cur_scheme, cur_host, cur_port, _ = cur
+
+    best_rank = 99
+    best_creds: tuple[str, str, str] | None = None
+    for entry in site_credentials:
+        saved = _parse_origin_host(str(entry.get("site_url") or ""), allow_bare=True)
+        if saved is None:
+            continue
+        s_scheme, s_host, s_port, s_had_scheme = saved
+        # Never downgrade an explicitly saved HTTPS credential onto plain HTTP.
+        if s_had_scheme and s_scheme == "https" and cur_scheme != "https":
+            continue
+        if s_port is not None and s_port != cur_port:
+            continue
+        rank: int | None = None
+        if cur_host == s_host and cur_scheme == s_scheme and cur_port == s_port:
+            rank = 0
+        elif cur_host == s_host:
+            rank = 1
+        elif cur_host == f"www.{s_host}" or s_host == f"www.{cur_host}":
+            rank = 2
+        elif (
+            "." in s_host
+            and s_host not in _SECOND_LEVEL_PUBLIC_SUFFIXES
+            and cur_host.endswith(f".{s_host}")
+        ):
+            rank = 3
+        if rank is not None and rank < best_rank:
+            best_rank = rank
+            best_creds = (
+                str(entry.get("username") or ""),
+                str(entry.get("password") or ""),
+                str(entry.get("totp_secret") or ""),
+            )
+            if rank == 0:
+                break
+    return best_creds
+
+
 def auto_autofill_open_tabs(
     profile_dir: str,
     *,
@@ -700,11 +781,13 @@ def auto_autofill_open_tabs(
     password: str = "",
     totp_secret: str = "",
     platform_credentials: dict[str, tuple[str, str, str]] | None = None,
+    site_credentials: list[dict[str, Any]] | None = None,
     seen_keys: set[str] | None = None,
 ) -> list[str]:
-    """Non-intrusively auto-fill empty login fields across open browser tabs (with per-platform domain routing)."""
+    """Non-intrusively auto-fill empty login fields across open browser tabs (strict origin/platform routing)."""
     plat_map = platform_credentials or {}
-    if not (username or password or totp_secret or plat_map):
+    site_list = site_credentials or []
+    if not (username or password or totp_secret or plat_map or site_list):
         return []
     seen = seen_keys if seen_keys is not None else set()
     filled_any: list[str] = []
@@ -734,22 +817,23 @@ def auto_autofill_open_tabs(
     for tid, detected in candidates:
         cur_url = str(detected.get("url") or "")
         page_key = cur_url.split("?")[0][:160]
-        matched_plat = match_platform_for_url(cur_url)
-        if matched_plat == "gmail" and "gmail" not in plat_map:
-            for g_alt in ("youtube", "gemini"):
-                if g_alt in plat_map:
-                    matched_plat = g_alt
-                    break
-        if matched_plat and matched_plat in plat_map:
-            eff_user, eff_pass, eff_totp = plat_map[matched_plat]
-        elif len(plat_map) <= 1:
-            eff_user, eff_pass, eff_totp = (
-                next(iter(plat_map.values())) if (plat_map and not (username or password or totp_secret))
-                else (username, password, totp_secret)
-            )
+        site_match = match_site_credential(cur_url, site_list)
+        if site_match is not None:
+            eff_user, eff_pass, eff_totp = site_match
         else:
-            # Multiple distinct platform accounts exist on this window; only fill matching platform domains
-            continue
+            matched_plat = match_platform_for_url(cur_url)
+            if matched_plat == "gmail" and "gmail" not in plat_map:
+                for g_alt in ("youtube", "gemini"):
+                    if g_alt in plat_map:
+                        matched_plat = g_alt
+                        break
+            if matched_plat and matched_plat in plat_map:
+                eff_user, eff_pass, eff_totp = plat_map[matched_plat]
+            elif not plat_map and not site_list and (username or password or totp_secret):
+                eff_user, eff_pass, eff_totp = username, password, totp_secret
+            else:
+                # Never auto-fill site/platform-scoped credentials onto an unrelated domain.
+                continue
 
         if eff_user and detected.get("username_selector") and detected.get("username_empty"):
             ukey = f"{tid}:{page_key}:user"
