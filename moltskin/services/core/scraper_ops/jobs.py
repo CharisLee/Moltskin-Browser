@@ -404,7 +404,7 @@ def execute_scraper_job(job_id: str, *, reset_progress: bool = False) -> dict[st
             chosen_prof: dict[str, Any] | None = None
             for offset in range(len(profiles)):
                 cand = profiles[(pool_cursor + offset) % len(profiles)]
-                if _window_cooldown_until.get(cand["id"], 0.0) <= now_ts:
+                if _window_cooldown_until.get(cand["id"], 0.0) <= now_ts and not memory_governor.has_active_lease(cand["id"]):
                     chosen_prof = cand
                     pool_cursor = (pool_cursor + offset + 1) % len(profiles)
                     break
@@ -437,7 +437,11 @@ def execute_scraper_job(job_id: str, *, reset_progress: bool = False) -> dict[st
             was_running = active_sess is not None
             launched_here = False
 
-            memory_governor.acquire_lease(pid, f"scraper:{job_id}")
+            lease_owner = f"scraper:{job_id}:{pid}:{time.monotonic_ns()}"
+            if not memory_governor.try_acquire_lease(pid, f"scraper:{job_id}", owner=lease_owner):
+                _window_cooldown_until[pid] = time.time() + 10.0
+                cooldown_hit_reason = f"[{chosen_prof['name']}] 窗口正被其他任务占用，稍后重试"
+                continue
             try:
                 if not was_running:
                     memory_governor.ensure_capacity_for_launch(pid, force_evict_idle=True)
@@ -556,8 +560,8 @@ def execute_scraper_job(job_id: str, *, reset_progress: bool = False) -> dict[st
                 _window_cooldown_until[pid] = time.time() + 120.0
                 cooldown_hit_reason = f"[{chosen_prof['name']}] 窗口执行异常：{exc}"
             finally:
-                memory_governor.release_lease(pid)
-                if swap_after and (launched_here or not int(chosen_prof.get("pinned_resident") or 0)):
+                released = memory_governor.release_lease(pid, owner=lease_owner)
+                if released and swap_after and (launched_here or not int(chosen_prof.get("pinned_resident") or 0)):
                     try:
                         memory_governor.hibernate_profile(pid, reason="scraper_slice_swap", force=False)
                     except Exception:  # noqa: BLE001

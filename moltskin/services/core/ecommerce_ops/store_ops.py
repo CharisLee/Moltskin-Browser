@@ -535,9 +535,14 @@ def patrol_store(profile_id: str, *, auto_launch_slice: bool = False) -> dict[st
     launched_temp = False
 
     if not has_conflict and (was_running or auto_launch_slice):
+        lease_owner = f"ecom_patrol:{profile_id}:{time.monotonic_ns()}"
+        acquired_lease = False
         try:
             if not was_running and auto_launch_slice:
-                memory_governor.acquire_lease(profile_id, "ecom_patrol")
+                if not memory_governor.try_acquire_lease(profile_id, "ecom_patrol", owner=lease_owner):
+                    notes.append("窗口正在执行其他后台任务，已跳过本次自动巡检")
+                    raise StopIteration()
+                acquired_lease = True
                 memory_governor.ensure_capacity_for_launch(profile_id, force_evict_idle=True)
                 launcher.launch(profile_id, actor="ecom_patrol", background=True)
                 launched_temp = True
@@ -554,8 +559,8 @@ def patrol_store(profile_id: str, *, auto_launch_slice: bool = False) -> dict[st
         except Exception:  # noqa: BLE001
             pass
         finally:
-            if launched_temp:
-                memory_governor.release_lease(profile_id)
+            released = memory_governor.release_lease(profile_id, owner=lease_owner) if acquired_lease else False
+            if launched_temp and released:
                 if not int(prof["pinned_resident"] or 0):
                     try:
                         memory_governor.hibernate_profile(profile_id, reason="ecom_patrol_swap", force=False)

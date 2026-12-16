@@ -132,7 +132,7 @@ def get_team_sync_status():
 def run_team_sync_now(payload: SyncActionOptions = Body(default_factory=SyncActionOptions)):
     """执行一次团队双向同步（拉取云端新增/更新窗口，推送本地未同步窗口）。"""
     try:
-        return {"data": team_sync.sync_all(allow_cross_os=payload.allow_cross_os or True)}
+        return {"data": team_sync.sync_all(allow_cross_os=bool(payload.allow_cross_os))}
     except team_sync.TeamSyncError as exc:
         _raise_sync(exc)
 

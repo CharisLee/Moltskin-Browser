@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
+import logging
 import os
 import queue
 import threading
@@ -1083,6 +1084,7 @@ class AgentSession:
     turn_lock: threading.Lock = field(default_factory=threading.Lock)
     created_at: str = field(default_factory=db.now)
     updated_at: float = field(default_factory=time.time)
+    last_persist_error: str = ""
 
 
 class AgentOrchestrator:
@@ -1108,7 +1110,7 @@ class AgentOrchestrator:
     def get_or_create_session(self, session_id: str = "") -> AgentSession:
         with self._lock:
             cutoff = time.time() - 43200
-            for sid in [k for k, v in self._sessions.items() if v.updated_at < cutoff]:
+            for sid in [k for k, v in self._sessions.items() if v.updated_at < cutoff and not v.turn_lock.locked()]:
                 self._sessions.pop(sid, None)
             if session_id and session_id in self._sessions:
                 sess = self._sessions[session_id]
@@ -1142,18 +1144,26 @@ class AgentOrchestrator:
                     created_at=row["created_at"],
                 )
                 with self._lock:
+                    existing = self._sessions.get(hydrated.session_id)
+                    if existing is not None:
+                        existing.updated_at = time.time()
+                        return existing
                     self._sessions[hydrated.session_id] = hydrated
                 return hydrated
 
         new_sid = session_id or f"ag_{uuid.uuid4().hex[:12]}"
         sess = AgentSession(session_id=new_sid)
         with self._lock:
+            existing = self._sessions.get(new_sid)
+            if existing is not None:
+                existing.updated_at = time.time()
+                return existing
             self._sessions[new_sid] = sess
         return sess
 
-    def _persist_session(self, sess: AgentSession) -> None:
+    def _persist_session(self, sess: AgentSession) -> bool:
         if not sess.messages and not sess.ui_events:
-            return
+            return True
         ts = db.now()
         # Keep stored UI events compact (strip raw base64 screenshots from SQLite thread history)
         slim_ui = []
@@ -1196,8 +1206,17 @@ class AgentOrchestrator:
                         ts,
                     ),
                 )
-        except Exception:  # noqa: BLE001
-            pass
+            sess.last_persist_error = ""
+            return True
+        except Exception as exc:  # noqa: BLE001
+            err_msg = str(exc)[:300]
+            sess.last_persist_error = err_msg
+            logging.getLogger(__name__).warning("Failed to persist agent session %s: %s", sess.session_id, err_msg)
+            try:
+                db.log("agent.persist_failed", sess.session_id, {"error": err_msg})
+            except Exception:  # noqa: BLE001
+                pass
+            return False
 
     def reset_session(self, session_id: str) -> dict[str, Any]:
         with self._lock:
@@ -1240,13 +1259,14 @@ class AgentOrchestrator:
     ) -> Iterator[str]:
         fn_impl = completion_fn or stream_deepseek_completion
         sess = self.get_or_create_session(session_id)
-        sess.workspace = (workspace or "").strip().lower()[:32]
-        sess.attached_endpoints = list(attached_endpoints or [])
         # Signal any in-flight turn on this session to abort before acquiring the turn lock
         sess.cancel_event.set()
         with sess.turn_lock:
             turn_cancel = threading.Event()
             sess.cancel_event = turn_cancel
+            sess.workspace = (workspace or "").strip().lower()[:32]
+            sess.attached_endpoints = list(attached_endpoints or [])
+            sess.updated_at = time.time()
             sess.approved_profiles_in_turn.clear()
 
             if pinned_profile_ids is not None:

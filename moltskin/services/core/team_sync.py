@@ -1606,6 +1606,11 @@ def _local_sync_info(profile_id: str) -> dict[str, Any] | None:
         return dict(row) if row else None
 
 
+def _cross_os_allowed(cfg: dict[str, Any], allow_cross_os: bool) -> bool:
+    """Single decision point for cross-OS profile pulls: allow when explicitly confirmed or warning is disabled."""
+    return bool(allow_cross_os) or (not bool(cfg.get("warn_cross_os", True)))
+
+
 def pull_profile(profile_id: str, *, allow_cross_os: bool = False) -> dict[str, Any]:
     with _profile_guard(profile_id):
         cfg = _require_enabled_config()
@@ -1621,7 +1626,7 @@ def pull_profile(profile_id: str, *, allow_cross_os: bool = False) -> dict[str, 
             manifest,
             state_zip,
             mode="auto",
-            allow_cross_os=allow_cross_os or (not cfg["warn_cross_os"]),
+            allow_cross_os=_cross_os_allowed(cfg, allow_cross_os),
             expected_updated_at=local["updated_at"] if local else "",
         )
         db.log("sync.pull", profile_id, {"revision": result["revision"], "cookies_applied": result["cookies_applied"]})
@@ -1673,7 +1678,7 @@ def get_sync_status() -> dict[str, Any]:
     }
 
 
-def sync_all(*, allow_cross_os: bool = True) -> dict[str, Any]:
+def sync_all(*, allow_cross_os: bool = False) -> dict[str, Any]:
     """True 3-way team sync with pooled connections & concurrent manifest reads:
     - Pulls new or newer remote profiles (when local has not diverged)
     - Pushes new local profiles AND locally modified profiles whose remote_rev hasn't advanced
@@ -1724,6 +1729,7 @@ def sync_all(*, allow_cross_os: bool = True) -> dict[str, Any]:
         pulled: list[dict[str, Any]] = []
         pushed: list[dict[str, Any]] = []
         conflicts: list[dict[str, Any]] = []
+        cross_os_pending: list[dict[str, Any]] = []
         skipped_locked: list[dict[str, Any]] = []
         unchanged = 0
         errors: list[dict[str, Any]] = [
@@ -1779,13 +1785,23 @@ def sync_all(*, allow_cross_os: bool = True) -> dict[str, Any]:
                             raise TeamSyncError("SYNC_CONFLICT", msg, 409)
                     state_zip = _read_state(storage, cfg, manifest)
                     pulled.append(_upsert_profile_from_manifest(
-                        manifest, state_zip, mode="auto", allow_cross_os=allow_cross_os,
+                        manifest, state_zip, mode="auto", allow_cross_os=_cross_os_allowed(cfg, allow_cross_os),
                         expected_updated_at=local["updated_at"] if local else "",
                     ))
                 except TeamSyncError as exc:
                     if exc.code == "TEAM_PROFILE_LOCKED":
                         holder = exc.detail.get("lock", {}).get("holder", "其他成员")
                         skipped_locked.append({"profile_id": pid, "holder": holder})
+                    elif exc.code == "CROSS_OS_MISMATCH":
+                        cross_os_pending.append({
+                            "profile_id": pid,
+                            "name": exc.detail.get("profile_name") or (local["name"] if local else pid),
+                            "origin_os": exc.detail.get("origin_os", ""),
+                            "current_os": exc.detail.get("current_os", host_platform.family),
+                            "remote_rev": r_rev,
+                            "local_rev": l_rev,
+                            "message": exc.message,
+                        })
                     elif exc.code == "SYNC_CONFLICT":
                         _record_sync_error(pid, exc.message)
                         conflicts.append({
@@ -1805,6 +1821,7 @@ def sync_all(*, allow_cross_os: bool = True) -> dict[str, Any]:
             "pushed": len(pushed),
             "unchanged": unchanged,
             "conflicts": len(conflicts),
+            "cross_os_pending": len(cross_os_pending),
             "skipped": len(skipped_locked),
             "errors": len(errors),
         },
@@ -1814,6 +1831,7 @@ def sync_all(*, allow_cross_os: bool = True) -> dict[str, Any]:
         "pushed": len(pushed),
         "unchanged": unchanged,
         "conflicts": conflicts,
+        "cross_os_pending": cross_os_pending,
         "skipped_locked": len(skipped_locked),
         "errors": errors,
         "pulled_items": pulled,

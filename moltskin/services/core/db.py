@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -307,6 +309,7 @@ CREATE TABLE IF NOT EXISTS ops_calendar_tasks (
   last_run_at        TEXT,
   result_summary     TEXT NOT NULL DEFAULT '',
   evidence_screenshot TEXT NOT NULL DEFAULT '',
+  version            INTEGER NOT NULL DEFAULT 1,
   created_at         TEXT NOT NULL,
   updated_at         TEXT NOT NULL
 );
@@ -677,6 +680,94 @@ class DatabaseCorruptionError(RuntimeError):
         super().__init__(msg)
 
 
+_log = logging.getLogger(__name__)
+_MIGRATION_REVISION = "2026-12-16-p0-5-cal-version"
+_SCHEMA_SIGNATURE_KEY = "_db_schema_signature"
+
+
+class DatabaseBackupError(RuntimeError):
+    """Raised when a required pre-migration SQLite backup cannot be created or verified."""
+
+    def __init__(self, db_path: str, detail: str, healthy_backups: list[str] | None = None):
+        self.db_path = db_path
+        self.detail = detail
+        self.healthy_backups = list(healthy_backups or [])
+        msg = f"数据库升级前无法创建有效恢复点（{db_path}）：{detail}。已中止迁移，原数据库未被修改。"
+        super().__init__(msg)
+
+
+def _current_schema_signature() -> str:
+    return hashlib.sha256(f"{SCHEMA}\n--rev:{_MIGRATION_REVISION}".encode("utf-8")).hexdigest()[:24]
+
+
+@functools.lru_cache(maxsize=1)
+def _expected_schema_columns() -> dict[str, frozenset[str]]:
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.executescript(SCHEMA)
+        _migrate(conn)
+        tables: dict[str, frozenset[str]] = {}
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"):
+            name = str(row["name"])
+            cols = frozenset(str(c["name"]) for c in conn.execute(f'PRAGMA table_info("{name}")'))
+            tables[name] = cols
+        return tables
+    finally:
+        conn.close()
+
+
+def _inspect_db_state(db_path: Path) -> str:
+    """Classify `db_path` as `'new'`, `'up_to_date'`, or `'needs_migration'` without mutating it."""
+    if not db_path.is_file():
+        return "new"
+    if db_path.stat().st_size == 0:
+        return "new" if not _has_prior_data_evidence(db_path) else "needs_migration"
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
+        conn.row_factory = sqlite3.Row
+        user_ver = int(conn.execute("PRAGMA user_version").fetchone()[0])
+        if user_ver < 1:
+            return "needs_migration"
+        existing_tables = {
+            str(r["name"])
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
+        }
+        if "settings" not in existing_tables:
+            return "needs_migration"
+        sig_row = conn.execute("SELECT value FROM settings WHERE key = ?", (_SCHEMA_SIGNATURE_KEY,)).fetchone()
+        if sig_row is None or json.loads(sig_row["value"]) != _current_schema_signature():
+            return "needs_migration"
+        for tbl, expected_cols in _expected_schema_columns().items():
+            if tbl not in existing_tables:
+                return "needs_migration"
+            actual_cols = {str(c["name"]) for c in conn.execute(f'PRAGMA table_info("{tbl}")')}
+            if not expected_cols.issubset(actual_cols):
+                return "needs_migration"
+        if conn.execute("SELECT 1 FROM profiles WHERE engine != 'chromium' LIMIT 1").fetchone():
+            return "needs_migration"
+        if "trashed_profiles" in existing_tables and conn.execute(
+            "SELECT 1 FROM trashed_profiles WHERE engine != 'chromium' LIMIT 1"
+        ).fetchone():
+            return "needs_migration"
+        from .secret_store import is_encrypted
+
+        for row in conn.execute("SELECT password FROM proxies WHERE password IS NOT NULL AND password != ''"):
+            if not is_encrypted(row["password"]):
+                return "needs_migration"
+        for col in ("account_password", "totp_secret"):
+            for row in conn.execute(f"SELECT {col} AS val FROM profiles WHERE {col} IS NOT NULL AND {col} != ''"):
+                if not is_encrypted(row["val"]):
+                    return "needs_migration"
+        return "up_to_date"
+    except (OSError, sqlite3.Error, ValueError, TypeError):
+        return "needs_migration"
+    finally:
+        if conn is not None:
+            conn.close()
+
+
 def _file_sha256(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as fh:
@@ -799,7 +890,7 @@ def db_health_status(db_path: str | Path | None = None) -> dict[str, Any]:
     }
 
 
-def _backup_db_before_migration(*, keep: int = PRE_MIGRATE_BACKUP_KEEP) -> Path | None:
+def _backup_db_before_migration(*, keep: int = PRE_MIGRATE_BACKUP_KEEP, required: bool = False) -> Path | None:
     """Verify DB integrity first, then create a rotating timestamped pre-migration SQLite snapshot.
 
     Never overwrites existing backups when the live DB is corrupted.
@@ -830,7 +921,7 @@ def _backup_db_before_migration(*, keep: int = PRE_MIGRATE_BACKUP_KEEP) -> Path 
         finally:
             src.close()
 
-        snap_ok, snap_detail = check_db_integrity(tmp_path, quick=True)
+        snap_ok, snap_detail = check_db_integrity(tmp_path, quick=True, allow_empty=False)
         if not snap_ok:
             raise sqlite3.DatabaseError(f"snapshot integrity failed: {snap_detail}")
 
@@ -844,8 +935,9 @@ def _backup_db_before_migration(*, keep: int = PRE_MIGRATE_BACKUP_KEEP) -> Path 
             newest = existing_rotated[0]
             try:
                 if newest.stat().st_size == tmp_path.stat().st_size and _file_sha256(newest) == _file_sha256(tmp_path):
-                    tmp_path.unlink(missing_ok=True)
-                    return newest
+                    if not required or check_db_integrity(newest, quick=True, allow_empty=False)[0]:
+                        tmp_path.unlink(missing_ok=True)
+                        return newest
             except OSError:
                 pass
 
@@ -890,36 +982,43 @@ def _backup_db_before_migration(*, keep: int = PRE_MIGRATE_BACKUP_KEEP) -> Path 
             except OSError:
                 pass
         return bak_path
-    except (OSError, sqlite3.Error):
+    except (OSError, sqlite3.Error) as exc:
         try:
             tmp_path.unlink(missing_ok=True)
         except OSError:
             pass
+        if required:
+            healthy = [b["path"] for b in list_pre_migrate_backups(db_path, verify=True) if b.get("healthy")]
+            raise DatabaseBackupError(str(db_path), str(exc), healthy) from exc
+        _log.warning("Pre-migration backup skipped for up-to-date DB %s: %s", db_path, exc)
         return None
 
 
 def init_db() -> None:
     config.ensure_dirs()
-    _backup_db_before_migration()
+    state = _inspect_db_state(config.DB_PATH)
+    if state != "new":
+        _backup_db_before_migration(required=(state == "needs_migration"))
     with session() as conn:
-        conn.executescript(SCHEMA)
-        _migrate(conn)
-        clear_legacy_starter_totp(conn)
-        from .secret_store import encrypt, is_encrypted
-        for row in conn.execute(
-                "SELECT id, password FROM proxies WHERE password IS NOT NULL AND password != ''"):
-            if not is_encrypted(row["password"]):
-                conn.execute("UPDATE proxies SET password=? WHERE id=?",
-                             (encrypt(row["password"]), row["id"]))
-        for col in ("account_password", "totp_secret"):
+        if state in ("new", "needs_migration"):
+            conn.executescript(SCHEMA)
+            _migrate(conn)
+            clear_legacy_starter_totp(conn)
+            from .secret_store import encrypt, is_encrypted
             for row in conn.execute(
-                f"SELECT id, {col} AS val FROM profiles WHERE {col} IS NOT NULL AND {col} != ''"
-            ):
-                if not is_encrypted(row["val"]):
-                    conn.execute(
-                        f"UPDATE profiles SET {col}=? WHERE id=?",
-                        (encrypt(row["val"]), row["id"]),
-                    )
+                    "SELECT id, password FROM proxies WHERE password IS NOT NULL AND password != ''"):
+                if not is_encrypted(row["password"]):
+                    conn.execute("UPDATE proxies SET password=? WHERE id=?",
+                                 (encrypt(row["password"]), row["id"]))
+            for col in ("account_password", "totp_secret"):
+                for row in conn.execute(
+                    f"SELECT id, {col} AS val FROM profiles WHERE {col} IS NOT NULL AND {col} != ''"
+                ):
+                    if not is_encrypted(row["val"]):
+                        conn.execute(
+                            f"UPDATE profiles SET {col}=? WHERE id=?",
+                            (encrypt(row["val"]), row["id"]),
+                        )
         for key, value in config.DEFAULTS.items():
             conn.execute(
                 "INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)",
@@ -932,6 +1031,14 @@ def init_db() -> None:
         ensure_default_email_window(conn)
         ensure_default_module_presets(conn)
         backfill_starter_profile_fingerprints(conn)
+        if state in ("new", "needs_migration"):
+            user_ver = int(conn.execute("PRAGMA user_version").fetchone()[0])
+            if user_ver >= 1:
+                conn.execute(
+                    "INSERT INTO settings(key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (_SCHEMA_SIGNATURE_KEY, json.dumps(_current_schema_signature())),
+                )
 
 
 DEFAULT_STARTER_GROUPS: tuple[tuple[str, str, int], ...] = (
@@ -2167,6 +2274,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE ops_calendar_tasks ADD COLUMN publish_mode TEXT NOT NULL DEFAULT 'auto'")
     if cal_cols and "evidence_screenshot" not in cal_cols:
         conn.execute("ALTER TABLE ops_calendar_tasks ADD COLUMN evidence_screenshot TEXT NOT NULL DEFAULT ''")
+    if cal_cols and "version" not in cal_cols:
+        conn.execute("ALTER TABLE ops_calendar_tasks ADD COLUMN version INTEGER NOT NULL DEFAULT 1")
 
     if "locale_auto" not in columns:
         # Preserve manual overrides on pre-existing profiles whose timezone was set without matching their proxy.

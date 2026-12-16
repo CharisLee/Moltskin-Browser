@@ -12,11 +12,12 @@ import json
 import re
 import time
 from typing import Any
+import uuid
 
 from .. import bookmarks_warmup, cdp, config, db, memory_governor, social_publishers
 
 
-from .common import PLATFORM_HOME_URLS, PLATFORM_STUDIO_URLS, _new_id, _primary_platform, _running_task_ids, _slice_executor, _task_lock, effective_due_timestamp
+from .common import PLATFORM_HOME_URLS, PLATFORM_STUDIO_URLS, _new_id, _primary_platform, _queued_task_ids, _running_task_ids, _slice_executor, _task_lock, effective_due_timestamp
 from .media import _capture_task_evidence_screenshot, _classify_attention_kind, _describe_media_url, _normalize_media_urls_input, resolve_media_local_paths
 from .notifications import _trip_account_circuit_breaker, dispatch_social_notification
 
@@ -195,7 +196,7 @@ def update_calendar_task(task_id: str, payload: dict[str, Any]) -> dict[str, Any
             fields["media_urls"] = json.dumps(_normalize_media_urls_input(payload), ensure_ascii=False)
         if fields:
             fields["updated_at"] = db.now()
-            assign = ", ".join(f"{k}=?" for k in fields)
+            assign = ", ".join(f"{k}=?" for k in fields) + ", version=COALESCE(version, 1)+1"
             conn.execute(f"UPDATE ops_calendar_tasks SET {assign} WHERE id=?", (*fields.values(), task_id))
         row = conn.execute(
             "SELECT t.*, p.name AS profile_name, p.account_username "
@@ -337,8 +338,25 @@ def batch_create_calendar_tasks(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 
-def execute_calendar_task(task_id: str) -> dict[str, Any]:
-    """Execute one calendar task inside a bounded Time-Slice lease, then swap out if configured."""
+def _make_scheduled_runner(expected_version: int):
+    def _run(tid: str) -> dict[str, Any]:
+        return execute_calendar_task(tid, expected_version=expected_version, scheduled_only=True)
+
+    return _run
+
+
+def execute_calendar_task(
+    task_id: str,
+    *,
+    expected_version: int | None = None,
+    scheduled_only: bool = False,
+) -> dict[str, Any]:
+    """Execute one calendar task inside an exclusive Time-Slice lease, then swap out if configured.
+
+    When `scheduled_only=True` (automatic scheduler dispatch), the task is atomically claimed only if
+    it is still `scheduled`, matches `expected_version`, is currently due, and has not expired past
+    the missed-grace window. Manual runs/retries pass `scheduled_only=False`.
+    """
     from .. import launcher
 
     with _task_lock:
@@ -346,15 +364,135 @@ def execute_calendar_task(task_id: str) -> dict[str, Any]:
             return {"task_id": task_id, "status": "running", "summary": "任务正在执行中"}
         _running_task_ids.add(task_id)
 
+    claimed = False
+    claimed_version = 1
+    lease_owner = f"timeslice:{task_id}:{uuid.uuid4().hex[:8]}"
+    lease_profile_id = ""
+    prof: Any = None
+    swapped_out = False
+    summary = ""
+    overdue_notif: dict[str, str] | None = None
     try:
         with db.session() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             task = conn.execute("SELECT * FROM ops_calendar_tasks WHERE id=?", (task_id,)).fetchone()
             if task is None:
+                if scheduled_only:
+                    return {
+                        "task_id": task_id,
+                        "status": "skipped",
+                        "skipped": True,
+                        "reason": "deleted",
+                        "summary": "排期任务已删除，跳过过期队列任务",
+                    }
                 raise KeyError("排期任务不存在")
-            conn.execute(
-                "UPDATE ops_calendar_tasks SET status='running', updated_at=? WHERE id=?",
-                (db.now(), task_id),
-            )
+
+            cur_status = str(task["status"] or "")
+            raw_ver = task["version"] if "version" in task.keys() else 1
+            cur_ver = int(1 if raw_ver is None else raw_ver)
+            if scheduled_only:
+                if cur_status != "scheduled":
+                    return {
+                        "task_id": task_id,
+                        "status": cur_status,
+                        "skipped": True,
+                        "reason": "status_changed",
+                        "summary": f"排期状态已变更为 {cur_status}，跳过过期队列任务",
+                    }
+                if expected_version is not None and cur_ver != expected_version:
+                    return {
+                        "task_id": task_id,
+                        "status": cur_status,
+                        "skipped": True,
+                        "reason": "stale_version",
+                        "summary": "排期已更新或改期，跳过过期队列任务",
+                    }
+                now_ts = time.time()
+                due_ts = effective_due_timestamp(task_id, task["scheduled_at"], task["jitter_minutes"])
+                if due_ts > now_ts:
+                    return {
+                        "task_id": task_id,
+                        "status": "scheduled",
+                        "skipped": True,
+                        "reason": "rescheduled",
+                        "summary": "排期尚未到期，跳过过期队列任务",
+                    }
+                raw_grace = db.get_settings({"social_missed_grace_minutes": 60}, conn=conn).get(
+                    "social_missed_grace_minutes"
+                )
+                grace_min = max(0, int(60 if raw_grace is None else raw_grace))
+                max_window_sec = grace_min * 60 if grace_min > 0 else 86400
+                if (now_ts - due_ts) > max_window_sec:
+                    if grace_min > 0:
+                        miss_msg = f"错过预定发布时间（休眠/离线超过 {grace_min} 分钟），已跳过防扎堆补发"
+                        cur = conn.execute(
+                            "UPDATE ops_calendar_tasks SET status='failed', result_summary=?, "
+                            "version=COALESCE(version, 1)+1, updated_at=? "
+                            "WHERE id=? AND status='scheduled' AND COALESCE(version, 1)=?",
+                            (miss_msg, db.now(), task_id, cur_ver),
+                        )
+                        if cur.rowcount == 1:
+                            overdue_notif = {
+                                "platform": str(task["platform"] or "Web"),
+                                "title": str(task["title"] or ""),
+                                "profile_id": str(task["profile_id"] or ""),
+                                "message": miss_msg,
+                            }
+                        return {
+                            "task_id": task_id,
+                            "status": "failed",
+                            "skipped": True,
+                            "reason": "overdue",
+                            "summary": miss_msg,
+                        }
+                    return {
+                        "task_id": task_id,
+                        "status": "scheduled",
+                        "skipped": True,
+                        "reason": "overdue",
+                        "summary": "排期已超过补发窗口，跳过执行",
+                    }
+
+            profile_id = task["profile_id"]
+            task_type = task["task_type"]
+            if profile_id:
+                if not memory_governor.try_acquire_lease(profile_id, f"timeslice:{task_type}", owner=lease_owner):
+                    return {
+                        "task_id": task_id,
+                        "status": cur_status if scheduled_only else "busy",
+                        "skipped": True,
+                        "reason": "profile_busy",
+                        "summary": "目标窗口正在执行其他任务，等待下一轮调度"
+                        if scheduled_only
+                        else "目标窗口正在执行其他任务，请稍后重试",
+                    }
+                lease_profile_id = profile_id
+
+            if scheduled_only:
+                claim_cur = conn.execute(
+                    "UPDATE ops_calendar_tasks SET status='running', version=COALESCE(version, 1)+1, updated_at=? "
+                    "WHERE id=? AND status='scheduled' AND COALESCE(version, 1)=?",
+                    (db.now(), task_id, cur_ver),
+                )
+            else:
+                claim_cur = conn.execute(
+                    "UPDATE ops_calendar_tasks SET status='running', version=COALESCE(version, 1)+1, updated_at=? "
+                    "WHERE id=? AND status != 'running'",
+                    (db.now(), task_id),
+                )
+            if claim_cur.rowcount != 1:
+                if lease_profile_id:
+                    memory_governor.release_lease(lease_profile_id, owner=lease_owner)
+                    lease_profile_id = ""
+                return {
+                    "task_id": task_id,
+                    "status": cur_status,
+                    "skipped": True,
+                    "reason": "claim_conflict",
+                    "summary": "排期状态已变化或正在执行，跳过重复运行",
+                }
+            claimed = True
+            claimed_version = cur_ver + 1
 
         profile_id = task["profile_id"]
         task_type = task["task_type"]
@@ -365,9 +503,11 @@ def execute_calendar_task(task_id: str) -> dict[str, Any]:
             summary = "未绑定目标窗口，已完成排期标记"
             with db.session() as conn:
                 conn.execute(
-                    "UPDATE ops_calendar_tasks SET status='completed', last_run_at=?, result_summary=?, updated_at=? WHERE id=?",
-                    (db.now(), summary, db.now(), task_id),
+                    "UPDATE ops_calendar_tasks SET status='completed', last_run_at=?, result_summary=?, "
+                    "version=COALESCE(version, 1)+1, updated_at=? WHERE id=? AND status='running' AND COALESCE(version, 1)=?",
+                    (db.now(), summary, db.now(), task_id, claimed_version),
                 )
+            claimed = False
             return {"task_id": task_id, "status": "completed", "summary": summary}
 
         with db.session() as conn:
@@ -387,9 +527,11 @@ def execute_calendar_task(task_id: str) -> dict[str, Any]:
             now_iso = db.now()
             with db.session() as conn:
                 conn.execute(
-                    "UPDATE ops_calendar_tasks SET status='failed', last_run_at=?, result_summary=?, updated_at=? WHERE id=?",
-                    (now_iso, summary, now_iso, task_id),
+                    "UPDATE ops_calendar_tasks SET status='failed', last_run_at=?, result_summary=?, "
+                    "version=COALESCE(version, 1)+1, updated_at=? WHERE id=? AND status='running' AND COALESCE(version, 1)=?",
+                    (now_iso, summary, now_iso, task_id, claimed_version),
                 )
+            claimed = False
             dispatch_social_notification(
                 title=f"社媒发帖素材缺失 · {platform}",
                 message=f"窗口「{prof['name']}」任务《{task['title']}》：{summary}",
@@ -399,11 +541,8 @@ def execute_calendar_task(task_id: str) -> dict[str, Any]:
             return {"task_id": task_id, "status": "failed", "swapped_out": False, "summary": summary}
 
         was_running = active_sess is not None
-        memory_governor.acquire_lease(profile_id, f"timeslice:{task_type}")
-        swapped_out = False
         should_hibernate = swap_after
         final_status = "completed"
-        summary = ""
         evidence_file = str(task["evidence_screenshot"] if "evidence_screenshot" in task.keys() else "")
         try:
             if not was_running:
@@ -475,8 +614,11 @@ def execute_calendar_task(task_id: str) -> dict[str, Any]:
                 final_status = "completed"
                 should_hibernate = swap_after
         finally:
-            memory_governor.release_lease(profile_id)
-            if should_hibernate and not int(prof["pinned_resident"] or 0):
+            released = False
+            if lease_profile_id:
+                released = memory_governor.release_lease(lease_profile_id, owner=lease_owner)
+                lease_profile_id = ""
+            if released and should_hibernate and prof is not None and not int(prof["pinned_resident"] or 0):
                 try:
                     memory_governor.hibernate_profile(profile_id, reason="timeslice_complete", force=False)
                     swapped_out = True
@@ -487,9 +629,11 @@ def execute_calendar_task(task_id: str) -> dict[str, Any]:
         now_iso = db.now()
         with db.session() as conn:
             conn.execute(
-                "UPDATE ops_calendar_tasks SET status=?, last_run_at=?, result_summary=?, evidence_screenshot=?, updated_at=? WHERE id=?",
-                (final_status, now_iso, summary[:300], evidence_file, now_iso, task_id),
+                "UPDATE ops_calendar_tasks SET status=?, last_run_at=?, result_summary=?, evidence_screenshot=?, "
+                "version=COALESCE(version, 1)+1, updated_at=? WHERE id=? AND status='running' AND COALESCE(version, 1)=?",
+                (final_status, now_iso, summary[:300], evidence_file, now_iso, task_id, claimed_version),
             )
+        claimed = False
         if task_type == "post":
             notif_level = "error" if final_status == "failed" else ("warn" if final_status == "pending_approval" else "ok")
             notif_title = (
@@ -524,11 +668,14 @@ def execute_calendar_task(task_id: str) -> dict[str, Any]:
             "evidence_url": f"/api/v1/social-ops/evidence/{evidence_file}" if evidence_file else "",
         }
     except Exception as exc:  # noqa: BLE001
+        if not claimed:
+            raise
         err_msg = str(exc)[:260]
         with db.session() as conn:
             conn.execute(
-                "UPDATE ops_calendar_tasks SET status='failed', last_run_at=?, result_summary=?, updated_at=? WHERE id=?",
-                (db.now(), f"执行异常：{err_msg}", db.now(), task_id),
+                "UPDATE ops_calendar_tasks SET status='failed', last_run_at=?, result_summary=?, "
+                "version=COALESCE(version, 1)+1, updated_at=? WHERE id=? AND status='running' AND COALESCE(version, 1)=?",
+                (db.now(), f"执行异常：{err_msg}", db.now(), task_id, claimed_version),
             )
         dispatch_social_notification(
             title="社媒排期执行失败",
@@ -538,15 +685,28 @@ def execute_calendar_task(task_id: str) -> dict[str, Any]:
         )
         return {"task_id": task_id, "status": "failed", "summary": err_msg}
     finally:
+        if lease_profile_id:
+            memory_governor.release_lease(lease_profile_id, owner=lease_owner)
         with _task_lock:
             _running_task_ids.discard(task_id)
+        if overdue_notif is not None:
+            dispatch_social_notification(
+                title=f"社媒排期已错过 · {overdue_notif['platform']}",
+                message=f"《{overdue_notif['title']}》{overdue_notif['message']}，可在异常与消息中一键补发。",
+                level="warn",
+                extra={
+                    "task_id": task_id,
+                    "profile_id": overdue_notif["profile_id"],
+                    "platform": overdue_notif["platform"],
+                },
+            )
 
 
 def tick_due_timeslice_tasks() -> int:
     """Dispatch due `scheduled` tasks in waves bounded by `timeslice_concurrency`."""
     slice_cap = max(1, int(db.get_setting("timeslice_concurrency", 3)))
     with _task_lock:
-        in_flight = len(_running_task_ids)
+        in_flight = len(_running_task_ids | _queued_task_ids)
     available_slots = max(0, slice_cap - in_flight)
     if available_slots == 0:
         return 0
@@ -556,15 +716,19 @@ def tick_due_timeslice_tasks() -> int:
     max_window_sec = grace_min * 60 if grace_min > 0 else 86400
     with db.session() as conn:
         rows = conn.execute(
-            "SELECT id, profile_id, platform, title, scheduled_at, jitter_minutes FROM ops_calendar_tasks "
+            "SELECT id, profile_id, platform, title, scheduled_at, jitter_minutes, version FROM ops_calendar_tasks "
             "WHERE status = 'scheduled' ORDER BY scheduled_at ASC LIMIT 25"
         ).fetchall()
 
     dispatched = 0
+    claimed_profiles_in_wave: set[str] = set()
     for r in rows:
         tid = r["id"]
+        pid = str(r["profile_id"] or "")
+        raw_ver = r["version"] if "version" in r.keys() else 1
+        ver = int(1 if raw_ver is None else raw_ver)
         with _task_lock:
-            if tid in _running_task_ids:
+            if tid in _running_task_ids or tid in _queued_task_ids:
                 continue
         due_ts = effective_due_timestamp(tid, r["scheduled_at"], r["jitter_minutes"])
         if due_ts > now_ts:
@@ -576,19 +740,34 @@ def tick_due_timeslice_tasks() -> int:
                 now_iso = db.now()
                 with db.session() as conn:
                     conn.execute(
-                        "UPDATE ops_calendar_tasks SET status='failed', result_summary=?, updated_at=? WHERE id=? AND status='scheduled'",
-                        (miss_msg, now_iso, tid),
+                        "UPDATE ops_calendar_tasks SET status='failed', result_summary=?, "
+                        "version=COALESCE(version, 1)+1, updated_at=? "
+                        "WHERE id=? AND status='scheduled' AND COALESCE(version, 1)=?",
+                        (miss_msg, now_iso, tid, ver),
                     )
                 dispatch_social_notification(
                     title=f"社媒排期已错过 · {r['platform'] or 'Web'}",
                     message=f"《{r['title']}》{miss_msg}，可在异常与消息中一键补发。",
                     level="warn",
-                    extra={"task_id": tid, "profile_id": r["profile_id"] or "", "platform": r["platform"] or ""},
+                    extra={"task_id": tid, "profile_id": pid, "platform": r["platform"] or ""},
                 )
+            continue
+        if pid and (pid in claimed_profiles_in_wave or memory_governor.has_active_lease(pid)):
             continue
         if dispatched >= available_slots:
             break
-        _slice_executor.submit(execute_calendar_task, tid)
+        fut = _slice_executor.submit(_make_scheduled_runner(ver), tid)
+        if hasattr(fut, "add_done_callback"):
+            with _task_lock:
+                _queued_task_ids.add(tid)
+
+            def _clear_queued(_f: Any, _tid: str = tid) -> None:
+                with _task_lock:
+                    _queued_task_ids.discard(_tid)
+
+            fut.add_done_callback(_clear_queued)
+        if pid:
+            claimed_profiles_in_wave.add(pid)
         dispatched += 1
     return dispatched
 

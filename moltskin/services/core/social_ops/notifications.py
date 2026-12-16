@@ -150,7 +150,7 @@ def _trip_account_circuit_breaker(profile_id: str, exclude_task_id: str, reason:
         cur = conn.execute(
             """
             UPDATE ops_calendar_tasks
-               SET status = 'cancelled', result_summary = ?, updated_at = ?
+               SET status = 'cancelled', result_summary = ?, version = COALESCE(version, 1) + 1, updated_at = ?
              WHERE profile_id = ? AND status = 'scheduled' AND task_type = 'post' AND id != ?
             """,
             (note, db.now(), profile_id, exclude_task_id),
@@ -172,7 +172,7 @@ def emergency_pause_scheduled_tasks(*, domain: str = "social", profile_id: str |
     now_iso = db.now()
     with db.session() as conn:
         cur = conn.execute(
-            f"UPDATE ops_calendar_tasks SET status = 'cancelled', result_summary = ?, updated_at = ? WHERE {' AND '.join(clauses)}",
+            f"UPDATE ops_calendar_tasks SET status = 'cancelled', result_summary = ?, version = COALESCE(version, 1) + 1, updated_at = ? WHERE {' AND '.join(clauses)}",
             (note, now_iso, *params),
         )
         paused = int(cur.rowcount or 0)
@@ -187,7 +187,7 @@ def resume_paused_tasks(*, domain: str = "social") -> dict[str, Any]:
         cur = conn.execute(
             """
             UPDATE ops_calendar_tasks
-               SET status = 'scheduled', result_summary = '已恢复待发排期', updated_at = ?
+               SET status = 'scheduled', result_summary = '已恢复待发排期', version = COALESCE(version, 1) + 1, updated_at = ?
              WHERE domain = ?
                AND status = 'cancelled'
                AND (result_summary LIKE '[紧急暂停]%' OR result_summary LIKE '[自动熔断]%')

@@ -151,7 +151,9 @@ def capture_live_window_page(payload: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("该窗口尚未打开，请先打开窗口或切换到「输入网址抓取」")
 
     launched_here = False
-    memory_governor.acquire_lease(profile_id, "scraper:single_capture")
+    lease_owner = f"scraper:single_capture:{profile_id}:{time.monotonic_ns()}"
+    if not memory_governor.try_acquire_lease(profile_id, "scraper:single_capture", owner=lease_owner):
+        raise ValueError("该窗口正在执行其他后台任务，请稍后再试")
     try:
         if raw_url and not was_running:
             memory_governor.ensure_capacity_for_launch(profile_id, force_evict_idle=True)
@@ -178,8 +180,8 @@ def capture_live_window_page(payload: dict[str, Any]) -> dict[str, Any]:
             requested_fields=req_fields,
         )
     finally:
-        memory_governor.release_lease(profile_id)
-        if raw_url and swap_out_after and launched_here and not int(prof["pinned_resident"] or 0):
+        released = memory_governor.release_lease(profile_id, owner=lease_owner)
+        if released and raw_url and swap_out_after and launched_here and not int(prof["pinned_resident"] or 0):
             try:
                 memory_governor.hibernate_profile(profile_id, reason="scraper_single_swap", force=False)
             except Exception:  # noqa: BLE001

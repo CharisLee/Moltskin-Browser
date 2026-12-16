@@ -36,6 +36,7 @@ _NEGATIVE_KEYWORDS = (
 )
 
 _running_task_ids: set[str] = set()
+_queued_task_ids: set[str] = set()
 _task_lock = threading.Lock()
 _slice_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="moltskin-timeslice")
 

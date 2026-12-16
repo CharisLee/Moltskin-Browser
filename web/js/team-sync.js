@@ -238,23 +238,29 @@
     return parts.join("");
   };
 
-  window.teamSyncNow = async function teamSyncNow() {
+  window.teamSyncNow = async function teamSyncNow(allowCrossOs = false) {
     const btns = [$("tsSyncNowBtn"), $("winTeamSyncBtn")].filter(Boolean);
     btns.forEach((b) => { b.disabled = true; });
     if ($("tsActionMsg")) $("tsActionMsg").textContent = "正在执行团队三路双向同步…";
+    let pendingCrossOs = [];
     try {
-      const res = await api("/sync/now", { method: "POST", body: JSON.stringify({ allow_cross_os: true }) });
+      const res = await api("/sync/now", {
+        method: "POST",
+        body: JSON.stringify({ allow_cross_os: Boolean(allowCrossOs) }),
+      });
+      pendingCrossOs = Array.isArray(res.cross_os_pending) ? res.cross_os_pending : [];
       const parts = [
         `拉取 ${res.pulled || 0}`,
         `推送 ${res.pushed || 0}`,
       ];
       if (res.unchanged) parts.push(`无变化 ${res.unchanged}`);
+      if (pendingCrossOs.length) parts.push(`跨系统待确认 ${pendingCrossOs.length}`);
       if (res.conflicts?.length) parts.push(`冲突 ${res.conflicts.length}`);
       if (res.skipped_locked) parts.push(`占用跳过 ${res.skipped_locked}`);
       if (res.errors?.length) parts.push(`异常 ${res.errors.length}`);
       const msg = `同步完成：${parts.join("，")}`;
       if ($("tsActionMsg")) $("tsActionMsg").textContent = msg;
-      toast(msg, Boolean(res.conflicts?.length || res.errors?.length));
+      toast(msg, Boolean(pendingCrossOs.length || res.conflicts?.length || res.errors?.length));
       await Promise.all([
         refreshTeamSyncStatus(true),
         typeof refresh === "function" ? refresh({ silent: true }) : Promise.resolve(),
@@ -264,6 +270,19 @@
       toast(err.message, true);
     } finally {
       btns.forEach((b) => { b.disabled = false; });
+    }
+    if (pendingCrossOs.length && !allowCrossOs) {
+      const preview = pendingCrossOs
+        .slice(0, 5)
+        .map((item) => `· ${esc(item.name || item.profile_id)}（${esc(item.origin_os || "未知")} → ${esc(item.current_os || "当前")}）`)
+        .join("<br>");
+      const more = pendingCrossOs.length > 5 ? `<br>…等共 ${pendingCrossOs.length} 个窗口` : "";
+      const ok = await askConfirm({
+        title: "跨系统指纹风险提示",
+        text: `以下 ${pendingCrossOs.length} 个云端窗口来自其他操作系统，尚未写入本地：<br>${preview}${more}<br>跨系统打开可能导致字体与渲染指纹差异，确认仍要拉取吗？`,
+        okText: "仍要同步",
+      });
+      if (ok) return window.teamSyncNow(true);
     }
   };
 

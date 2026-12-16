@@ -25,6 +25,7 @@ import sys
 import threading
 import time
 from typing import Any
+import uuid
 
 from . import cdp, config, db
 
@@ -128,32 +129,48 @@ def active_automation_profile_ids(*, window_sec: float = AUTOMATION_ACTIVE_WINDO
     return active
 
 
-def acquire_lease(profile_id: str, reason: str = "timeslice") -> None:
+def acquire_lease(profile_id: str, reason: str = "timeslice", *, owner: str | None = None) -> str:
     now_ts = time.time()
+    token = owner or f"{reason}:{uuid.uuid4().hex[:8]}"
     with _lock:
-        _active_leases[profile_id] = {"reason": reason, "acquired_at": now_ts}
+        _active_leases[profile_id] = {"reason": reason, "owner": token, "acquired_at": now_ts}
         _last_activity[profile_id] = now_ts
+    return token
 
 
-def try_acquire_lease(profile_id: str, reason: str = "timeslice") -> bool:
+def try_acquire_lease(profile_id: str, reason: str = "timeslice", *, owner: str | None = None) -> bool:
     """Atomically acquire a background lease only if no other lease currently owns this profile."""
     now_ts = time.time()
+    token = owner or reason
     with _lock:
         if profile_id in _active_leases:
             return False
-        _active_leases[profile_id] = {"reason": reason, "acquired_at": now_ts}
+        _active_leases[profile_id] = {"reason": reason, "owner": token, "acquired_at": now_ts}
         _last_activity[profile_id] = now_ts
         return True
 
 
-def release_lease(profile_id: str, *, reason: str | None = None) -> None:
+def has_active_lease(profile_id: str) -> bool:
+    """Return True when any exclusive background lease currently owns `profile_id`."""
+    if not profile_id:
+        return False
     with _lock:
-        if reason is not None:
-            current = _active_leases.get(profile_id)
-            if not current or current.get("reason") != reason:
-                return
+        return profile_id in _active_leases
+
+
+def release_lease(profile_id: str, *, reason: str | None = None, owner: str | None = None) -> bool:
+    """Release a profile lease; when `owner` or `reason` is supplied, only release if it matches."""
+    with _lock:
+        current = _active_leases.get(profile_id)
+        if not current:
+            return False
+        if owner is not None and current.get("owner") != owner:
+            return False
+        if reason is not None and current.get("reason") != reason:
+            return False
         _active_leases.pop(profile_id, None)
         _last_activity[profile_id] = time.time()
+        return True
 
 
 def active_leases_snapshot() -> dict[str, dict[str, Any]]:

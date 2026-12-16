@@ -347,6 +347,22 @@ async def database_corruption_handler(request: Request, exc: db.DatabaseCorrupti
     )
 
 
+@app.exception_handler(db.DatabaseBackupError)
+async def database_backup_handler(request: Request, exc: db.DatabaseBackupError):
+    return JSONResponse(
+        status_code=503,
+        content={
+            "error": {
+                "code": "DATABASE_BACKUP_FAILED",
+                "db_path": exc.db_path,
+                "detail": exc.detail,
+                "healthy_backups": exc.healthy_backups,
+                "message": str(exc),
+            }
+        },
+    )
+
+
 
 
 @app.post("/api/v1/system/prepare-quit")
