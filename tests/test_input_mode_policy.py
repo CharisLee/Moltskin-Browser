@@ -313,7 +313,9 @@ def test_http_api_sdk_and_mcp_input_mode_forwarding_and_validation(data_dir, mon
         seen.append((name, kwargs.get("humanize_input")))
         return {"target_id": "t1", "ok": True, "humanized": kwargs.get("humanize_input") == "human"}
 
-    monkeypatch.setattr(main, "_running_chromium_dir", lambda pid: data_dir)
+    from moltskin.services.core import profile_helpers
+
+    monkeypatch.setattr(profile_helpers, "_running_chromium_dir", lambda pid: data_dir)
     monkeypatch.setattr(cdp_async, "dispatch", fake_dispatch)
 
     token = get_token()

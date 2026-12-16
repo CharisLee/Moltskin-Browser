@@ -196,8 +196,10 @@ def test_rejected_directory_rolls_back_only_its_row(api, monkeypatch):
     collision.mkdir()
     (collision / "keep").touch()
     ids = iter(["pf_collision", "pf_new"])
-    real_id = main.new_id
-    monkeypatch.setattr(main, "new_id", lambda prefix: next(ids) if prefix == "pf" else real_id(prefix))
+    from moltskin.services.core import profile_helpers
+
+    real_id = profile_helpers.new_id
+    monkeypatch.setattr(profile_helpers, "new_id", lambda prefix: next(ids) if prefix == "pf" else real_id(prefix))
     result = import_rows(api, [
         {"name": "collision", "group": "unused", "proxy": {"host": "proxy.invalid", "port": 80}},
         {"name": "valid"},

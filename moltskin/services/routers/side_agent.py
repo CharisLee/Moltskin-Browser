@@ -11,6 +11,7 @@ from fastapi.responses import Response, StreamingResponse
 
 from ..core import agent as side_agent
 from ..core import data_export, db, security, social_accounts
+from ..core.profile_helpers import get_profile_row
 
 router = APIRouter()
 
@@ -94,17 +95,13 @@ def list_side_agent_memories(request: Request):
 
 @router.get("/api/v1/agent/memories/{profile_id}")
 def get_side_agent_memory(profile_id: str):
-    from ..core import main as _main
-
-    _main.get_profile_row(profile_id)
+    get_profile_row(profile_id)
     return {"data": side_agent.get_window_memory(profile_id)}
 
 
 @router.put("/api/v1/agent/memories/{profile_id}")
 def put_side_agent_memory(profile_id: str, payload: dict[str, Any]):
-    from ..core import main as _main
-
-    _main.get_profile_row(profile_id)
+    get_profile_row(profile_id)
     facts_raw = payload.get("facts")
     facts = facts_raw if isinstance(facts_raw, list) else None
     persona = str(payload["persona"]) if "persona" in payload and payload["persona"] is not None else None

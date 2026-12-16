@@ -5,22 +5,12 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
 
 from ..core import db
+from ..core.schemas import GroupCreate, GroupUpdate
 from .common import new_id
 
 router = APIRouter(tags=["groups"])
-
-
-class GroupCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=80)
-    parent_id: str | None = None
-
-
-class GroupUpdate(BaseModel):
-    name: str | None = None
-    parent_id: str | None = None
 
 
 @router.get("/api/v1/groups")

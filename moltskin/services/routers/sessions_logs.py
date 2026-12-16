@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 
 from ..core import db, launcher, security
+from ..core.profile_helpers import raise_launch_error
 
 router = APIRouter(tags=["sessions-logs"])
 
@@ -46,8 +47,6 @@ def get_session(session_id: str, request: Request):
 
 @router.post("/api/v1/sessions/{session_id}/stop")
 def stop_session(session_id: str, request: Request):
-    from ..core import main as _main
-
     with db.session() as conn:
         row = conn.execute("SELECT profile_id FROM sessions WHERE id=?", (session_id,)).fetchone()
     if row is not None:
@@ -57,7 +56,7 @@ def stop_session(session_id: str, request: Request):
     try:
         return {"data": launcher.stop(session_id)}
     except launcher.LaunchError as exc:
-        _main.raise_launch_error(exc)
+        raise_launch_error(exc)
 
 
 @router.get("/api/v1/logs")

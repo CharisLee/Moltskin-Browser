@@ -122,7 +122,9 @@ def test_live_relay_mocked_dispatch_and_control(tmp_path, monkeypatch):
         )
         pid = created.json()["data"]["id"]
 
-        monkeypatch.setattr(main, "_running_chromium_dir", lambda _pid: tmp_path)
+        from moltskin.services.core import profile_helpers
+
+        monkeypatch.setattr(profile_helpers, "_running_chromium_dir", lambda _pid: tmp_path)
         monkeypatch.setattr(live_view.live_manager, "get_or_create", lambda *_a, **_kw: _FakeRelay())
 
         r1 = client.post(

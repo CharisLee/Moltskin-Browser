@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Request
 
 from ..core import db, jobs, launcher, security
-from .common import BatchRequest
+from ..core.schemas import JobBatchRequest
 
 router = APIRouter(tags=["jobs"])
 
@@ -24,7 +24,7 @@ def get_job(job_id: str):
 
 
 @router.post("/api/v1/profiles/batch-async")
-def batch_async(payload: BatchRequest, request: Request):
+def batch_async(payload: JobBatchRequest, request: Request):
     """批量打开/关闭并返回 job_id，前端轮询进度。"""
     ok_acl, acl_code, acl_msg = security.check_profile_acl(getattr(request.state, "auth", None), payload.ids)
     if not ok_acl:

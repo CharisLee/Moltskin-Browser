@@ -161,14 +161,17 @@ class GroupUpdate(BaseModel):
     parent_id: str | None = None
 
 
-class BatchRequest(BaseModel):
+class JobBatchRequest(BaseModel):
     action: str
     ids: list[str] = Field(min_length=1)
     group_id: str | None = None
-    module: str | None = None
-    modules: list[str] | None = None
     tags: list[str] | None = None
     delete_data: bool = True
+
+
+class BatchRequest(JobBatchRequest):
+    module: str | None = None
+    modules: list[str] | None = None
 
 
 class ProfileReorderRequest(BaseModel):

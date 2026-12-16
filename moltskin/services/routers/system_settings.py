@@ -25,8 +25,16 @@ from moltskin import __version__
 from moltskin._platforms import current as host_platform
 
 from ..core import agent as side_agent
-from ..core import chromium, chromium_presets, config, db, launcher, profile_defaults
+from ..core import chromium, chromium_presets, config, db, launcher, profile_defaults, profile_helpers
+from ..core.profile_helpers import (
+    _check_chromium_proxy,
+    _check_engine_options,
+    _normalize_modules,
+    _set_profile_module,
+    _validate_badge_color,
+)
 from ..core.proxy_settings import chromium_proxy_server
+from ..core.schemas import ImportedProfile, PROFILE_FORMAT_VERSION
 from ..core.security import (
     VALID_SCOPES,
     create_scoped_token,
@@ -36,8 +44,6 @@ from ..core.security import (
 )
 
 router = APIRouter()
-
-PROFILE_FORMAT_VERSION = 17
 
 
 class ImportRequest(BaseModel):
@@ -248,15 +254,13 @@ def _profile_export(ids: list[str] | None = None):
 
 
 def _read_import_profile(raw: Any):
-    from ..core import main as _main
-
-    item = _main.ImportedProfile.model_validate(raw)
+    item = ImportedProfile.model_validate(raw)
     item.name = item.name.strip()
     if not item.name:
         raise ValueError("名称为空")
     if item.startup_page == "custom" and not item.startup_urls:
         raise ValueError("自定义启动页模式请至少填写一个网址")
-    _main._check_engine_options(item.engine, item.local_fonts, item.fingerprint, item)
+    _check_engine_options(item.engine, item.local_fonts, item.fingerprint, item)
     if item.proxy:
         chromium_proxy_server({**item.proxy.model_dump(), "password": item.proxy.password})
     elif item.proxy_id:
@@ -268,10 +272,8 @@ def _read_import_profile(raw: Any):
 
 
 def _store_import_profile(item: Any) -> str:
-    from ..core import main as _main
-
     ts = db.now()
-    profile_id = _main.new_id("pf")
+    profile_id = profile_helpers.new_id("pf")
     user_data_dir = config.PROFILES_DIR / profile_id
     with ExitStack() as cleanup:
         with db.session() as conn:
@@ -285,7 +287,7 @@ def _store_import_profile(item: Any) -> str:
                 if group:
                     group_id = group["id"]
                 else:
-                    group_id = _main.new_id("grp")
+                    group_id = profile_helpers.new_id("grp")
                     conn.execute(
                         "INSERT INTO groups(id, name, created_at, updated_at) VALUES (?, ?, ?, ?)",
                         (group_id, group_name, ts, ts),
@@ -302,7 +304,7 @@ def _store_import_profile(item: Any) -> str:
                 if match:
                     proxy_id = match["id"]
                 else:
-                    proxy_id = _main.new_id("px")
+                    proxy_id = profile_helpers.new_id("px")
                     conn.execute(
                         "INSERT INTO proxies(id, name, protocol, host, port, username, password, status, created_at, updated_at) "
                         "VALUES (?, ?, ?, ?, ?, ?, '', 'unchecked', ?, ?)",
@@ -310,7 +312,7 @@ def _store_import_profile(item: Any) -> str:
                     )
 
             if proxy_id:
-                _main._check_chromium_proxy(conn, proxy_id)
+                _check_chromium_proxy(conn, proxy_id)
             conn.execute(
                 "INSERT INTO profiles(id, name, group_id, proxy_id, tags, remark, os, fingerprint, "
                 "user_data_dir, headless, status, created_at, updated_at, engine, chromium_version, local_fonts, media_capture, "
@@ -366,11 +368,11 @@ def _store_import_profile(item: Any) -> str:
                     item.webgl_debug_info,
                     item.hardware_reporting,
                     str(item.badge_text or "").strip()[:32],
-                    _main._validate_badge_color(item.badge_color),
+                    _validate_badge_color(item.badge_color),
                 ),
             )
-            _main._set_profile_module(
-                conn, profile_id, _main._normalize_modules(item.modules, item.module)
+            _set_profile_module(
+                conn, profile_id, _normalize_modules(item.modules, item.module)
             )
             user_data_dir.mkdir(mode=0o700)
             cleanup.callback(user_data_dir.rmdir)

@@ -208,7 +208,9 @@ def test_snapshot_clients_forward_cursor_and_labels_to_same_tab(data_dir, monkey
         assert requested_fields == ["Field A"]
         return {"text": "continued", "next_text_offset": None}
 
-    monkeypatch.setattr(main, "_running_chromium_dir", lambda profile_id: data_dir)
+    from moltskin.services.core import profile_helpers
+
+    monkeypatch.setattr(profile_helpers, "_running_chromium_dir", lambda profile_id: data_dir)
     monkeypatch.setattr(cdp, "snapshot", snapshot)
     token = get_token()
     with TestClient(main.app, headers={"Authorization": f"Bearer {token}"}) as client:

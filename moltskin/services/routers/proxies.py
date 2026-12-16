@@ -11,29 +11,13 @@ from fastapi import APIRouter, Body, HTTPException
 from pydantic import BaseModel, Field
 
 from ..core import db, geoip, launcher, proxy_checker, proxy_parser, social_accounts
+from ..core.profile_helpers import get_profile_row, serialize_profile
 from ..core.proxy_settings import chromium_proxy_server, normalize_host
+from ..core.schemas import ProxyCreate, ProxyUpdate
 from ..core.secret_store import decrypt, encrypt
 from .common import new_id
 
 router = APIRouter(tags=["proxies"])
-
-
-class ProxyCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=80)
-    protocol: str = "http"
-    host: str = Field(min_length=1)
-    port: int = Field(gt=0, lt=65536)
-    username: str | None = None
-    password: str | None = None
-
-
-class ProxyUpdate(BaseModel):
-    name: str | None = None
-    protocol: str | None = None
-    host: str | None = None
-    port: int | None = None
-    username: str | None = None
-    password: str | None = None
 
 
 class ProxyParseRequest(BaseModel):
@@ -394,8 +378,6 @@ def get_direct_ip(refresh: bool = False, channel: str = "ipinfo"):
 
 @router.put("/api/v1/profiles/{profile_id}/proxy")
 def assign_profile_proxy(profile_id: str, payload: ProfileProxyAssignRequest):
-    from ..core import main as _main
-
     check_res: dict[str, Any] | None = None
     with db.session() as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -459,8 +441,8 @@ def assign_profile_proxy(profile_id: str, payload: ProfileProxyAssignRequest):
             check_res = proxy_checker.check_and_save(dict(px_row), channel=payload.channel)
 
     db.log("profile.proxy_assign", profile_id, {"mode": payload.mode, "proxy_id": target_proxy_id})
-    updated = _main.get_profile_row(profile_id)
-    return {"data": {"profile": _main.serialize_profile(updated), "check": check_res}}
+    updated = get_profile_row(profile_id)
+    return {"data": {"profile": serialize_profile(updated), "check": check_res}}
 
 
 @router.post("/api/v1/profiles/{profile_id}/align-proxy")

@@ -16,9 +16,15 @@ from ..core import (
     jobs,
     launcher,
     memory_governor,
+    profile_helpers,
     social_accounts,
     vault as secret_vault,
     window_manager,
+)
+from ..core.profile_helpers import (
+    _raise_cdp_error,
+    get_profile_row,
+    raise_launch_error,
 )
 from ..core.secret_store import decrypt
 from .common import new_id
@@ -27,15 +33,7 @@ router = APIRouter()
 
 
 def _running_chromium_dir(profile_id: str) -> Path:
-    from ..core import main as _main
-
-    return _main._running_chromium_dir(profile_id)
-
-
-def _raise_cdp_error(exc: cdp.CDPError):
-    from ..core import main as _main
-
-    _main._raise_cdp_error(exc)
+    return profile_helpers._running_chromium_dir(profile_id)
 
 
 def _resolve_running_dir_if_alive(profile_id: str) -> Path | None:
@@ -76,10 +74,8 @@ def _execute_profile_warmup(
     dwell_seconds: float = 2.0,
     scroll_rounds: int = 2,
 ) -> dict[str, Any]:
-    from ..core import main as _main
-
     with memory_governor.WindowLease(profile_id, "warmup"):
-        _main.get_profile_row(profile_id)
+        get_profile_row(profile_id)
         return bookmarks_warmup.warmup_window(
             profile_id, urls, directory=_resolve_running_dir_if_alive(profile_id),
             dwell_seconds=dwell_seconds, scroll_rounds=scroll_rounds,
@@ -107,9 +103,7 @@ def preview_totp_code(payload: dict[str, Any]):
 
 @router.get("/api/v1/profiles/{profile_id}/totp")
 def get_profile_totp(profile_id: str, platform: str = ""):
-    from ..core import main as _main
-
-    row = _main.get_profile_row(profile_id)
+    row = get_profile_row(profile_id)
     (_, _, default_totp), plat_map = secret_vault.resolve_profile_credentials_map(profile_id)
     raw_secret = ""
     if platform:
@@ -136,9 +130,7 @@ def get_profile_totp(profile_id: str, platform: str = ""):
 
 @router.get("/api/v1/profiles/{profile_id}/credentials")
 def get_profile_credentials(profile_id: str):
-    from ..core import main as _main
-
-    row = _main.get_profile_row(profile_id)
+    row = get_profile_row(profile_id)
     try:
         password = decrypt(row["account_password"]) or "" if row["account_password"] else ""
     except ValueError:
@@ -156,9 +148,7 @@ def get_profile_credentials(profile_id: str):
 
 @router.post("/api/v1/profiles/{profile_id}/autofill")
 def autofill_profile_login(profile_id: str, payload: dict[str, Any] | None = None):
-    from ..core import main as _main
-
-    _main.get_profile_row(profile_id)
+    get_profile_row(profile_id)
     directory = _running_chromium_dir(profile_id)
     body = payload or {}
     _, plat_map, site_creds = secret_vault.resolve_profile_autofill(profile_id)
@@ -184,9 +174,9 @@ def autofill_profile_login(profile_id: str, payload: dict[str, Any] | None = Non
 
 @router.post("/api/v1/profiles/{profile_id}/autofill-email-otp")
 def autofill_profile_email_otp(profile_id: str, payload: dict[str, Any] | None = None):
-    from ..core import email_otp, main as _main
+    from ..core import email_otp
 
-    _main.get_profile_row(profile_id)
+    get_profile_row(profile_id)
     body = payload or {}
     try:
         res = email_otp.autofill_email_otp_for_profile(
@@ -209,9 +199,9 @@ def autofill_profile_email_otp(profile_id: str, payload: dict[str, Any] | None =
 
 @router.post("/api/v1/profiles/{profile_id}/autofill-sms-otp")
 def autofill_profile_sms_otp(profile_id: str, payload: dict[str, Any] | None = None):
-    from ..core import main as _main, sms_otp
+    from ..core import sms_otp
 
-    _main.get_profile_row(profile_id)
+    get_profile_row(profile_id)
     body = payload or {}
     try:
         res = sms_otp.autofill_sms_otp_for_profile(
@@ -514,8 +504,6 @@ def delete_bookmark(bookmark_id: str):
 
 @router.post("/api/v1/profiles/{profile_id}/warmup")
 def warmup_single_profile(profile_id: str, payload: dict[str, Any] | None = None):
-    from ..core import main as _main
-
     body = payload or {}
     preset_key = str(body.get("preset") or "social_global")
     raw_urls = body.get("urls")
@@ -535,7 +523,7 @@ def warmup_single_profile(profile_id: str, payload: dict[str, Any] | None = None
             scroll_rounds=int(body.get("scroll_rounds") or 2),
         )
     except launcher.LaunchError as exc:
-        _main.raise_launch_error(exc)
+        raise_launch_error(exc)
     except bookmarks_warmup.WarmupFailed as exc:
         raise HTTPException(409, detail={"code": "WARMUP_FAILED", "message": str(exc)}) from exc
     return {"data": result}

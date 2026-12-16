@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import sqlite3
 from typing import Any
 
@@ -10,10 +9,8 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 from ..core import config, cookies, db
-
-
-def new_id(prefix: str) -> str:
-    return f"{prefix}_{os.urandom(6).hex()}"
+from ..core.profile_helpers import new_id  # noqa: F401
+from ..core.schemas import BatchRequest, JobBatchRequest  # noqa: F401
 
 
 def get_profile_basic(profile_id: str) -> sqlite3.Row:
@@ -36,14 +33,6 @@ def checked_copy_source(row: sqlite3.Row) -> str:
     except cookies.CookieSnapshotError as exc:
         raise HTTPException(409, detail={"code": exc.code, "message": str(exc)}) from exc
     return str(base)
-
-
-class BatchRequest(BaseModel):
-    action: str
-    ids: list[str] = Field(min_length=1)
-    group_id: str | None = None
-    tags: list[str] | None = None
-    delete_data: bool = True
 
 
 class ScheduleCreate(BaseModel):

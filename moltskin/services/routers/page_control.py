@@ -15,7 +15,8 @@ from fastapi.responses import Response, StreamingResponse
 
 from moltskin.input_mode import parse_request_input_mode
 
-from ..core import cdp, cdp_async, live_view, social_ops
+from ..core import cdp, cdp_async, live_view, profile_helpers, social_ops
+from ..core.profile_helpers import _raise_cdp_error
 
 router = APIRouter()
 
@@ -28,15 +29,7 @@ def _payload_input_mode(body: dict[str, Any] | None) -> str:
 
 
 def _running_chromium_dir(profile_id: str):
-    from ..core import main as _main
-
-    return _main._running_chromium_dir(profile_id)
-
-
-def _raise_cdp_error(exc: cdp.CDPError):
-    from ..core import main as _main
-
-    _main._raise_cdp_error(exc)
+    return profile_helpers._running_chromium_dir(profile_id)
 
 
 @router.get("/api/v1/profiles/{profile_id}/cdp")
