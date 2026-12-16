@@ -424,8 +424,17 @@ def test_native_biometric_autofill_paste_as_human_synchronizer_and_warmup(data_d
                 client.post(f"/api/v1/profiles/{pid_b}/pages/navigate", json={"url": app_url}).raise_for_status()
 
                 # 1. Biometric 1-click autofill (username + password + live 6-digit TOTP)
+                # Issue #42: platform-scoped credentials ("x") must not blind-fill onto an unrelated host (127.0.0.1)
+                # unless the caller explicitly specifies `platform`.
+                blocked_af = client.post(f"/api/v1/profiles/{pid_a}/autofill", json={"submit": False, "speed": 2.2})
+                assert blocked_af.status_code == 422
+                assert blocked_af.json()["error"]["code"] == "NO_MATCHING_SITE_CREDENTIAL"
+
                 af = (
-                    client.post(f"/api/v1/profiles/{pid_a}/autofill", json={"submit": False, "speed": 2.2})
+                    client.post(
+                        f"/api/v1/profiles/{pid_a}/autofill",
+                        json={"platform": "x", "submit": False, "speed": 2.2},
+                    )
                     .raise_for_status()
                     .json()["data"]
                 )
