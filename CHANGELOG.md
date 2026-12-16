@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.0.13 — 2026-12-16
+
+### Concurrency & Reliability Hardening, Data-Safety Guards & UI Polish (`Issues #42–#46`)
+
+> **Community Thanks**: Thank you again to **[@jayck88](https://github.com/jayck88)** for targeted bug reports and repros on **Issues #42–#46**.
+
+- **Vault CSV Upload & Dual-Scoped Credential Guard (`Issues #42, #44`)**:
+  - Updated `web/js/core.js` `api()` to drop the default `Content-Type: application/json` header when sending `FormData`, fixing the `422` multipart upload error in the frontend Vault CSV import dialog; tightened single-profile import mode checks in `vault.py`.
+  - Added `vault.resolve_profile_autofill()` so credentials with both `platform` and `site_url` set stay strictly scoped to `sites` matching without falling back to wider platform/default credentials, and tightened `social_accounts.py` platform matching to known official domains (blocking lookalike prefixes).
+- **Fail-Closed Cookie Recovery Queues & Native Storage Backfill Guard (`Issues #43, #45`)**:
+  - Added `cookies._read_encrypted_list(..., strict=True)` and a `pending_lock` concurrency lock so unreadable, corrupted, non-encrypted, or symlinked `portable` / `pending` / `quarantine` files fail closed without silently clearing or overwriting original bytes.
+  - Added read-only `_native_storage_occupied()` and `cookie_import_state()` checks (including WAL/sidecar validation) plus the `pending_cookie_imports` receipt table so cookie backfill retries only repair previously failed/partial rows without overwriting existing native Chromium login state, consuming each receipt at most once under concurrency.
+- **Post-Commit Batch Delete & Safe Directory Cleanup (`Issue #46`)**:
+  - Moved batch profile deletion (`recycle.delete_profiles()`) to validate/delete DB rows and register `pending_profile_cleanups` tickets inside `BEGIN IMMEDIATE`, then execute `finish_cleanup()` **after** commit so DB rollbacks never delete profile directories.
+  - Failed directory removals remain visible as `PROFILE_CLEANUP_PENDING` tickets in Trash for retry after restart, verified against `_directory_id` to prevent removing replaced or live directories; hardened recycle restore and external-ID conflict checks.
+- **Backend Audit P0 Concurrency & Core Hardening (`MS-01–MS-05`, `MS-16`)**:
+  - **Scheduled tasks (`MS-01`)**: Added `ops_calendar_tasks.version` and atomic `BEGIN IMMEDIATE` claiming (checking status, version, due time, and grace window) so paused, canceled, or rescheduled queued posts never execute; uncertain posts require review instead of silent retry.
+  - **Unified window leases (`MS-02`)**: Added owner tokens, `has_active_lease()`, and owner/reason-checked `release_lease()` in `memory_governor`, unified across calendar, ecommerce patrol, and scraper jobs, preventing concurrent same-window collisions and premature hibernation.
+  - **AI Agent session concurrency (`MS-03`)**: Added double-checked locking in `AgentOrchestrator.get_or_create_session()`, skipped active `turn_lock` sessions during idle eviction, and surfaced `_persist_session()` failures via warnings and `agent.persist_failed` audit logs.
+  - **Team Sync cross-OS confirmation (`MS-04`)**: Unified `_cross_os_allowed(cfg, allow_cross_os)` defaulting to `False` across `sync_all` and `POST /api/v1/sync/now` (removing forced `True` in router and `web/js/team-sync.js`), returning unconfirmed profiles in `cross_os_pending` for explicit user confirmation.
+  - **DB migration backup & streaming (`MS-05`)**: Classified `init_db()` into `new` / `up_to_date` / `needs_migration`, requiring a verified non-empty backup (`DatabaseBackupError` → HTTP `503`) before modifying any DB needing migration; hardened recurring DB repairs, backup streaming, patrol, concurrency, and graceful shutdown.
+  - **Router cleanup (`MS-16`)**: Removed `core.main` back-imports and duplicate request schemas across routers.
+- **UI Refinement & i18n Sync**:
+  - Refined sidebar chrome, added the pine accent swatch, softened focus rings and input/select focus halos to follow the active accent color, and synced missing translation keys across `web/i18n/*.json`.
+
 ## 1.0.12 — 2026-12-16
 
 ### Security, Data-Safety, Cookie Quarantine, Scale & Vault CSV Batch Import (`Issues #37–#42`)
