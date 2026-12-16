@@ -85,6 +85,37 @@ def write_args(output: Path) -> None:
         target.write_bytes(settings)
 
 
+BRANDING_ICON = MODULE.parent / "release" / "windows" / "moltskin.ico"
+BRANDING_ICON_TARGETS = (
+    "chrome/app/theme/chromium/win/chromium.ico",
+    "chrome/app/theme/chromium/win/incognito.ico",
+    "chrome/app/theme/chromium/win/chromium_doc.ico",
+    "chrome/app/theme/chromium/win/chromium_pdf.ico",
+)
+
+
+def apply_windows_branding(src: Path) -> None:
+    """Use the Moltskin icon for Windows browser windows, taskbar and document icons."""
+    if not BRANDING_ICON.is_file():
+        raise ValueError(f"Windows branding icon is missing: {BRANDING_ICON}")
+    icon = BRANDING_ICON.read_bytes()
+    changed = False
+    for relative in BRANDING_ICON_TARGETS:
+        target = src / relative
+        if not target.is_file():
+            raise ValueError(f"Chromium icon file is missing: {target}")
+        if target.read_bytes() != icon:
+            target.write_bytes(icon)
+            changed = True
+    if changed:
+        # Resource edits are not always tracked as ninja inputs; refresh mtimes so
+        # incremental builds recompile chrome_exe.rc / chrome_dll.rc.
+        for relative in ("chrome/app/chrome_exe.rc", "chrome/app/chrome_dll.rc"):
+            rc_file = src / relative
+            if rc_file.is_file():
+                os.utime(rc_file, None)
+
+
 @contextlib.contextmanager
 def build_lock(checkout: Path):
     import msvcrt
@@ -172,6 +203,8 @@ def build(checkout: Path, *, jobs: int, prepared: bool) -> None:
         )
         apply_series_committed(src, series)
         print("Moltskin patches verified and up to date; skipping gclient sync.", flush=True)
+
+    apply_windows_branding(src)
 
     output = src / OUTPUT
     write_args(output)
