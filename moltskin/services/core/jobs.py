@@ -9,12 +9,14 @@ from __future__ import annotations
 import threading
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from typing import Any, Callable
 
 _lock = threading.Lock()
 _jobs: dict[str, dict[str, Any]] = {}
 MAX_JOBS = 40
+GLOBAL_MAX_WORKERS = 8
+_pool = ThreadPoolExecutor(max_workers=GLOBAL_MAX_WORKERS, thread_name_prefix="moltskin-job")
 
 
 def _trim() -> None:
@@ -71,8 +73,15 @@ def create(action: str, items: list[dict[str, str]], worker: Callable[[str], Non
                     job["ok"] += 1
                     job["done"] += 1
 
-        with ThreadPoolExecutor(max_workers=max(1, min(workers, len(items) or 1))) as pool:
-            list(pool.map(one, range(len(items))))
+        limit = max(1, min(workers, len(items) or 1, GLOBAL_MAX_WORKERS))
+        pending_indices = iter(range(len(items)))
+        in_flight = {_pool.submit(one, idx) for idx, _ in zip(pending_indices, range(limit))}
+        while in_flight:
+            done_futs, in_flight = wait(in_flight, return_when=FIRST_COMPLETED)
+            for _ in done_futs:
+                next_idx = next(pending_indices, None)
+                if next_idx is not None:
+                    in_flight.add(_pool.submit(one, next_idx))
 
         with _lock:
             job["state"] = "finished"

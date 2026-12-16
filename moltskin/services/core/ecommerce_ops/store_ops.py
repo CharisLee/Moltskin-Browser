@@ -537,6 +537,11 @@ def patrol_store(profile_id: str, *, auto_launch_slice: bool = False) -> dict[st
     if not has_conflict and (was_running or auto_launch_slice):
         try:
             with memory_governor.WindowLease(profile_id, "ecom_patrol") as lease:
+                with db.session() as conn:
+                    was_running = conn.execute(
+                        "SELECT id FROM sessions WHERE profile_id=? AND state IN ('starting','running') LIMIT 1",
+                        (profile_id,),
+                    ).fetchone() is not None
                 if not was_running and auto_launch_slice:
                     memory_governor.ensure_capacity_for_launch(profile_id, force_evict_idle=True)
                     launcher.launch(profile_id, actor="ecom_patrol", background=True)
@@ -545,14 +550,15 @@ def patrol_store(profile_id: str, *, auto_launch_slice: bool = False) -> dict[st
                         lease.hibernate_after = "ecom_patrol_swap"
                     time.sleep(0.8)
 
-                profile_dir = config.stored_profile_directory(profile_id, prof["user_data_dir"])
-                if store and store["seller_url"] and launched_temp:
-                    try:
-                        cdp.navigate(profile_dir, store["seller_url"], wait_until="domcontentloaded", timeout=15.0)
-                    except Exception:  # noqa: BLE001
-                        pass
-                snap = cdp.snapshot(profile_dir, max_elements=80, include_text=True)
-                extracted = _extract_seller_metrics_from_text(str(snap.get("text") or ""))
+                if was_running or launched_temp:
+                    profile_dir = config.stored_profile_directory(profile_id, prof["user_data_dir"])
+                    if store and store["seller_url"] and launched_temp:
+                        try:
+                            cdp.navigate(profile_dir, store["seller_url"], wait_until="domcontentloaded", timeout=15.0)
+                        except Exception:  # noqa: BLE001
+                            pass
+                    snap = cdp.snapshot(profile_dir, max_elements=80, include_text=True)
+                    extracted = _extract_seller_metrics_from_text(str(snap.get("text") or ""))
         except (memory_governor.ProfileBusy, launcher.LaunchError):
             raise
         except Exception as exc:

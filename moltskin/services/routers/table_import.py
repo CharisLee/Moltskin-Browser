@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import json
 from typing import Any
 from urllib.parse import quote
+import weakref
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
@@ -15,6 +17,17 @@ from starlette.concurrency import run_in_threadpool
 from ..core import table_import
 
 router = APIRouter(tags=["table-import"])
+_MAX_CONCURRENT_COMMITS = 2
+_COMMIT_SEMAPHORES: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = weakref.WeakKeyDictionary()
+
+
+def _commit_semaphore() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    sem = _COMMIT_SEMAPHORES.get(loop)
+    if sem is None:
+        sem = asyncio.Semaphore(_MAX_CONCURRENT_COMMITS)
+        _COMMIT_SEMAPHORES[loop] = sem
+    return sem
 
 
 def _parse_bool(val: Any, default: bool = False) -> bool:
@@ -153,22 +166,23 @@ async def commit_table_import(request: Request):
     """批量创建窗口、去重复用代理、自动建组并同步密码保险箱与 Cookie。"""
     payload = await _extract_table_payload(request)
     try:
-        result = await run_in_threadpool(
-            table_import.commit_table,
-            filename=payload["filename"],
-            file_bytes=payload["file_bytes"],
-            pasted_text=payload["pasted_text"],
-            raw_mapping=payload["mapping"],
-            excluded_rows=payload["excluded_rows"],
-            reuse_proxy=payload["reuse_proxy"],
-            default_modules=payload["default_modules"],
-            default_group_id=payload["default_group_id"],
-            sync_vault=payload["sync_vault"],
-            randomize_fingerprint=payload["randomize_fingerprint"],
-            os_family=payload["os_family"],
-            backfill_missing_cookies=payload["backfill_missing_cookies"],
-            retry_cookie_rows=payload["retry_cookie_rows"],
-        )
+        async with _commit_semaphore():
+            result = await run_in_threadpool(
+                table_import.commit_table,
+                filename=payload["filename"],
+                file_bytes=payload["file_bytes"],
+                pasted_text=payload["pasted_text"],
+                raw_mapping=payload["mapping"],
+                excluded_rows=payload["excluded_rows"],
+                reuse_proxy=payload["reuse_proxy"],
+                default_modules=payload["default_modules"],
+                default_group_id=payload["default_group_id"],
+                sync_vault=payload["sync_vault"],
+                randomize_fingerprint=payload["randomize_fingerprint"],
+                os_family=payload["os_family"],
+                backfill_missing_cookies=payload["backfill_missing_cookies"],
+                retry_cookie_rows=payload["retry_cookie_rows"],
+            )
     except table_import.TableImportError as exc:
         raise HTTPException(422, detail={"code": "TABLE_IMPORT_ERROR", "message": str(exc)}) from exc
     return {"data": result}

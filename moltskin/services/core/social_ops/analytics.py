@@ -200,6 +200,11 @@ def inspect_profile_health_and_metrics(
 
     if was_running or auto_launch_slice:
         with memory_governor.WindowLease(profile_id, "inspect", parent_owner=lease_owner) as lease:
+            with db.session() as conn:
+                was_running = conn.execute(
+                    "SELECT id FROM sessions WHERE profile_id=? AND state IN ('starting','running') LIMIT 1",
+                    (profile_id,),
+                ).fetchone() is not None
             if not was_running and auto_launch_slice:
                 memory_governor.ensure_capacity_for_launch(profile_id, force_evict_idle=True)
                 launcher.launch(profile_id, actor="social_inspect", background=True)
@@ -208,13 +213,14 @@ def inspect_profile_health_and_metrics(
                     lease.hibernate_after = "inspect_complete"
                 time.sleep(0.8)
 
-            profile_dir = config.stored_profile_directory(profile_id, prof["user_data_dir"])
-            snap = cdp.snapshot(profile_dir, max_elements=60, include_text=True)
-            page_text = str(snap.get("text") or "")
-            page_url = str(snap.get("url") or "").lower()
-            extracted = _extract_metrics_from_text(page_text)
-            if any(tok in page_url for tok in ("/login", "/signin", "i/flow/login", "accounts/login")):
-                login_wall = True
+            if was_running or launched_temp:
+                profile_dir = config.stored_profile_directory(profile_id, prof["user_data_dir"])
+                snap = cdp.snapshot(profile_dir, max_elements=60, include_text=True)
+                page_text = str(snap.get("text") or "")
+                page_url = str(snap.get("url") or "").lower()
+                extracted = _extract_metrics_from_text(page_text)
+                if any(tok in page_url for tok in ("/login", "/signin", "i/flow/login", "accounts/login")):
+                    login_wall = True
 
     base_payload: dict[str, Any] = {
         "followers": extracted.get("followers", prev["followers"] if prev else 0),

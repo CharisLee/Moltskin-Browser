@@ -612,10 +612,28 @@ def run_schedule(schedule: dict[str, Any], *, scheduled_only: bool = False) -> d
     schedule = _claim_schedule(schedule, scheduled_only)
     try:
         result = _execute_schedule(schedule)
-        _finish_schedule(schedule, result)
     except Exception:
         # Some actions may already have taken effect. Pause rather than re-running them.
-        _finish_schedule(schedule, {"ok": 0, "failed": 1, "summary": "执行中断，请核对后再启用"}, interrupted=True)
+        try:
+            _finish_schedule(schedule, {"ok": 0, "failed": 1, "summary": "执行中断，请核对后再启用"}, interrupted=True)
+        except Exception:
+            _log.exception("Failed to record interrupted state for schedule %s", schedule["id"])
+        raise
+    try:
+        _finish_schedule(schedule, result)
+    except task_state.TaskConflict:
+        raise
+    except Exception:
+        _log.exception("Failed to persist result for schedule %s; clearing run_owner", schedule["id"])
+        try:
+            with db.session() as conn:
+                conn.execute(
+                    "UPDATE schedules SET enabled=0, run_owner=0, version=version+1, updated_at=? "
+                    "WHERE id=? AND version=? AND run_owner=?",
+                    (db.now(), schedule["id"], schedule["version"], os.getpid()),
+                )
+        except Exception:
+            _log.exception("Failed to clear run_owner for schedule %s", schedule["id"])
         raise
     try:
         db.log("schedule.run", schedule["id"], {"action": schedule["action"], **result})

@@ -59,9 +59,15 @@ class BundleExportRequest(BaseModel):
     include_state: bool = True
 
 
+class ApprovedCrossOsItem(BaseModel):
+    profile_id: str
+    remote_rev: int = Field(ge=0)
+
+
 class SyncActionOptions(BaseModel):
     force: bool = False
     allow_cross_os: bool = False
+    approved_cross_os: list[ApprovedCrossOsItem] = Field(default_factory=list)
 
 
 class PushOptions(BaseModel):
@@ -132,7 +138,12 @@ def get_team_sync_status():
 def run_team_sync_now(payload: SyncActionOptions = Body(default_factory=SyncActionOptions)):
     """执行一次团队双向同步（拉取云端新增/更新窗口，推送本地未同步窗口）。"""
     try:
-        return {"data": team_sync.sync_all(allow_cross_os=bool(payload.allow_cross_os))}
+        return {
+            "data": team_sync.sync_all(
+                allow_cross_os=bool(payload.allow_cross_os),
+                approved_cross_os=[item.model_dump() for item in payload.approved_cross_os] or None,
+            )
+        }
     except team_sync.TeamSyncError as exc:
         _raise_sync(exc)
 

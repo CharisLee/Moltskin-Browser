@@ -178,12 +178,13 @@ def update_schedule(schedule_id: str, payload: ScheduleUpdate):
 @router.delete("/api/v1/schedules/{schedule_id}")
 def delete_schedule(schedule_id: str, version: int | None = None):
     with db.session() as conn:
-        deleted = conn.execute(
-            "DELETE FROM schedules WHERE id=? AND run_owner=0 AND (? IS NULL OR version=?)",
-            (schedule_id, version, version),
-        )
-        if deleted.rowcount != 1:
+        conn.execute("BEGIN IMMEDIATE")
+        cur = conn.execute("SELECT run_owner, version FROM schedules WHERE id=?", (schedule_id,)).fetchone()
+        if cur is None:
+            raise HTTPException(404, detail={"code": "SCHEDULE_NOT_FOUND", "message": "定时任务不存在"})
+        if cur["run_owner"] or (version is not None and cur["version"] != version):
             raise task_state.TaskConflict("定时任务正在执行或已发生变化，请刷新后重试")
+        conn.execute("DELETE FROM schedules WHERE id=?", (schedule_id,))
     db.log("schedule.delete", schedule_id, {})
     return {"data": {"id": schedule_id, "deleted": True}}
 

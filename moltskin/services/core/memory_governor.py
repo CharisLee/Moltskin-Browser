@@ -14,9 +14,11 @@ single 16GB/32GB machine by:
 from __future__ import annotations
 
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor, wait as wait_futures
 import ctypes
 from datetime import datetime
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -33,11 +35,18 @@ TICK_INTERVAL_SEC = 15.0
 MIN_EVICT_IDLE_SEC = 20.0
 ESTIMATED_BASE_MB = 420
 ESTIMATED_PER_EXTRA_TAB_MB = 55
+_PROBE_TIMEOUT_SEC = 0.35
+_PROBE_BUDGET_SEC = 1.2
+_PROBE_BACKOFF_BASE_SEC = 15.0
+_PROBE_BACKOFF_MAX_SEC = 60.0
 
+_log = logging.getLogger(__name__)
 _lock = threading.Lock()
 _last_activity: dict[str, float] = {}
 _automation_activity: dict[str, float] = {}
 _last_tab_signatures: dict[str, tuple[tuple[str, str], ...]] = {}
+_probe_failures: dict[str, int] = {}
+_probe_backoff_until: dict[str, float] = {}
 _active_leases: dict[str, dict[str, Any]] = {}
 _agent_controls: dict[str, dict[str, Any]] = {}
 _recent_events: deque[dict[str, Any]] = deque(maxlen=20)
@@ -58,6 +67,8 @@ _stats: dict[str, Any] = {
 }
 _stop_event = threading.Event()
 _worker_thread: threading.Thread | None = None
+_dispatch_thread: threading.Thread | None = None
+_probe_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="moltskin-probe")
 
 
 def touch_activity(profile_id: str | None) -> None:
@@ -65,6 +76,8 @@ def touch_activity(profile_id: str | None) -> None:
         return
     with _lock:
         _last_activity[profile_id] = time.time()
+        _probe_failures.pop(profile_id, None)
+        _probe_backoff_until.pop(profile_id, None)
 
 
 def touch_activity_by_dir(profile_dir: str | Path) -> None:
@@ -354,11 +367,11 @@ def _frontmost_os_pid() -> int | None:
     return None
 
 
-def _is_foreground_session(session_pid: int | None, front_pid: int | None) -> bool:
-    if not session_pid or session_pid <= 0 or not front_pid or front_pid <= 0:
-        return False
-    if front_pid == session_pid:
-        return True
+def _pid_ancestors(front_pid: int | None) -> frozenset[int]:
+    """Collect front_pid and up to 4 parent PIDs once per patrol tick."""
+    if not front_pid or front_pid <= 0:
+        return frozenset()
+    seen = {front_pid}
     if sys.platform in ("darwin", "linux"):
         try:
             cur = front_pid
@@ -372,20 +385,36 @@ def _is_foreground_session(session_pid: int | None, front_pid: int | None) -> bo
                 if not out.isdigit():
                     break
                 parent = int(out)
-                if parent == session_pid:
-                    return True
-                if parent <= 1 or parent == cur:
+                if parent <= 1 or parent in seen:
                     break
+                seen.add(parent)
                 cur = parent
         except Exception:  # noqa: BLE001
-            return False
-    return False
+            pass
+    return frozenset(seen)
 
 
-def _tab_activity_signature(profile_dir: Path) -> tuple[tuple[str, str], ...] | None:
+def _is_foreground_session(
+    session_pid: int | None,
+    front_pid: int | None,
+    *,
+    front_ancestors: frozenset[int] | None = None,
+) -> bool:
+    if not session_pid or session_pid <= 0:
+        return False
+    if front_ancestors is not None:
+        return session_pid in front_ancestors
+    if not front_pid or front_pid <= 0:
+        return False
+    if front_pid == session_pid:
+        return True
+    return session_pid in _pid_ancestors(front_pid)
+
+
+def _tab_activity_signature(profile_dir: Path, *, timeout: float = _PROBE_TIMEOUT_SEC) -> tuple[tuple[str, str], ...] | None:
     """Stealth local ``/json/list`` snapshot used only to detect manual navigation/title changes."""
     try:
-        pages = cdp.list_pages(profile_dir, timeout=0.8)
+        pages = cdp.list_pages(profile_dir, timeout=timeout)
     except Exception:  # noqa: BLE001
         return None
     items: list[tuple[str, str]] = []
@@ -401,18 +430,37 @@ def _tab_activity_signature(profile_dir: Path) -> tuple[tuple[str, str], ...] | 
     return tuple(items)
 
 
+def _record_probe_failure(pid: str, now_mono: float) -> None:
+    with _lock:
+        fails = _probe_failures.get(pid, 0) + 1
+        _probe_failures[pid] = fails
+        delay = min(_PROBE_BACKOFF_MAX_SEC, _PROBE_BACKOFF_BASE_SEC * (2 ** min(fails - 1, 2)))
+        _probe_backoff_until[pid] = now_mono + delay
+
+
 def observe_manual_activity(
     running_rows: list[dict[str, Any]],
     *,
     front_pid: int | None = _UNSET,
+    front_ancestors: frozenset[int] | None = None,
+    probe_tabs: bool = True,
+    probe_budget_sec: float = _PROBE_BUDGET_SEC,
 ) -> set[str]:
     """Refresh activity timestamps for manually-operated windows (foreground focus or tab changes)."""
     if front_pid is _UNSET:
         has_pids = any(int(r.get("pid") or 0) > 0 for r in running_rows)
         front_pid = _frontmost_os_pid() if has_pids else None
+    if front_ancestors is None and front_pid:
+        front_ancestors = _pid_ancestors(front_pid)
 
     active_ids: set[str] = set()
     live_ids: set[str] = set()
+    to_probe: list[tuple[str, Path]] = []
+    now_mono = time.monotonic()
+
+    with _lock:
+        backoff_snapshot = dict(_probe_backoff_until)
+
     for row in running_rows:
         pid = str(row.get("profile_id") or row.get("id") or "")
         if not pid:
@@ -421,27 +469,57 @@ def observe_manual_activity(
 
         sess_pid_raw = row.get("pid")
         sess_pid = int(sess_pid_raw) if sess_pid_raw else None
-        if _is_foreground_session(sess_pid, front_pid):
+        if _is_foreground_session(sess_pid, front_pid, front_ancestors=front_ancestors):
             touch_activity(pid)
             active_ids.add(pid)
+            continue
 
+        if not probe_tabs or backoff_snapshot.get(pid, 0.0) > now_mono:
+            continue
         try:
             profile_dir = config.stored_profile_directory(pid, row.get("user_data_dir"))
-            sig = _tab_activity_signature(profile_dir)
         except Exception:  # noqa: BLE001
-            sig = None
-        if sig is not None:
+            continue
+        to_probe.append((pid, profile_dir))
+
+    if to_probe:
+        futures = {
+            _probe_pool.submit(_tab_activity_signature, pdir, timeout=min(_PROBE_TIMEOUT_SEC, max(0.05, probe_budget_sec))): pid
+            for pid, pdir in to_probe
+        }
+        done, not_done = wait_futures(futures, timeout=max(0.05, probe_budget_sec))
+        finish_mono = time.monotonic()
+        for fut in done:
+            pid = futures[fut]
+            try:
+                sig = fut.result()
+            except Exception:  # noqa: BLE001
+                sig = None
+            if sig is None:
+                _record_probe_failure(pid, finish_mono)
+                continue
             with _lock:
+                _probe_failures.pop(pid, None)
+                _probe_backoff_until.pop(pid, None)
                 prev = _last_tab_signatures.get(pid)
                 _last_tab_signatures[pid] = sig
             if prev is not None and sig != prev:
                 touch_activity(pid)
                 active_ids.add(pid)
+        for fut in not_done:
+            fut.cancel()
+            _record_probe_failure(futures[fut], finish_mono)
 
     with _lock:
         for stale in list(_last_tab_signatures.keys()):
             if stale not in live_ids:
                 _last_tab_signatures.pop(stale, None)
+        for stale in list(_probe_failures.keys()):
+            if stale not in live_ids:
+                _probe_failures.pop(stale, None)
+        for stale in list(_probe_backoff_until.keys()):
+            if stale not in live_ids:
+                _probe_backoff_until.pop(stale, None)
     return active_ids
 
 
@@ -451,7 +529,11 @@ def recent_events_snapshot() -> list[dict[str, Any]]:
 
 
 def protection_reason(
-    profile_row: dict[str, Any], *, front_pid: int | None | object = _UNSET, owner: str | None = None
+    profile_row: dict[str, Any],
+    *,
+    front_pid: int | None | object = _UNSET,
+    front_ancestors: frozenset[int] | None = None,
+    owner: str | None = None,
 ) -> str | None:
     """Return non-empty reason if this running window must not be auto-swapped out."""
     pid = str(profile_row.get("id") or profile_row.get("profile_id") or "")
@@ -459,14 +541,21 @@ def protection_reason(
         return "常驻锁定"
     with _lock:
         lease = _active_leases.get(pid)
+        probe_failed = pid in _probe_failures
     if lease and lease["owner"] != owner:
         return f"时间片执行中 ({lease.get('reason', 'task')})"
+    if probe_failed:
+        return "调试通道未就绪"
     sess_pid_raw = profile_row.get("pid")
     sess_pid = int(sess_pid_raw) if sess_pid_raw else None
     if sess_pid and sess_pid > 0:
-        resolved_front = _frontmost_os_pid() if front_pid is _UNSET else front_pid
-        if _is_foreground_session(sess_pid, resolved_front):
-            return "前台使用中"
+        if front_ancestors is not None:
+            if sess_pid in front_ancestors:
+                return "前台使用中"
+        else:
+            resolved_front = _frontmost_os_pid() if front_pid is _UNSET else front_pid
+            if _is_foreground_session(sess_pid, resolved_front):
+                return "前台使用中"
     try:
         from . import live_view
 
@@ -877,10 +966,26 @@ def pool_status() -> dict[str, Any]:
     }
 
 
-def tick_once() -> dict[str, Any]:
-    """Single governor cycle: observe manual activity, sweep idle windows, trigger due time-slice tasks."""
+def dispatch_once() -> int:
+    """Trigger due time-slice tasks independently of slow window health probes."""
+    try:
+        from . import social_ops
+
+        dispatched = int(social_ops.tick_due_timeslice_tasks() or 0)
+        if dispatched:
+            with _lock:
+                _stats["timeslice_runs"] += dispatched
+        return dispatched
+    except Exception:  # noqa: BLE001
+        _log.warning("Failed to dispatch due time-slice tasks", exc_info=True)
+        return 0
+
+
+def patrol_once() -> list[str]:
+    """Observe manual activity (bounded concurrent probes) and hibernate genuinely idle windows."""
     reclaimed_ids: list[str] = []
     settings = db.get_settings({"memory_governor_enabled": True, "idle_hibernate_minutes": 20})
+    gov_enabled = bool(settings["memory_governor_enabled"])
     with db.session() as conn:
         running_rows = conn.execute(
             "SELECT s.profile_id, s.pid, s.started_at, p.* FROM sessions s "
@@ -890,55 +995,66 @@ def tick_once() -> dict[str, Any]:
     running_dicts = [dict(r) for r in running_rows]
     has_pids = any(int(r.get("pid") or 0) > 0 for r in running_dicts)
     front_pid = _frontmost_os_pid() if has_pids else None
-    observe_manual_activity(running_dicts, front_pid=front_pid)
+    front_ancestors = _pid_ancestors(front_pid)
+    observe_manual_activity(
+        running_dicts,
+        front_pid=front_pid,
+        front_ancestors=front_ancestors,
+        probe_tabs=gov_enabled,
+    )
 
-    if settings["memory_governor_enabled"]:
+    if gov_enabled:
         idle_min = int(settings["idle_hibernate_minutes"])
         if idle_min > 0:
             threshold_s = idle_min * 60.0
             for rdict in running_dicts:
                 pid = rdict["profile_id"]
-                if protection_reason(rdict, front_pid=front_pid) is not None:
+                if protection_reason(rdict, front_pid=front_pid, front_ancestors=front_ancestors) is not None:
                     continue
                 if idle_seconds_for(pid, rdict["started_at"]) >= threshold_s:
                     try:
                         hibernate_profile(pid, reason="idle_timeout", force=False)
                         reclaimed_ids.append(pid)
                     except Exception:  # noqa: BLE001
-                        pass
+                        _log.warning("Failed to hibernate idle profile %s", pid, exc_info=True)
+    return reclaimed_ids
 
-    dispatched = 0
-    try:
-        from . import social_ops
 
-        dispatched = social_ops.tick_due_timeslice_tasks()
-        if dispatched:
-            with _lock:
-                _stats["timeslice_runs"] += dispatched
-    except Exception:  # noqa: BLE001
-        pass
-
+def tick_once() -> dict[str, Any]:
+    """Single governor cycle: dispatch due tasks first so unreachable windows cannot stall them."""
+    dispatched = dispatch_once()
+    reclaimed_ids = patrol_once()
     return {"idle_hibernated": reclaimed_ids, "timeslice_dispatched": dispatched}
 
 
-def _loop() -> None:
+def _patrol_loop() -> None:
     while not _stop_event.wait(TICK_INTERVAL_SEC):
         try:
-            tick_once()
+            patrol_once()
         except Exception:  # noqa: BLE001
-            pass
+            _log.warning("Memory governor patrol cycle failed", exc_info=True)
+
+
+def _dispatch_loop() -> None:
+    while not _stop_event.wait(TICK_INTERVAL_SEC):
+        try:
+            dispatch_once()
+        except Exception:  # noqa: BLE001
+            _log.warning("Memory governor dispatch cycle failed", exc_info=True)
 
 
 def start() -> None:
-    global _worker_thread
+    global _worker_thread, _dispatch_thread
     if os.environ.get("PYTEST_CURRENT_TEST"):
         return
     with _lock:
-        if _worker_thread is not None and _worker_thread.is_alive():
-            return
         _stop_event.clear()
-        _worker_thread = threading.Thread(target=_loop, name="moltskin-memory-governor", daemon=True)
-        _worker_thread.start()
+        if _worker_thread is None or not _worker_thread.is_alive():
+            _worker_thread = threading.Thread(target=_patrol_loop, name="moltskin-memory-governor", daemon=True)
+            _worker_thread.start()
+        if _dispatch_thread is None or not _dispatch_thread.is_alive():
+            _dispatch_thread = threading.Thread(target=_dispatch_loop, name="moltskin-timeslice-dispatcher", daemon=True)
+            _dispatch_thread.start()
 
 
 def stop() -> None:

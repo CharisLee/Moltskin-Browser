@@ -1085,6 +1085,7 @@ class AgentSession:
     created_at: str = field(default_factory=db.now)
     updated_at: float = field(default_factory=time.time)
     last_persist_error: str = ""
+    deleted: bool = False
 
 
 class AgentOrchestrator:
@@ -1098,6 +1099,7 @@ class AgentOrchestrator:
         with self._lock:
             old = self._sessions.pop(session_id, None)
             if old:
+                old.deleted = True
                 old.cancel_event.set()
 
     def update_cached_session_title(self, session_id: str, title: str, *, custom: bool = True) -> None:
@@ -1162,7 +1164,7 @@ class AgentOrchestrator:
         return sess
 
     def _persist_session(self, sess: AgentSession) -> bool:
-        if not sess.messages and not sess.ui_events:
+        if sess.deleted or (not sess.messages and not sess.ui_events):
             return True
         ts = db.now()
         # Keep stored UI events compact (strip raw base64 screenshots from SQLite thread history)
@@ -1206,6 +1208,9 @@ class AgentOrchestrator:
                         ts,
                     ),
                 )
+                if sess.deleted:
+                    conn.rollback()
+                    return True
             sess.last_persist_error = ""
             return True
         except Exception as exc:  # noqa: BLE001

@@ -1678,7 +1678,11 @@ def get_sync_status() -> dict[str, Any]:
     }
 
 
-def sync_all(*, allow_cross_os: bool = False) -> dict[str, Any]:
+def sync_all(
+    *,
+    allow_cross_os: bool = False,
+    approved_cross_os: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """True 3-way team sync with pooled connections & concurrent manifest reads:
     - Pulls new or newer remote profiles (when local has not diverged)
     - Pushes new local profiles AND locally modified profiles whose remote_rev hasn't advanced
@@ -1726,6 +1730,11 @@ def sync_all(*, allow_cross_os: bool = False) -> dict[str, Any]:
                 elif mf:
                     remote_manifests[pid] = mf
 
+        approved_set = {
+            (str(item["profile_id"]), int(item["remote_rev"]))
+            for item in (approved_cross_os or [])
+            if item.get("profile_id")
+        }
         pulled: list[dict[str, Any]] = []
         pushed: list[dict[str, Any]] = []
         conflicts: list[dict[str, Any]] = []
@@ -1784,8 +1793,9 @@ def sync_all(*, allow_cross_os: bool = False) -> dict[str, Any]:
                             msg = f"同步冲突：本地有未同步的内容，云端为 v{r_rev}（由 {manifest.get('updated_by', '成员')} 提交）"
                             raise TeamSyncError("SYNC_CONFLICT", msg, 409)
                     state_zip = _read_state(storage, cfg, manifest)
+                    item_allow_cross_os = _cross_os_allowed(cfg, allow_cross_os) or (pid, r_rev) in approved_set
                     pulled.append(_upsert_profile_from_manifest(
-                        manifest, state_zip, mode="auto", allow_cross_os=_cross_os_allowed(cfg, allow_cross_os),
+                        manifest, state_zip, mode="auto", allow_cross_os=item_allow_cross_os,
                         expected_updated_at=local["updated_at"] if local else "",
                     ))
                 except TeamSyncError as exc:
@@ -1875,7 +1885,7 @@ def on_before_launch(profile_id: str) -> str | None:
                     state_zip = _read_state(storage, cfg, manifest)
                     _owned_lease(storage, cfg, profile_id, token)
                     _upsert_profile_from_manifest(
-                        manifest, state_zip, mode="auto", allow_cross_os=True,
+                        manifest, state_zip, mode="auto", allow_cross_os=_cross_os_allowed(cfg, False),
                         expected_updated_at=row["updated_at"] if row else "",
                     )
             _owned_lease(storage, cfg, profile_id, token)

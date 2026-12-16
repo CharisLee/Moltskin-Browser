@@ -9,6 +9,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 import uuid
 from contextlib import contextmanager
@@ -1050,7 +1051,8 @@ def _backup_db_before_migration(*, keep: int = PRE_MIGRATE_BACKUP_KEEP, required
         legacy_bak = db_path.with_name(db_path.name + ".pre-migrate.bak")
         legacy_tmp = db_path.with_name(f"{db_path.name}.pre-migrate.legacy-{uuid.uuid4().hex[:8]}.tmp")
         try:
-            legacy_tmp.write_bytes(bak_path.read_bytes())
+            with bak_path.open("rb") as src_fh, legacy_tmp.open("wb") as dst_fh:
+                shutil.copyfileobj(src_fh, dst_fh, 1024 * 1024)
             try:
                 os.chmod(legacy_tmp, 0o600)
             except OSError:

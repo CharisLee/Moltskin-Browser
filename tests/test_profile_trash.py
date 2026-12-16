@@ -287,3 +287,64 @@ def test_recycle_bin_sidebar_module_and_page_rendered():
     assert 'id="trashBatchRestoreBtn"' in html
     assert 'id="trashBatchPurgeBtn"' in html
     assert 'id="trashEmptyAll"' in html
+
+
+def test_archive_restore_owned_records_links_external_id_conflict_and_purge_guard(api):
+    email_prof = create(api, "mail-owner")
+    child_prof = create(api, "linked-child")
+    pid = email_prof["id"]
+    directory = Path(email_prof["user_data_dir"])
+    ts = db.now()
+
+    with db.session() as conn:
+        conn.execute("UPDATE profiles SET external_id='ext_keep_1' WHERE id=?", (pid,))
+        conn.execute("UPDATE profiles SET email_profile_id=? WHERE id=?", (pid, child_prof["id"]))
+        conn.execute("INSERT OR REPLACE INTO profile_modules(profile_id, module) VALUES (?, 'social')", (pid,))
+        conn.execute(
+            "INSERT INTO agent_window_memories(profile_id, persona, updated_at) VALUES (?, 'brand-voice', ?)",
+            (pid, ts),
+        )
+        conn.execute(
+            "INSERT INTO ops_calendar_tasks(id, profile_id, task_type, title, scheduled_at, status, version, run_owner, created_at, updated_at) "
+            "VALUES ('cal_1', ?, 'post', 'Launch', ?, 'scheduled', 2, 12345, ?, ?)",
+            (pid, ts, ts, ts),
+        )
+        conn.execute(
+            "INSERT INTO ecommerce_stores(id, profile_id, store_name, created_at, updated_at) VALUES ('st_1', ?, 'Flagship', ?, ?)",
+            (pid, ts, ts),
+        )
+
+    api.post(f"{PROFILES}/{pid}/trash").raise_for_status()
+    with db.session() as conn:
+        assert conn.execute("SELECT email_profile_id FROM profiles WHERE id=?", (child_prof["id"],)).fetchone()[0] is None
+        assert conn.execute("SELECT 1 FROM agent_window_memories WHERE profile_id=?", (pid,)).fetchone() is None
+
+    # Conflicting external_id blocks restore with 409 and keeps the trash entry intact.
+    with db.session() as conn:
+        conn.execute("UPDATE profiles SET external_id='ext_keep_1' WHERE id=?", (child_prof["id"],))
+    conflict = api.post(f"{TRASH}/{pid}/restore")
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "EXTERNAL_ID_CONFLICT"
+
+    with db.session() as conn:
+        conn.execute("UPDATE profiles SET external_id='' WHERE id=?", (child_prof["id"],))
+    api.post(f"{TRASH}/{pid}/restore").raise_for_status()
+
+    with db.session() as conn:
+        assert conn.execute("SELECT email_profile_id FROM profiles WHERE id=?", (child_prof["id"],)).fetchone()[0] == pid
+        assert conn.execute("SELECT persona FROM agent_window_memories WHERE profile_id=?", (pid,)).fetchone()[0] == "brand-voice"
+        assert conn.execute("SELECT store_name FROM ecommerce_stores WHERE profile_id=?", (pid,)).fetchone()[0] == "Flagship"
+        assert "social" in [r[0] for r in conn.execute("SELECT module FROM profile_modules WHERE profile_id=?", (pid,)).fetchall()]
+        cal = conn.execute("SELECT status, version, run_owner FROM ops_calendar_tasks WHERE id='cal_1'").fetchone()
+        assert (cal["status"], cal["version"], cal["run_owner"]) == ("draft", 3, 0)
+
+    # Replacing the archived directory with a new directory blocks purge with 409 PROFILE_CHANGED.
+    api.post(f"{PROFILES}/{pid}/trash").raise_for_status()
+    shutil.rmtree(directory)
+    directory.mkdir()
+    replacement_marker = directory / "new-owner.txt"
+    replacement_marker.write_text("do-not-delete")
+    refused = api.delete(f"{TRASH}/{pid}")
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "PROFILE_CHANGED"
+    assert replacement_marker.read_text() == "do-not-delete"

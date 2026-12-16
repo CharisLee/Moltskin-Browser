@@ -238,15 +238,19 @@
     return parts.join("");
   };
 
-  window.teamSyncNow = async function teamSyncNow(allowCrossOs = false) {
+  window.teamSyncNow = async function teamSyncNow(allowCrossOs = false, approvedCrossOs = null) {
     const btns = [$("tsSyncNowBtn"), $("winTeamSyncBtn")].filter(Boolean);
     btns.forEach((b) => { b.disabled = true; });
     if ($("tsActionMsg")) $("tsActionMsg").textContent = "正在执行团队三路双向同步…";
     let pendingCrossOs = [];
     try {
+      const body = { allow_cross_os: Boolean(allowCrossOs) };
+      if (Array.isArray(approvedCrossOs) && approvedCrossOs.length) {
+        body.approved_cross_os = approvedCrossOs;
+      }
       const res = await api("/sync/now", {
         method: "POST",
-        body: JSON.stringify({ allow_cross_os: Boolean(allowCrossOs) }),
+        body: JSON.stringify(body),
       });
       pendingCrossOs = Array.isArray(res.cross_os_pending) ? res.cross_os_pending : [];
       const parts = [
@@ -271,7 +275,7 @@
     } finally {
       btns.forEach((b) => { b.disabled = false; });
     }
-    if (pendingCrossOs.length && !allowCrossOs) {
+    if (pendingCrossOs.length && !allowCrossOs && !Array.isArray(approvedCrossOs)) {
       const preview = pendingCrossOs
         .slice(0, 5)
         .map((item) => `· ${esc(item.name || item.profile_id)}（${esc(item.origin_os || "未知")} → ${esc(item.current_os || "当前")}）`)
@@ -282,7 +286,15 @@
         text: `以下 ${pendingCrossOs.length} 个云端窗口来自其他操作系统，尚未写入本地：<br>${preview}${more}<br>跨系统打开可能导致字体与渲染指纹差异，确认仍要拉取吗？`,
         okText: "仍要同步",
       });
-      if (ok) return window.teamSyncNow(true);
+      if (ok) {
+        return window.teamSyncNow(
+          false,
+          pendingCrossOs.map((item) => ({
+            profile_id: item.profile_id,
+            remote_rev: Number(item.remote_rev || 0),
+          })),
+        );
+      }
     }
   };
 

@@ -503,9 +503,16 @@ def advance_warmup_day(
             raise memory_governor.ProfileBusy("计划与当前占用的窗口不一致")
         parent = window_lease.owner if window_lease else None
         with memory_governor.WindowLease(pid, f"warmup:{plan_id}", parent_owner=parent) as lease:
+            with db.session() as conn:
+                was_running = conn.execute(
+                    "SELECT id FROM sessions WHERE profile_id=? AND state IN ('starting','running') LIMIT 1",
+                    (pid,),
+                ).fetchone() is not None
+            launched_temp = False
             if not was_running and auto_launch_slice:
                 memory_governor.ensure_capacity_for_launch(pid, force_evict_idle=True)
                 launcher.launch(pid, actor="warmup_playbook", background=True)
+                launched_temp = True
                 if not prof["pinned_resident"]:
                     (window_lease or lease).hibernate_after = "warmup_slice_done"
                 time.sleep(0.8)
@@ -529,7 +536,7 @@ def advance_warmup_day(
                     feed_url = kw_urls.get(cur["platform"], feed_url)
                 urls_to_visit = [feed_url]
 
-            for u in urls_to_visit:
+            for u in (urls_to_visit if (was_running or launched_temp) else ()):
                 cdp.navigate(profile_dir, u, wait_until="domcontentloaded", timeout=15.0)
                 for _ in range(scroll_rounds):
                     cdp.scroll(profile_dir, delta_y=520.0, humanize_input=True)

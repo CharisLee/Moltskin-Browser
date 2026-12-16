@@ -194,10 +194,17 @@ class _LoopbackWebSocket:
 class CDPBrowserSession:
     """Short-lived synchronous CDP session against a local Chromium profile."""
 
-    def __init__(self, profile_dir: str | Path, timeout: float = 30.0):
+    def __init__(
+        self,
+        profile_dir: str | Path,
+        timeout: float = 30.0,
+        *,
+        endpoint_timeout: float | None = None,
+    ):
         self.profile_dir = Path(profile_dir)
         self.timeout = timeout
-        port, ws_path = read_devtools_endpoint(self.profile_dir, timeout=min(timeout, 5.0))
+        ep_timeout = min(timeout, 5.0) if endpoint_timeout is None else endpoint_timeout
+        port, ws_path = read_devtools_endpoint(self.profile_dir, timeout=ep_timeout)
         try:
             self._ws = _LoopbackWebSocket(port, ws_path, timeout=timeout)
         except OSError as exc:
@@ -897,7 +904,12 @@ def count_open_pages(profile_dir: str | Path, timeout: float = 1.2) -> int | Non
     return count
 
 
-def close_browser(profile_dir: str | Path, timeout: float = 5.0) -> bool:
+def close_browser(
+    profile_dir: str | Path,
+    timeout: float = 5.0,
+    *,
+    endpoint_timeout: float | None = None,
+) -> bool:
     """Ask the browser to exit through CDP.
 
     Headless Chromium has no window that could receive WM_CLOSE, so CDP
@@ -905,7 +917,7 @@ def close_browser(profile_dir: str | Path, timeout: float = 5.0) -> bool:
     Cookies and LocalStorage for windowed profiles.
     """
     try:
-        with CDPBrowserSession(profile_dir, timeout=timeout) as session:
+        with CDPBrowserSession(profile_dir, timeout=timeout, endpoint_timeout=endpoint_timeout) as session:
             session.send_async("Browser.close")
             try:
                 session._ws.recv_json()
@@ -941,9 +953,14 @@ def minimize_browser_window(profile_dir: str | Path) -> bool:
         return False
 
 
-def export_live_cookies(profile_dir: str | Path) -> list[dict[str, Any]]:
+def export_live_cookies(
+    profile_dir: str | Path,
+    *,
+    timeout: float = 5.0,
+    endpoint_timeout: float | None = None,
+) -> list[dict[str, Any]]:
     """Read all decrypted cookies from the running Chromium instance via Storage.getCookies."""
-    with CDPBrowserSession(profile_dir, timeout=5.0) as cdp:
+    with CDPBrowserSession(profile_dir, timeout=timeout, endpoint_timeout=endpoint_timeout) as cdp:
         raw_cookies = cdp.call("Storage.getCookies").get("cookies")
     if not isinstance(raw_cookies, list):
         raise CDPError("INCOMPLETE_SNAPSHOT", "浏览器未返回完整的 Cookie 列表", 409)

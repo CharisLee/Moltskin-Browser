@@ -399,27 +399,42 @@ def execute_scraper_job(job_id: str, *, reset_progress: bool = False) -> dict[st
         pool_cursor = 0
 
         while url_cursor < len(target_urls):
-            # Pick next window not currently in cooldown
+            # Pick next window not currently in cooldown or occupied by another lease
             now_ts = time.time()
             chosen_prof: dict[str, Any] | None = None
+            any_cooldown = False
+            any_busy = False
             for offset in range(len(profiles)):
                 cand = profiles[(pool_cursor + offset) % len(profiles)]
-                if _window_cooldown_until.get(cand["id"], 0.0) <= now_ts and not memory_governor.has_active_lease(cand["id"]):
-                    chosen_prof = cand
-                    pool_cursor = (pool_cursor + offset + 1) % len(profiles)
-                    break
+                if _window_cooldown_until.get(cand["id"], 0.0) > now_ts:
+                    any_cooldown = True
+                    continue
+                if memory_governor.has_active_lease(cand["id"]):
+                    any_busy = True
+                    continue
+                chosen_prof = cand
+                pool_cursor = (pool_cursor + offset + 1) % len(profiles)
+                break
 
             if chosen_prof is None:
-                cooldown_hit_reason = cooldown_hit_reason or "号池内所有采集窗口均触发频控或验证冷却保护，已暂停等待人工复核"
+                busy_only = any_busy and not any_cooldown
+                pause_kind = "busy" if busy_only else "cooldown"
+                default_reason = (
+                    "号池内窗口正被其他任务占用，已暂停等待重试"
+                    if busy_only
+                    else "号池内所有采集窗口均触发频控或验证冷却保护，已暂停等待人工复核"
+                )
+                cooldown_hit_reason = cooldown_hit_reason or default_reason
                 with db.session() as conn:
                     conn.execute(
                         "UPDATE scraper_jobs SET status='paused_cooldown', progress_done=?, cooldown_reason=?, updated_at=? WHERE id=?",
                         (done_count, cooldown_hit_reason, db.now(), job_id),
                     )
-                db.log("scraper.cooldown_pause", job_id, {"reason": cooldown_hit_reason, "done": done_count})
+                db.log("scraper.cooldown_pause", job_id, {"reason": cooldown_hit_reason, "done": done_count, "pause_kind": pause_kind})
                 return {
                     "job_id": job_id,
                     "status": "paused_cooldown",
+                    "pause_kind": pause_kind,
                     "captured_count": captured_count,
                     "progress_done": done_count,
                     "progress_total": len(target_urls),
@@ -428,21 +443,19 @@ def execute_scraper_job(job_id: str, *, reset_progress: bool = False) -> dict[st
 
             pid = chosen_prof["id"]
             batch_urls = target_urls[url_cursor : url_cursor + rotate_every]
-
-            with db.session() as conn:
-                active_sess = conn.execute(
-                    "SELECT id FROM sessions WHERE profile_id=? AND state IN ('starting','running') LIMIT 1",
-                    (pid,),
-                ).fetchone()
-            was_running = active_sess is not None
             launched_here = False
-
             lease_owner = f"scraper:{job_id}:{pid}:{time.monotonic_ns()}"
             if not memory_governor.try_acquire_lease(pid, f"scraper:{job_id}", owner=lease_owner):
                 _window_cooldown_until[pid] = time.time() + 10.0
                 cooldown_hit_reason = f"[{chosen_prof['name']}] 窗口正被其他任务占用，稍后重试"
                 continue
             try:
+                with db.session() as conn:
+                    active_sess = conn.execute(
+                        "SELECT id FROM sessions WHERE profile_id=? AND state IN ('starting','running') LIMIT 1",
+                        (pid,),
+                    ).fetchone()
+                was_running = active_sess is not None
                 if not was_running:
                     memory_governor.ensure_capacity_for_launch(pid, force_evict_idle=True)
                     launcher.launch(pid, actor="scraper_hub", background=True)

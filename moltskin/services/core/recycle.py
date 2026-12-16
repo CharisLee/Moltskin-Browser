@@ -210,6 +210,53 @@ def list_profiles() -> list[dict]:
     return items
 
 
+# Only these tables belong to the window. Other records survive with a null link.
+_OWNED = (
+    "profile_modules", "ai_web_guards", "agent_window_memories", "ops_calendar_tasks",
+    "social_account_snapshots", "social_warmup_plans", "ecommerce_stores", "pending_cookie_imports",
+)
+_LINKS = {
+    "profiles": "email_profile_id", "social_competitors": "scout_profile_id",
+    "social_signals": "profile_id", "scraper_records": "profile_id",
+    "ecommerce_listing_monitors": "scout_profile_id", "ecommerce_voc_tickets": "profile_id",
+    "ecommerce_affiliate_seeds": "store_profile_id",
+}
+
+
+def _archive_details(conn, pid: str) -> dict:
+    return {
+        "rows": {table: db.rows_to_dicts(conn.execute(f"SELECT * FROM {table} WHERE profile_id=?", (pid,)))
+                 for table in _OWNED},
+        "links": {table: [r[0] for r in conn.execute(f"SELECT id FROM {table} WHERE {col}=?", (pid,))]
+                  for table, col in _LINKS.items()},
+    }
+
+
+def _restore_details(conn, pid: str, details: dict) -> None:
+    for table in _OWNED:
+        rows = details.get("rows", {}).get(table, [])
+        if not rows:
+            continue
+        columns = [c["name"] for c in conn.execute(f"PRAGMA table_info({table})")]
+        for row in rows:
+            if row.get("profile_id") != pid:
+                raise _error(409, "INVALID_TRASH_RECORD", "回收站关联记录与窗口不匹配")
+            if table == "ops_calendar_tasks":
+                # A stale calendar action from before archiving must not claim a restored task.
+                row["version"] = int(row.get("version", 1)) + 1
+                row["run_owner"] = 0
+                if row["status"] == "scheduled":
+                    row.update(status="draft", result_summary="已从回收站恢复，请重新确认排期")
+            _insert_saved(conn, table, row, columns)
+    for table, col in _LINKS.items():
+        ids = details.get("links", {}).get(table, [])
+        if ids:
+            conn.execute(
+                f"UPDATE {table} SET {col}=? WHERE {col} IS NULL AND id IN (SELECT value FROM json_each(?))",
+                (pid, json.dumps(ids)),
+            )
+
+
 def archive(profile_id: str) -> dict:
     with reserve_profile(profile_id), db.session() as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -224,13 +271,17 @@ def archive(profile_id: str) -> dict:
             raise _error(409, "PROFILE_RUNNING", "请先关闭环境")
         extensions = [r[0] for r in conn.execute("SELECT ext_id FROM profile_extensions WHERE profile_id=?", (profile_id,))]
         ts = db.now()
+        saved = dict(row)
+        saved["_related"] = _archive_details(conn, profile_id)
+        saved["_directory_id"] = config.profile_directory_identity(path)
         conn.execute(
             "INSERT INTO trashed_profiles(id,name,engine,trashed_at,profile_json,sessions_json,extensions_json) "
             "VALUES (?,?,?,?,?,?,?)",
-            (profile_id, row["name"], row["engine"], ts, json.dumps(dict(row), ensure_ascii=False),
+            (profile_id, row["name"], row["engine"], ts, json.dumps(saved, ensure_ascii=False),
              json.dumps(sessions, ensure_ascii=False), json.dumps(extensions)),
         )
-        conn.execute("DELETE FROM profiles WHERE id=?", (profile_id,))
+        if conn.execute("DELETE FROM profiles WHERE id=?", (profile_id,)).rowcount != 1:
+            raise _error(409, "PROFILE_CHANGED", "移入回收站失败，请刷新后重试")
         _log(conn, "profile.trash", profile_id)
     return {"id": profile_id, "name": row["name"], "engine": row["engine"], "trashed_at": ts, "purge_started": False}
 
@@ -268,9 +319,21 @@ def restore(profile_id: str) -> None:
                 raise _error(409, "INVALID_TRASH_RECORD", "回收站中的会话记录异常") from exc
             if not db.valid_archived_sessions(sessions, profile_id):
                 raise _error(409, "INVALID_TRASH_RECORD", "回收站中的会话记录异常")
+            if profile.get("email_profile_id") and not conn.execute(
+                "SELECT 1 FROM profiles WHERE id=?", (profile["email_profile_id"],)
+            ).fetchone():
+                profile["email_profile_id"] = None
+            if profile.get("external_id") and conn.execute(
+                "SELECT 1 FROM profiles WHERE external_id=?", (profile["external_id"],)
+            ).fetchone():
+                raise _error(409, "EXTERNAL_ID_CONFLICT", "外部编号已被使用，请先修改占用该编号的窗口")
             profile_columns = [c["name"] for c in conn.execute("PRAGMA table_info(profiles)")]
             session_columns = [c["name"] for c in conn.execute("PRAGMA table_info(sessions)")]
-            _insert_saved(conn, "profiles", profile, profile_columns)
+            try:
+                _insert_saved(conn, "profiles", profile, profile_columns)
+                _restore_details(conn, profile_id, profile.get("_related", {}))
+            except sqlite3.IntegrityError as exc:
+                raise _error(409, "RESTORE_CONFLICT", "关联记录存在冲突，已保留回收站原件") from exc
             for session in sessions:
                 _insert_saved(conn, "sessions", session, session_columns)
             conn.execute(
@@ -286,24 +349,35 @@ def restore(profile_id: str) -> None:
         cleanup.pop_all()
 
 
+def _purge_path(profile_id: str, row: sqlite3.Row) -> Path:
+    profile = _profile_data(row)
+    path = _profile_dir(profile_id, profile.get("user_data_dir"))
+    identity = config.profile_directory_identity(path)
+    if identity and profile.get("_directory_id", identity) != identity:
+        raise _error(409, "PROFILE_CHANGED", "回收站原目录已被替换，未删除文件")
+    if chromium_owns_directory(path):
+        raise _error(409, "PROFILE_RUNNING", "请先关闭环境")
+    return path
+
+
 def purge(profile_id: str) -> None:
     with db.session() as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = _record(conn, profile_id)
-        path = _profile_dir(profile_id, _profile_data(row).get("user_data_dir"))
-        if chromium_owns_directory(path):
-            raise _error(409, "PROFILE_RUNNING", "请先关闭环境")
+        _purge_path(profile_id, row)
         conn.execute("UPDATE trashed_profiles SET purge_started=1 WHERE id=?", (profile_id,))
 
     with db.session() as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = _record(conn, profile_id)
-        path = _profile_dir(profile_id, _profile_data(row).get("user_data_dir"))
+        path = _purge_path(profile_id, row)
         if not row["purge_started"]:
             raise _error(409, "PROFILE_CHANGED", "回收站环境已更新，请刷新后重试。")
         if path.exists():
             try:
                 shutil.rmtree(path)
+                if path.exists():
+                    raise OSError("directory still present")
             except OSError as exc:
                 raise _error(500, "PURGE_FAILED", "环境文件未完全删除，请检查目录权限后重试。") from exc
         conn.execute("DELETE FROM trashed_profiles WHERE id=?", (profile_id,))

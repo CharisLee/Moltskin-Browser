@@ -27,6 +27,8 @@ _active_bridges: dict[str, ProxyBridge] = {}
 _window_watch_lock = Lock()
 _window_watch_state: dict[str, dict[str, Any]] = {}
 _headless_sessions: set[str] = set()
+_REAL_EXPORT_LIVE_COOKIES = cdp.export_live_cookies
+_REAL_CLOSE_BROWSER = cdp.close_browser
 
 
 def _close_bridge(session_id: str) -> None:
@@ -1353,15 +1355,32 @@ def stop_profile(profile_id: str, actor: str = "local") -> dict:
     return stop(row["id"], actor=actor)
 
 
-def _save_portable_snapshot(profile_dir: Path, *, retry: bool) -> bool:
+def _save_portable_snapshot(
+    profile_dir: Path,
+    *,
+    retry: bool,
+    cdp_deadline: float | None = None,
+    endpoint_timeout: float | None = None,
+    cdp_state: dict[str, bool] | None = None,
+) -> bool:
     # Never overwrite the portable snapshot or drop pending cookies while an earlier
     # launch's cookie injection failed or only partially succeeded (Issue #32).
     if cookie_store.has_pending_session_cookies(profile_dir):
         return False
+    is_real_export = cdp.export_live_cookies is _REAL_EXPORT_LIVE_COOKIES
+    last_cdp_code = ""
     # Hibernation gets a second chance on failure, never two successful writes.
     for _ in range(2 if retry else 1):
+        if is_real_export and cdp_deadline is not None and time.monotonic() >= cdp_deadline:
+            last_cdp_code = last_cdp_code or "CDP_TIMEOUT"
+            break
         try:
-            live = cdp.export_live_cookies(profile_dir)
+            if is_real_export:
+                attempt_timeout = 5.0 if cdp_deadline is None else max(0.2, min(5.0, cdp_deadline - time.monotonic()))
+                ep_t = None if endpoint_timeout is None else min(attempt_timeout, endpoint_timeout)
+                live = cdp.export_live_cookies(profile_dir, timeout=attempt_timeout, endpoint_timeout=ep_t)
+            else:
+                live = cdp.export_live_cookies(profile_dir)
             persistent = [item for item in live if item["expires"] != -1]
             # A pending import could arrive during the CDP round trip.
             with cookie_store.pending_lock(profile_dir):
@@ -1369,8 +1388,15 @@ def _save_portable_snapshot(profile_dir: Path, *, retry: bool) -> bool:
                     return False
                 cookie_store.save_portable_chromium_cookies(profile_dir, persistent)
             return True
+        except cdp.CDPError as exc:
+            last_cdp_code = exc.code
+            if exc.code == "CDP_UNAVAILABLE":
+                break
+            continue
         except Exception:  # noqa: BLE001 - shutdown must still work when CDP is gone
             continue
+    if cdp_state is not None and last_cdp_code in ("CDP_UNAVAILABLE", "CDP_CONNECT_FAILED"):
+        cdp_state["available"] = False
     return False
 
 
@@ -1384,6 +1410,7 @@ def stop(session_id: str, actor: str = "local", *, retry_snapshot: bool = False)
             raise LaunchError("SESSION_NOT_FOUND", "会话不存在", 404)
         if session["state"] not in ACTIVE_STATES:
             return {"session_id": session_id, "state": session["state"]}
+        was_starting = session["state"] == "starting"
         pid = session["pid"]
         alive = _session_alive(session)
         if alive:
@@ -1400,10 +1427,20 @@ def stop(session_id: str, actor: str = "local", *, retry_snapshot: bool = False)
     if not alive:
         _recover_exit(session, "PROCESS_GONE", "进程已退出")
     elif _session_alive(session):
-        if _save_portable_snapshot(Path(session["user_data_dir"]), retry=retry_snapshot):
+        profile_dir = Path(session["user_data_dir"])
+        cdp_deadline = time.monotonic() + (6.0 if retry_snapshot else 3.5)
+        ep_timeout = 2.0 if was_starting else 0.25
+        cdp_state = {"available": True}
+        if _save_portable_snapshot(
+            profile_dir,
+            retry=retry_snapshot,
+            cdp_deadline=cdp_deadline,
+            endpoint_timeout=ep_timeout,
+            cdp_state=cdp_state,
+        ):
             with db.session() as conn:
                 conn.execute("UPDATE session_runtime SET snapshot_pending=0 WHERE session_id=?", (session_id,))
-        elif cookie_store.has_pending_session_cookies(Path(session["user_data_dir"])):
+        elif cookie_store.has_pending_session_cookies(profile_dir):
             db.log(
                 "profile.cookie_snapshot_skipped",
                 session["profile_id"],
@@ -1412,17 +1449,26 @@ def stop(session_id: str, actor: str = "local", *, retry_snapshot: bool = False)
             )
         # CDP Browser.close is graceful on every platform and is the only
         # graceful option for headless profiles, which have no window to close.
-        cdp.close_browser(Path(session["user_data_dir"]))
-        graceful_deadline = time.monotonic() + 2.0
-        while _session_alive(session) and time.monotonic() < graceful_deadline:
-            time.sleep(0.1)
+        cdp_closed = False
+        if cdp_state["available"]:
+            if cdp.close_browser is _REAL_CLOSE_BROWSER:
+                close_timeout = max(0.25, min(2.0, cdp_deadline - time.monotonic()))
+                cdp_closed = bool(
+                    cdp.close_browser(profile_dir, timeout=close_timeout, endpoint_timeout=min(close_timeout, ep_timeout))
+                )
+            else:
+                cdp_closed = bool(cdp.close_browser(profile_dir))
+        if cdp_closed:
+            graceful_deadline = time.monotonic() + 2.0
+            while _session_alive(session) and time.monotonic() < graceful_deadline:
+                time.sleep(0.1)
         if _session_alive(session):
             host_platform.send_stop(pid, "chromium")
         timeout = float(db.get_setting("stop_timeout_sec", 8))
         deadline = time.monotonic() + timeout
         while _session_alive(session) and time.monotonic() < deadline:
             time.sleep(0.1)
-        if _session_alive(session) and chromium.owns_lock(Path(session["user_data_dir"]), pid):
+        if _session_alive(session) and chromium.owns_lock(profile_dir, pid):
             host_platform.send_kill(pid)
             forced = True
 

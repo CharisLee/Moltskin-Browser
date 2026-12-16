@@ -727,11 +727,11 @@ def update_agent_thread(
 
 
 def delete_agent_thread(thread_id: str) -> dict[str, Any]:
-    with db.session() as conn:
-        conn.execute("DELETE FROM agent_threads WHERE id=?", (thread_id,))
     from . import agent as _agent
 
     _agent.orchestrator.drop_cached_session(thread_id)
+    with db.session() as conn:
+        conn.execute("DELETE FROM agent_threads WHERE id=?", (thread_id,))
     return {"id": thread_id, "deleted": True}
 
 
