@@ -6,7 +6,7 @@ import time
 from typing import Any
 from urllib.parse import urlparse
 
-from moltskin.input_mode import parse_request_input_mode
+from moltskin.input_mode import parse_request_input_mode, resolve_input_mode
 
 from .. import cdp, db, live_view, social_accounts, vault
 from ..agent_memory import _profile_brief, _strip_dir, upsert_window_memory
@@ -27,6 +27,30 @@ def _tool_input_mode(args: dict[str, Any], *, default: str = "auto") -> str:
         return parse_request_input_mode(args, default=default)  # type: ignore[arg-type]
     except ValueError as exc:
         raise AgentError(str(exc)) from exc
+
+
+def _is_live_view_active(pid: str) -> bool:
+    try:
+        relay = live_view.live_manager.get(pid)
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(relay is not None and getattr(relay, "is_alive", False) and getattr(relay, "has_ws_clients", False))
+
+
+def _maybe_capture_preview(
+    pid: str,
+    *,
+    target_id: str = "",
+    humanized: bool = True,
+    allow_skip_fast: bool = True,
+) -> str | None:
+    """Skip redundant synchronous screenshots when Live View is already streaming or in fast mode."""
+    if _is_live_view_active(pid):
+        return None
+    if allow_skip_fast and not humanized:
+        return None
+    cap_fn = _hook("_capture_preview_jpeg", _capture_preview_jpeg)
+    return cap_fn(pid, target_id=target_id) if target_id else cap_fn(pid)
 
 
 def _pick_reusable_tab_for_url(pdir, url: str) -> tuple[str, dict[str, Any] | None]:
@@ -80,8 +104,8 @@ def _tool_navigate_page(args: dict[str, Any]) -> dict[str, Any]:
         time.sleep(0.35)
     final_url = res.get("url", url)
     nav_target_id = str(res.get("target_id") or target_id)
-    cap_fn = _hook("_capture_preview_jpeg", _capture_preview_jpeg)
-    snap = cap_fn(pid, target_id=nav_target_id) if nav_target_id else cap_fn(pid)
+    nav_human = resolve_input_mode(str(final_url or ""), mode=_tool_input_mode(args, default="auto")).humanized
+    snap = _maybe_capture_preview(pid, target_id=nav_target_id, humanized=nav_human)
     mem = _hook("upsert_window_memory", upsert_window_memory)(pid, append_recent=f"访问页面 {final_url}", last_url=final_url)
     prof_pub = mem["profile"] if mem else _strip_dir(_hook("_profile_brief", _profile_brief)(pid))
     return {
@@ -97,7 +121,7 @@ def _tool_navigate_page(args: dict[str, Any]) -> dict[str, Any]:
 def _tool_snapshot_page(args: dict[str, Any]) -> dict[str, Any]:
     pid = str(args["profile_id"])
     pdir = _hook("_running_profile_dir", _running_profile_dir)(pid)
-    scope = str(args.get("scope") or "all")
+    scope = str(args.get("scope") or "viewport")
     snap_kw: dict[str, Any] = {
         "max_elements": 60,
         "target_id": args.get("target_id", ""),
@@ -107,7 +131,8 @@ def _tool_snapshot_page(args: dict[str, Any]) -> dict[str, Any]:
     if scope != "all":
         snap_kw["scope"] = scope
     res = cdp.snapshot(pdir, **snap_kw)
-    snap = _hook("_capture_preview_jpeg", _capture_preview_jpeg)(pid, target_id=res["target_id"])
+    snap_human = resolve_input_mode(str(res.get("url") or ""), mode=_tool_input_mode(args, default="auto")).humanized
+    snap = _maybe_capture_preview(pid, target_id=str(res.get("target_id") or ""), humanized=snap_human)
     mem = None
     if res.get("url"):
         mem = _hook("upsert_window_memory", upsert_window_memory)(pid, last_url=str(res["url"]))
@@ -168,7 +193,7 @@ def _tool_wait_for_page(args: dict[str, Any]) -> dict[str, Any]:
     if args.get("target_id"):
         wait_kw["target_id"] = str(args["target_id"])
     res = cdp.wait_for(pdir, **wait_kw)
-    snap = _hook("_capture_preview_jpeg", _capture_preview_jpeg)(pid, target_id=str(res.get("target_id") or ""))
+    snap = _maybe_capture_preview(pid, target_id=str(res.get("target_id") or ""), humanized=True, allow_skip_fast=False)
     prof_pub = _strip_dir(_hook("_profile_brief", _profile_brief)(pid))
     return {
         "result": res,
@@ -194,7 +219,7 @@ def _tool_autofill_login(args: dict[str, Any]) -> dict[str, Any]:
     safe_res = {k: v for k, v in res.items() if k != "totp_code"}
     if res.get("totp_code"):
         safe_res["totp_filled"] = True
-    snap = _hook("_capture_preview_jpeg", _capture_preview_jpeg)(pid)
+    snap = _maybe_capture_preview(pid, humanized=True, allow_skip_fast=False)
     cur = live_view.live_manager.get_last_cursor(pid)
     fields_str = " / ".join(safe_res.get("filled_fields") or []) or "未检测到可见登录框"
     _hook("upsert_window_memory", upsert_window_memory)(pid, append_recent=f"自动填入登录信息（{fields_str}）")
@@ -239,17 +264,20 @@ def _tool_type_text_human(args: dict[str, Any]) -> dict[str, Any]:
     live_view.live_manager.ensure_passive_ready(pid, pdir, wait_client_ms=140)
     text = str(args.get("text") or "")
     input_mode = _tool_input_mode(args, default="auto")
+    sel = str(args.get("selector") or "")
     res = social_accounts.paste_as_human_typing(
         str(pdir),
         text,
-        selector=str(args.get("selector") or ""),
+        selector=sel,
         clear=bool(args.get("clear", False)),
         submit=False,
         speed=1.2,
         humanize_input=input_mode,
     )
     used_human = bool(res.get("humanized", True))
-    snap = _hook("_capture_preview_jpeg", _capture_preview_jpeg)(pid)
+    if res.get("is_combobox") and sel:
+        cdp.wait_settle(pdir, target_id=str(res.get("target_id") or ""), max_ms=200, combobox_selector=sel)
+    snap = _maybe_capture_preview(pid, humanized=used_human)
     cur = live_view.live_manager.get_last_cursor(pid)
     action_label = "拟人输入" if used_human else "快速输入"
     _hook("upsert_window_memory", upsert_window_memory)(pid, append_recent=f"{action_label}文案「{text[:42]}{'…' if len(text) > 42 else ''}」")
@@ -277,8 +305,11 @@ def _tool_click_element(args: dict[str, Any]) -> dict[str, Any]:
     input_mode = _tool_input_mode(args, default="auto")
     res = cdp.click(pdir, selector=sel, humanize_input=input_mode, speed=1.05)
     used_human = bool(res.get("humanized", True))
-    time.sleep(0.32 if used_human else 0.05)
-    snap = _hook("_capture_preview_jpeg", _capture_preview_jpeg)(pid)
+    if res.get("is_combobox") and sel:
+        cdp.wait_settle(pdir, target_id=str(res.get("target_id") or ""), max_ms=200, combobox_selector=sel)
+    else:
+        cdp.wait_settle(pdir, target_id=str(res.get("target_id") or ""), max_ms=50)
+    snap = _maybe_capture_preview(pid, humanized=used_human)
     cur = live_view.live_manager.get_last_cursor(pid)
     if _is_high_impact_or_publish("click_element", args):
         _hook("upsert_window_memory", upsert_window_memory)(pid, append_recent=f"点击发布/提交按钮 ({sel})")
@@ -301,7 +332,7 @@ def _tool_scroll_page(args: dict[str, Any]) -> dict[str, Any]:
     dy = float(args.get("delta_y") if args.get("delta_y") is not None else 520.0)
     input_mode = _tool_input_mode(args, default="auto")
     res = cdp.scroll(pdir, delta_y=dy, humanize_input=input_mode, speed=1.15)
-    snap = _hook("_capture_preview_jpeg", _capture_preview_jpeg)(pid)
+    snap = _maybe_capture_preview(pid, humanized=bool(res.get("humanized", True)))
     cur = live_view.live_manager.get_last_cursor(pid)
     prof_pub = _strip_dir(_hook("_profile_brief", _profile_brief)(pid))
     return {
@@ -323,8 +354,8 @@ def _tool_press_key(args: dict[str, Any]) -> dict[str, Any]:
     input_mode = _tool_input_mode(args, default="auto")
     res = cdp.press_key(pdir, key, humanize_input=input_mode, speed=1.15)
     used_human = bool(res.get("humanized", True))
-    time.sleep(0.25 if used_human else 0.05)
-    snap = _hook("_capture_preview_jpeg", _capture_preview_jpeg)(pid)
+    cdp.wait_settle(pdir, target_id=str(res.get("target_id") or ""), max_ms=50)
+    snap = _maybe_capture_preview(pid, humanized=used_human)
     cur = live_view.live_manager.get_last_cursor(pid)
     prof_pub = _strip_dir(_hook("_profile_brief", _profile_brief)(pid))
     return {
@@ -452,7 +483,7 @@ def _tool_run_browser_steps(args: dict[str, Any]) -> dict[str, Any]:
     except (browser_cli.BrowserCLIError, ValueError) as exc:
         raise AgentError(str(exc)) from exc
 
-    snap = _hook("_capture_preview_jpeg", _capture_preview_jpeg)(pid)
+    snap = _maybe_capture_preview(pid, humanized=(batch_mode != "fast"))
     cur = live_view.live_manager.get_last_cursor(pid)
     prof_pub = _strip_dir(_hook("_profile_brief", _profile_brief)(pid))
     return {

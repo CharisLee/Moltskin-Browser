@@ -954,7 +954,7 @@ class MoltskinBrowserSession:
                     f"Unknown ref '{raw}'. Call snapshot_text() first to refresh @N refs.",
                     transient=False,
                 )
-            sel = str(el.get("selector") or "")
+            sel = str(el.get("ref") or el.get("selector") or "")
             if not sel:
                 raise BrowserCLIError("INVALID_REF", f"Ref '{raw}' has no CSS selector.", transient=False)
             return sel

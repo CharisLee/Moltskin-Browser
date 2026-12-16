@@ -37,10 +37,46 @@ def resolve_target_input_mode(target: dict[str, Any] | None, humanize_input: boo
         raise CDPError("INVALID_INPUT_MODE", str(exc), 422) from exc
 
 
-def locate_control_op(sid: str, target_id: str, selector: str, *, jitter: bool):
+def locate_control_op(
+    sid: str,
+    target_id: str,
+    selector: str,
+    *,
+    jitter: bool,
+    check_occlusion: bool = True,
+    check_disabled: bool = True,
+    check_readonly: bool = False,
+):
     if selector.startswith(frame_controls.PREFIX):
         return (yield frame_op(frame_controls.locate(sid, target_id, selector)))
-    return (yield eval_isolated(sid, _locate_selector_js(selector, jitter=jitter)))
+    return (
+        yield eval_isolated(
+            sid,
+            _locate_selector_js(
+                selector,
+                jitter=jitter,
+                check_occlusion=check_occlusion,
+                check_disabled=check_disabled,
+                check_readonly=check_readonly,
+            ),
+        )
+    )
+
+
+def raise_if_locate_invalid(pos: dict[str, Any] | None, selector: str, *, kind: str = "目标元素") -> dict[str, Any]:
+    if pos is None:
+        raise CDPError("ELEMENT_NOT_FOUND", f"未找到匹配{kind}：{selector}", 404)
+    if pos.get("stale"):
+        raise CDPError("STALE_ELEMENT_REF", f"页面已变化或{kind}引用已失效（{selector}），请重新获取快照后再操作", 409)
+    if pos.get("hidden"):
+        raise CDPError("ELEMENT_HIDDEN", f"{kind}不可见：{selector}", 422)
+    if pos.get("disabled"):
+        raise CDPError("ELEMENT_DISABLED", f"{kind}已禁用，无法操作：{selector}", 422)
+    if pos.get("readonly"):
+        raise CDPError("NOT_EDITABLE", f"{kind}为只读状态：{selector}", 422)
+    if pos.get("occluded"):
+        raise CDPError("ELEMENT_OCCLUDED", f"{kind}被其他元素或弹窗遮挡（{selector}），请先处理遮挡或重新获取快照", 409)
+    return pos
 
 
 def move_cursor_op(
@@ -326,17 +362,19 @@ def click_op(
     use_human = decision.humanized
     tw, vw, vh = 36.0, 1280.0, 800.0
     opens_new_tab = False
+    is_combobox = False
     if selector:
-        pos = yield from locate_control_op(sid, target["target_id"], selector, jitter=use_human)
-        if pos is None:
-            raise CDPError("ELEMENT_NOT_FOUND", f"未找到匹配元素：{selector}", 404)
-        if pos.get("hidden"):
-            raise CDPError("ELEMENT_HIDDEN", f"目标元素不可见：{selector}", 422)
+        pos = raise_if_locate_invalid(
+            (yield from locate_control_op(sid, target["target_id"], selector, jitter=use_human)),
+            selector,
+            kind="元素",
+        )
         cx, cy = float(pos["x"]), float(pos["y"])
         tw = min(float(pos.get("width") or 36.0), float(pos.get("height") or 36.0))
         vw = float(pos.get("viewport_w") or 1280.0)
         vh = float(pos.get("viewport_h") or 800.0)
         opens_new_tab = bool(pos.get("opens_new_tab"))
+        is_combobox = bool(pos.get("is_combobox"))
     elif x is not None and y is not None:
         cx, cy = float(x), float(y)
     else:
@@ -373,6 +411,8 @@ def click_op(
         "input_mode_reason": decision.reason,
         "trajectory_steps": moves,
     }
+    if is_combobox:
+        result["is_combobox"] = True
     if popups:
         result["popups"] = popups
     if dialogs.handled:
@@ -433,11 +473,20 @@ def hover_op(
     use_human = decision.humanized
     tw, vw, vh = 36.0, 1280.0, 800.0
     if selector:
-        pos = yield from locate_control_op(sid, target["target_id"], selector, jitter=use_human)
-        if pos is None:
-            raise CDPError("ELEMENT_NOT_FOUND", f"未找到匹配元素：{selector}", 404)
-        if pos.get("hidden"):
-            raise CDPError("ELEMENT_HIDDEN", f"目标元素不可见：{selector}", 422)
+        pos = raise_if_locate_invalid(
+            (
+                yield from locate_control_op(
+                    sid,
+                    target["target_id"],
+                    selector,
+                    jitter=use_human,
+                    check_occlusion=False,
+                    check_disabled=False,
+                )
+            ),
+            selector,
+            kind="元素",
+        )
         cx, cy = float(pos["x"]), float(pos["y"])
         tw = min(float(pos.get("width") or 36.0), float(pos.get("height") or 36.0))
         vw = float(pos.get("viewport_w") or 1280.0)
@@ -579,11 +628,20 @@ def scroll_op(
     vw, vh = float(vp["w"]), float(vp["h"])
 
     if selector:
-        pos = yield from locate_control_op(sid, target["target_id"], selector, jitter=use_human)
-        if pos is None:
-            raise CDPError("ELEMENT_NOT_FOUND", f"未找到滚动容器：{selector}", 404)
-        if pos.get("hidden"):
-            raise CDPError("ELEMENT_HIDDEN", f"滚动容器不可见：{selector}", 422)
+        pos = raise_if_locate_invalid(
+            (
+                yield from locate_control_op(
+                    sid,
+                    target["target_id"],
+                    selector,
+                    jitter=use_human,
+                    check_occlusion=False,
+                    check_disabled=False,
+                )
+            ),
+            selector,
+            kind="滚动容器",
+        )
         cx, cy = float(pos["x"]), float(pos["y"])
         yield from move_cursor_op(
             sid, target["target_id"], cx, cy, humanized=use_human, speed=speed, viewport_w=vw, viewport_h=vh

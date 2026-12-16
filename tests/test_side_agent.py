@@ -48,7 +48,7 @@ def test_read_window_pages_preserves_evidence_and_counts_screenshots_separately(
     monkeypatch.setattr(side_agent, "_running_profile_dir", lambda pid: pid)
     monkeypatch.setattr(side_agent, "upsert_window_memory", lambda *a, **kw: None)
 
-    def read_page(pid, *, max_elements, text_offset, requested_fields, target_id=""):
+    def read_page(pid, *, max_elements, text_offset, requested_fields, target_id="", scope="all"):
         if max_elements == 20:
             barrier.wait(timeout=5)
         else:

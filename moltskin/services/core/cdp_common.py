@@ -42,6 +42,37 @@ AUTOMATION_ACTIVITY_OPS = frozenset({
 _navigation_lock = Lock()
 _active_navigations: dict[tuple[Path, str], object] = {}
 
+SNAP_REF_PREFIX = "snap-ref:"
+_snap_ref_hint_lock = Lock()
+_snap_ref_hints: dict[str, str] = {}
+_SNAP_REF_HINT_MAX = 512
+
+
+def remember_snapshot_refs(elements: list[dict[str, Any]]) -> None:
+    """Keep a tiny bounded hint map (ref -> selector/label) so high-impact publish gates keep working with snap-ref."""
+    if not elements:
+        return
+    with _snap_ref_hint_lock:
+        for el in elements:
+            if not isinstance(el, dict):
+                continue
+            ref = str(el.get("ref") or "")
+            if not ref.startswith(SNAP_REF_PREFIX):
+                continue
+            hint = f"{el.get('selector') or ''} {el.get('label') or ''}".strip()[:200]
+            if ref in _snap_ref_hints:
+                del _snap_ref_hints[ref]
+            _snap_ref_hints[ref] = hint
+        while len(_snap_ref_hints) > _SNAP_REF_HINT_MAX:
+            _snap_ref_hints.pop(next(iter(_snap_ref_hints)))
+
+
+def lookup_snapshot_ref_hint(ref: str) -> str:
+    if not ref or not ref.startswith(SNAP_REF_PREFIX):
+        return ""
+    with _snap_ref_hint_lock:
+        return _snap_ref_hints.get(ref, "")
+
 
 @contextmanager
 def _navigation_attempt(profile_dir: str | Path, target_id: str):
@@ -343,6 +374,54 @@ _SNAPSHOT_JS = """
   const extraTexts = [];
   const opaqueFrames = [];
   const seenRoots = new Set();
+  const fnv1a = (str) => {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    return (h >>> 0).toString(16).padStart(8, '0');
+  };
+  const currentPageKey = () => fnv1a(
+    `${location.origin || ''}|${location.pathname || ''}|${location.search || ''}|${location.hash || ''}`
+  );
+  const nodeGuard = (el) => {
+    const tag = (el && el.tagName ? el.tagName : '').toLowerCase();
+    const role = ((el && el.getAttribute && el.getAttribute('role')) || '').trim().toLowerCase();
+    const type = ((el && el.getAttribute && el.getAttribute('type')) || '').trim().toLowerCase();
+    const name = ((el && el.getAttribute && el.getAttribute('name')) || '').trim().slice(0, 60);
+    const href = ((el && el.getAttribute && el.getAttribute('href')) || '').trim().slice(0, 120);
+    const ariaLabel = ((el && el.getAttribute && el.getAttribute('aria-label')) || '').trim().slice(0, 80);
+    const isForm = tag === 'input' || tag === 'textarea' || tag === 'select';
+    const text = isForm
+      ? ''
+      : ((el && (el.innerText || el.textContent)) || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
+    const testid = (el && el.dataset && el.dataset.testid) ? String(el.dataset.testid).slice(0, 60) : '';
+    const dis = (('disabled' in el && el.disabled) || ((el.getAttribute && el.getAttribute('aria-disabled')) || '').toLowerCase() === 'true') ? '1' : '0';
+    return fnv1a(`${tag}|${role}|${type}|${name}|${href}|${ariaLabel}|${text}|${testid}|${dis}`);
+  };
+  const resolveOffsets = (el) => {
+    let ox = 0, oy = 0;
+    let doc = el && el.ownerDocument;
+    let guardDepth = 0;
+    while (doc && doc !== document && guardDepth++ < 8) {
+      const win = doc.defaultView;
+      const frame = win && win.frameElement;
+      if (!frame || !frame.getBoundingClientRect) break;
+      const fr = frame.getBoundingClientRect();
+      const parentWin = frame.ownerDocument && frame.ownerDocument.defaultView;
+      const st = parentWin && parentWin.getComputedStyle ? parentWin.getComputedStyle(frame) : null;
+      ox += fr.left + (st ? parseFloat(st.borderLeftWidth || '0') || 0 : 0);
+      oy += fr.top + (st ? parseFloat(st.borderTopWidth || '0') || 0 : 0);
+      doc = frame.ownerDocument;
+    }
+    return { offsetX: ox, offsetY: oy };
+  };
+  const prevSnap = globalThis.__moltskinSnap;
+  const snapGen = ((prevSnap && Number(prevSnap.gen)) || 0) + 1;
+  const pageKey = currentPageKey();
+  const snapNodes = new Map();
+  globalThis.__moltskinSnap = { gen: snapGen, pageKey, currentPageKey, nodes: snapNodes, guard: nodeGuard, resolveOffsets };
   const collectRoot = (rootNode, win, prefix, offsetX, offsetY, depth, inShadow, inIframe, clip) => {
     if (!rootNode || depth > 4 || elements.length >= __MAX_ELEMENTS__ || seenRoots.has(rootNode)) return;
     seenRoots.add(rootNode);
@@ -361,7 +440,11 @@ _SNAPSHOT_JS = """
       const label = clipText(getAccessibleLabel(el, rootNode).replace(/\\s+/g, ' ').trim(), 120);
       const localSel = cssPathInRoot(el, rootNode);
       const fullSel = prefix ? `${prefix} >>> ${localSel}` : localSel;
+      const nodeId = elements.length + 1;
+      const guard = nodeGuard(el);
+      snapNodes.set(nodeId, { el, guard });
       const item = {
+        ref: `snap-ref:${pageKey}:${snapGen}:${nodeId}:${guard}`,
         selector: cleanText(fullSel),
         tag,
         role: cleanText(el.getAttribute('role') || ''),
@@ -493,6 +576,8 @@ _SNAPSHOT_JS = """
     url: location.href,
     title: cleanText(document.title || ''),
     ready_state: document.readyState,
+    page_key: pageKey,
+    snapshot_gen: snapGen,
     viewport: {
       width: window.innerWidth,
       height: innerH,
@@ -540,6 +625,25 @@ def _resolve_target_iife(selector: str) -> str:
         }} catch (_) {{}}
         return null;
       }};
+      if (raw.startsWith('snap-ref:')) {{
+        const parts = raw.split(':');
+        if (parts.length !== 5) return {{ stale: true, reason: 'malformed_ref' }};
+        const [, refPageKey, refGen, refIdStr, refGuard] = parts;
+        const refId = Number(refIdStr);
+        const snap = globalThis.__moltskinSnap;
+        if (!snap || !snap.nodes || !Number.isInteger(refId) || refId <= 0) {{
+          return {{ stale: true, reason: 'snapshot_missing' }};
+        }}
+        if (String(snap.gen) !== refGen || snap.pageKey !== refPageKey || snap.currentPageKey() !== refPageKey) {{
+          return {{ stale: true, reason: 'page_or_snapshot_changed' }};
+        }}
+        const entry = snap.nodes.get(refId);
+        const el = entry && entry.el;
+        if (!el || !el.isConnected) return {{ stale: true, reason: 'node_detached' }};
+        if (snap.guard(el) !== refGuard) return {{ stale: true, reason: 'node_changed' }};
+        const offs = snap.resolveOffsets ? snap.resolveOffsets(el) : {{ offsetX: 0, offsetY: 0 }};
+        return {{ el, offsetX: offs.offsetX || 0, offsetY: offs.offsetY || 0, fromRef: true }};
+      }}
       if (raw.startsWith('text=')) {{
         const needle = raw.slice(5).trim().toLowerCase();
         return searchText(document, needle, 0, 0, 0);
@@ -587,6 +691,9 @@ def _locate_selector_js(
     *,
     scroll_into_view: bool = True,
     jitter: bool = False,
+    check_occlusion: bool = True,
+    check_disabled: bool = True,
+    check_readonly: bool = False,
 ) -> str:
     scroll_stmt = (
         "el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });"
@@ -594,23 +701,59 @@ def _locate_selector_js(
         else ""
     )
     jitter_flag = "true" if jitter else "false"
+    occ_flag = "true" if check_occlusion else "false"
+    dis_flag = "true" if check_disabled else "false"
+    ro_flag = "true" if check_readonly else "false"
+    re_resolve_flag = json.dumps(" >>> " in selector or selector.startswith(SNAP_REF_PREFIX))
     return f"""
 (() => {{
   const resolved = {_resolve_target_iife(selector)};
+  if (resolved && resolved.stale) return {{ stale: true, reason: resolved.reason || 'stale' }};
   if (!resolved || !resolved.el) return null;
   const el = resolved.el;
+  const tag = el.tagName.toLowerCase();
+  const type = (el.getAttribute('type') || '').toLowerCase();
+  if ({dis_flag}) {{
+    if ((el.matches && el.matches(':disabled')) || (el.closest && el.closest('[aria-disabled="true"],[inert]'))) {{
+      return {{ disabled: true }};
+    }}
+  }}
+  if ({ro_flag} && tag !== 'select') {{
+    if (el.readOnly || (el.getAttribute && el.getAttribute('aria-readonly') === 'true')) {{
+      return {{ readonly: true }};
+    }}
+  }}
   {scroll_stmt}
   // Re-resolve frame offsets after scrollIntoView in case iframe scrolled.
-  const finalResolved = {json.dumps(' >>> ' in selector)} ? {_resolve_target_iife(selector)} : resolved;
+  const finalResolved = {re_resolve_flag} ? {_resolve_target_iife(selector)} : resolved;
+  if (finalResolved && finalResolved.stale) return {{ stale: true, reason: finalResolved.reason || 'stale' }};
   const ox = (finalResolved && finalResolved.offsetX) || 0;
   const oy = (finalResolved && finalResolved.offsetY) || 0;
   const r = el.getBoundingClientRect();
   if (r.width <= 0 || r.height <= 0) return {{ hidden: true }};
-  const tag = el.tagName.toLowerCase();
-  const type = (el.getAttribute('type') || '').toLowerCase();
+  if (typeof el.checkVisibility === 'function' && !el.checkVisibility({{ checkOpacity: true, checkVisibilityCSS: true }})) {{
+    return {{ hidden: true }};
+  }}
   const doc = el.ownerDocument || document;
-  let localCx = r.left + r.width / 2;
-  let localCy = r.top + r.height / 2;
+  const rootHit = (el.getRootNode && el.getRootNode().elementFromPoint) ? el.getRootNode() : doc;
+  const isHit = (tx, ty) => {{
+    if (rootHit !== doc && rootHit.host && doc.elementFromPoint) {{
+      const topHit = doc.elementFromPoint(tx, ty);
+      if (topHit && topHit !== rootHit.host && !rootHit.host.contains(topHit) && !topHit.contains(rootHit.host)) {{
+        return false;
+      }}
+    }}
+    const hit = rootHit.elementFromPoint ? rootHit.elementFromPoint(tx, ty) : null;
+    if (!hit) return true;
+    if (hit === el || el.contains(hit) || hit.contains(el)) return true;
+    if (el.labels && Array.from(el.labels).some((lb) => lb === hit || lb.contains(hit))) return true;
+    return false;
+  }};
+  const centerX = r.left + r.width / 2;
+  const centerY = r.top + r.height / 2;
+  let localCx = centerX;
+  let localCy = centerY;
+  let hitVerified = false;
   if ({jitter_flag} && r.width > 4 && r.height > 4) {{
     const gauss = () => {{
       let u = 0, v = 0;
@@ -630,13 +773,20 @@ def _locate_selector_js(
     for (let attempt = 0; attempt < 4; attempt++) {{
       const tx = Math.max(r.left + padX, Math.min(r.right - padX, r.left + r.width * meanRx + gauss() * sigX));
       const ty = Math.max(r.top + padY, Math.min(r.bottom - padY, r.top + r.height * meanRy + gauss() * sigY));
-      const rootHit = (el.getRootNode && el.getRootNode().elementFromPoint) ? el.getRootNode() : doc;
-      const hit = rootHit.elementFromPoint ? rootHit.elementFromPoint(tx, ty) : null;
-      if (!hit || hit === el || el.contains(hit) || hit.contains(el)) {{
+      if (isHit(tx, ty)) {{
         localCx = Math.round(tx * 10) / 10;
         localCy = Math.round(ty * 10) / 10;
+        hitVerified = true;
         break;
       }}
+    }}
+  }}
+  if ({occ_flag} && !hitVerified) {{
+    if (isHit(centerX, centerY)) {{
+      localCx = centerX;
+      localCy = centerY;
+    }} else {{
+      return {{ occluded: true }};
     }}
   }}
   const cx = Math.round((localCx + ox) * 10) / 10;
@@ -646,6 +796,11 @@ def _locate_selector_js(
   else if (el.isContentEditable) hasValue = String(el.textContent || '').length > 0;
   const anchor = el.closest ? el.closest('a[target]') : null;
   const opensNewTab = Boolean(anchor && (anchor.getAttribute('target') || '').toLowerCase() === '_blank');
+  const isCombobox = Boolean(
+    (tag === 'input' || tag === 'button')
+    && el.getAttribute
+    && (el.getAttribute('role') === 'combobox' || el.getAttribute('aria-autocomplete') || el.getAttribute('aria-controls') || el.getAttribute('aria-owns'))
+  );
   return {{
     x: cx,
     y: cy,
@@ -659,6 +814,7 @@ def _locate_selector_js(
     type,
     has_value: hasValue,
     opens_new_tab: opensNewTab,
+    is_combobox: isCombobox,
   }};
 }})()
 """
@@ -674,7 +830,7 @@ def _select_option_js(selector: str, value: str) -> str:
   if (!el || el.tagName.toLowerCase() !== 'select') return {{ matched: false }};
   const wanted = {val_json};
   const wantedLower = wanted.toLowerCase();
-  const opts = Array.from(el.options || []);
+  const opts = Array.from(el.options || []).filter((o) => !o.disabled && !(o.closest && o.closest('optgroup[disabled]')));
   let chosen = opts.find((o) => o.value === wanted)
     || opts.find((o) => (o.textContent || '').trim() === wanted)
     || opts.find((o) => o.value.toLowerCase() === wantedLower)
@@ -688,6 +844,50 @@ def _select_option_js(selector: str, value: str) -> str:
   el.dispatchEvent(new Event('change', {{ bubbles: true }}));
   return {{ matched: Boolean(chosen), value: el.value }};
 }})()
+"""
+
+
+def _settle_after_input_js(*, max_ms: int = 50, combobox_selector: str = "") -> str:
+    """Wait 2 animation frames (capped at max_ms), or until a combobox option is visible."""
+    cap = max(10, min(int(max_ms), 500))
+    if combobox_selector:
+        find_field = f"const field = (() => {{ const _r = {_resolve_target_iife(combobox_selector)}; return _r ? _r.el : null; }})();"
+        ac_flag = "true"
+    else:
+        find_field = "const field = null;"
+        ac_flag = "false"
+    return f"""
+new Promise((resolve) => {{
+  let frames = 0;
+  let done = false;
+  const finish = () => {{ if (!done) {{ done = true; resolve(frames); }} }};
+  setTimeout(finish, {cap});
+  {find_field}
+  const hasVisibleOption = () => {{
+    if (!{ac_flag}) return true;
+    const ids = (field && field.getAttribute
+      ? ((field.getAttribute('aria-controls') || field.getAttribute('aria-owns') || '').split(/\\s+/).filter(Boolean))
+      : []);
+    const doc = (field && field.ownerDocument) || document;
+    const roots = ids.length ? ids.map((id) => doc.getElementById(id)).filter(Boolean) : [doc];
+    for (const root of roots) {{
+      for (const opt of root.querySelectorAll('[role="option"]')) {{
+        const r = opt.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0 || r.bottom <= 0 || r.top >= window.innerHeight) continue;
+        if (typeof opt.checkVisibility === 'function' && !opt.checkVisibility({{ checkOpacity: true, checkVisibilityCSS: true }})) continue;
+        return true;
+      }}
+    }}
+    return false;
+  }};
+  const tick = () => {{
+    if (done) return;
+    frames += 1;
+    if (frames >= 2 && hasVisibleOption()) finish();
+    else requestAnimationFrame(tick);
+  }};
+  requestAnimationFrame(tick);
+}})
 """
 
 

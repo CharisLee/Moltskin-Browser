@@ -9,7 +9,7 @@ import time
 from typing import Any
 
 from ..cdp_common import CDPError
-from .input_ops import dispatch_click_op, locate_control_op, resolve_target_input_mode
+from .input_ops import dispatch_click_op, locate_control_op, raise_if_locate_invalid, resolve_target_input_mode
 from .runner import attach_page, call, recv_event, send_async
 
 
@@ -50,11 +50,11 @@ def download_click_op(
     )
     tw, vw, vh = 36.0, 1280.0, 800.0
     if selector:
-        pos = yield from locate_control_op(sid, target["target_id"], selector, jitter=use_human)
-        if pos is None:
-            raise CDPError("ELEMENT_NOT_FOUND", f"未找到下载触发元素：{selector}", 404)
-        if pos.get("hidden"):
-            raise CDPError("ELEMENT_HIDDEN", f"下载触发元素不可见：{selector}", 422)
+        pos = raise_if_locate_invalid(
+            (yield from locate_control_op(sid, target["target_id"], selector, jitter=use_human)),
+            selector,
+            kind="下载触发元素",
+        )
         cx, cy = float(pos["x"]), float(pos["y"])
         tw = min(float(pos.get("width") or 36.0), float(pos.get("height") or 36.0))
         vw = float(pos.get("viewport_w") or 1280.0)

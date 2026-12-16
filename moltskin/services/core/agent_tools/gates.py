@@ -28,6 +28,11 @@ def _is_high_impact_or_publish(tool_name: str, args: dict[str, Any]) -> bool:
         sel = str(args.get("selector") or "")
         if _PUBLISH_HINT_RE.search(sel):
             return True
+        from ..cdp_common import lookup_snapshot_ref_hint
+
+        hint = lookup_snapshot_ref_hint(sel)
+        if hint and _PUBLISH_HINT_RE.search(hint):
+            return True
     if tool_name == "run_browser_steps" and isinstance(args.get("steps"), list):
         for st in args["steps"]:
             if not isinstance(st, dict):
@@ -42,6 +47,11 @@ def _is_high_impact_or_publish(tool_name: str, args: dict[str, Any]) -> bool:
             if act == "click":
                 tgt = str(st.get("target") or st.get("selector") or "")
                 if tgt and _PUBLISH_HINT_RE.search(tgt):
+                    return True
+                from ..cdp_common import lookup_snapshot_ref_hint
+
+                hint = lookup_snapshot_ref_hint(tgt)
+                if hint and _PUBLISH_HINT_RE.search(hint):
                     return True
     if tool_name == "batch_dispatch_windows" and isinstance(args.get("tasks"), list):
         for t in args["tasks"]:

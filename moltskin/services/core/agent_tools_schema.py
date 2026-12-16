@@ -353,13 +353,18 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "snapshot_page",
-            "description": "读取单窗页面标题、URL、正文和交互元素。若字段未出现且 next_text_offset 非空，传回同一 target_id 和该偏移续读，并核对 URL 是否仍是同一页面。偏移为空且没有证据时应报告未读到。",
+            "description": "读取单窗页面标题、URL、正文和交互元素（默认 scope=viewport 仅返回当前可视区控件，翻页后再读下一屏；需整页控件时传 scope=all）。每个元素附带带新鲜度与节点指纹守卫的 ref（snap-ref:...），后续 click_element / type_text_human 优先传 ref 可防页面变动误点。若字段未出现且 next_text_offset 非空，传回同一 target_id 和该偏移续读，并核对 URL 是否仍是同一页面。偏移为空且没有证据时应报告未读到。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "profile_id": {"type": "string"},
                     "target_id": {"type": "string", "description": "指定标签页；续读时使用首次结果中的 target_id。"},
                     **_SNAPSHOT_READ_PARAMETERS,
+                    "scope": {
+                        "type": "string",
+                        "enum": ["viewport", "all"],
+                        "description": "可选：默认 viewport（先按当前可视视口过滤交互控件，再应用元素上限）；需要整页控件时传 all。",
+                    },
                 },
                 "required": ["profile_id"],
             },
@@ -451,7 +456,7 @@ AGENT_TOOLS: list[dict[str, Any]] = [
                 "type": "object",
                 "properties": {
                     "profile_id": {"type": "string"},
-                    "selector": {"type": "string"},
+                    "selector": {"type": "string", "description": "目标元素：优先传 snapshot_page 返回的 ref（snap-ref:...），自动校验页面新鲜度、节点身份与遮挡；也兼容 CSS 选择器或 text=..."},
                     "input_mode": _INPUT_MODE_SCHEMA,
                     "purpose": {
                         "type": "string",

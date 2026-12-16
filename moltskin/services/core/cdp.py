@@ -37,6 +37,7 @@ from .cdp_common import (  # noqa: F401
     _read_input_state_js,
     _select_option_js,
     _set_value_fallback_js,
+    _settle_after_input_js,
     normalize_snapshot_fields,
     register_activity_listener,
     register_cursor_listener,
@@ -683,6 +684,28 @@ def wait_for(
                 target_id=target_id,
             ),
         )
+
+
+def wait_settle(
+    profile_dir: str | Path,
+    *,
+    target_id: str = "",
+    max_ms: int = 50,
+    combobox_selector: str = "",
+) -> bool:
+    """Best-effort short rAF settle (capped at max_ms; waits for visible combobox options when given)."""
+    port_file = Path(profile_dir) / "DevToolsActivePort"
+    if not port_file.is_file() or port_file.is_symlink():
+        return False
+    cap = max(10, min(int(max_ms), 500))
+    js = _settle_after_input_js(max_ms=cap, combobox_selector=combobox_selector)
+    try:
+        with CDPBrowserSession(profile_dir, timeout=max(0.5, cap / 1000.0 + 0.35)) as session:
+            sid, _ = session.attach_page(target_id, activate=False)
+            session.eval_isolated(sid, js, await_promise=True)
+        return True
+    except Exception:  # noqa: BLE001 - navigation or transient close ends the wait cleanly
+        return False
 
 
 def navigate_history(

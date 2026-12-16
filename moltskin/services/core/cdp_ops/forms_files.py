@@ -19,6 +19,7 @@ from .input_ops import (
     dispatch_typing_plan_op,
     locate_control_op,
     move_cursor_op,
+    raise_if_locate_invalid,
     require_origin_op,
     resolve_target_input_mode,
     trusted_clear_focused_op,
@@ -41,11 +42,19 @@ def fill_op(
     yield from require_origin_op(sid, expected_origin)
     decision = resolve_target_input_mode(target, humanize_input)
     use_human = decision.humanized
-    pos = yield from locate_control_op(sid, target["target_id"], selector, jitter=use_human)
-    if pos is None:
-        raise CDPError("ELEMENT_NOT_FOUND", f"未找到输入框：{selector}", 404)
-    if pos.get("hidden"):
-        raise CDPError("ELEMENT_HIDDEN", f"输入框不可见：{selector}", 422)
+    pos = raise_if_locate_invalid(
+        (
+            yield from locate_control_op(
+                sid,
+                target["target_id"],
+                selector,
+                jitter=use_human,
+                check_readonly=True,
+            )
+        ),
+        selector,
+        kind="输入框",
+    )
 
     yield watch_input_dialogs(sid)
     frame_widget = "frame_session" in pos
@@ -186,6 +195,8 @@ def fill_op(
         "input_mode_reason": decision.reason,
         "keystrokes": keystrokes,
     }
+    if pos.get("is_combobox"):
+        out["is_combobox"] = True
     if recovered:
         out["recovered"] = True
     return out

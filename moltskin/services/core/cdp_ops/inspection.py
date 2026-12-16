@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 
 from .. import frame_controls
-from ..cdp_common import CDPError, _SNAPSHOT_JS, normalize_snapshot_fields
+from ..cdp_common import CDPError, _SNAPSHOT_JS, normalize_snapshot_fields, remember_snapshot_refs
 from ..full_screenshot import FullPageCapture
 from .runner import attach_page, call, eval_isolated, eval_main, frame_op, profile_dir, sleep
 
@@ -47,6 +47,7 @@ def snapshot_op(
     if hosts and len(data["elements"]) < cap:
         viewport = data["viewport"] if scope == "viewport" else None
         yield frame_op(frame_controls.append_widgets(sid, target["target_id"], hosts, data["elements"], cap, viewport))
+    remember_snapshot_refs(data.get("elements") or [])
     return {"target_id": target["target_id"], **data}
 
 
