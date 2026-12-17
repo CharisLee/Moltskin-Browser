@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.server
 import os
+from pathlib import Path
 import threading
 from types import SimpleNamespace
 
@@ -73,6 +74,57 @@ def test_prepare_launch_omits_redundant_default_ua_without_platform(tmp_path, mo
 
 
 @pytest.mark.skipif(os.getenv("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1", reason="needs Chromium")
+def test_native_prepare_launch_preserves_uach_without_platform(tmp_path: Path):
+    """Verify Python-side redundant --user-agent omission preserves UA-CH even on shipped kernels."""
+    binary, version, capabilities = probe_capabilities(default_binary())
+    assert BRAND_CAPABILITY in capabilities
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b"<!doctype html><html><body>ok</body></html>")
+
+        def log_message(self, *args):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    major = version.split(".", 1)[0]
+    default_ua = chromium._default_host_reduced_ua(f"{major}.0.0.0")
+    assert default_ua is not None
+
+    args, ver = chromium.prepare_launch(tmp_path / "uach", "standard", True, chromium_user_agent=default_ua)
+    assert not any(a.startswith("--user-agent=") for a in args)
+    extra = [
+        a for a in args[1:]
+        if a.startswith("--") and not a.startswith(("--user-data-dir", "--remote-debugging-port", "--headless"))
+    ]
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=str(binary), headless=True, args=extra)
+            try:
+                page = browser.new_page()
+                page.goto(f"http://127.0.0.1:{port}/")
+                res = page.evaluate(
+                    "async () => ({ua: navigator.userAgent, he: await navigator.userAgentData.getHighEntropyValues(['fullVersionList', 'platformVersion'])})"
+                )
+            finally:
+                browser.close()
+    finally:
+        srv.shutdown()
+
+    assert res["ua"] == default_ua
+    assert {"brand": "Google Chrome", "version": ver} in res["he"]["fullVersionList"]
+    assert res["he"]["platformVersion"] != ""
+
+
+@pytest.mark.skipif(
+    os.getenv("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1" or os.getenv("MOLTSKIN_TEST_UNRELEASED_KERNEL") != "1",
+    reason="requires rebuilt Chromium binary containing #47 C++ patches (0001/0003/0004/0008)",
+)
 def test_native_uach_canvas_rect_audio_buffer_and_clientrects_tamper_guards():
     binary, version, capabilities = probe_capabilities(default_binary())
     assert BRAND_CAPABILITY in capabilities
