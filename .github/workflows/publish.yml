@@ -1,0 +1,368 @@
+name: Publish Packages
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Which registry to publish to"
+        type: choice
+        default: both
+        options:
+          - both
+          - pypi
+          - npm
+      expected_version:
+        description: "Optional version guard (e.g. 1.0.14); leave empty to skip"
+        type: string
+        required: false
+        default: ""
+      dry_run:
+        description: "Build and verify artifacts without uploading to PyPI or npm"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-python:
+    name: Build & Verify Python Package
+    if: >-
+      github.repository == 'yushui2022/Moltskin-Browser' &&
+      (github.event_name == 'workflow_dispatch' ||
+        (!github.event.release.draft &&
+         !github.event.release.prerelease &&
+         startsWith(github.event.release.tag_name, 'v'))) &&
+      (github.event_name != 'workflow_dispatch' ||
+        inputs.target == 'both' ||
+        inputs.target == 'pypi')
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify version, sync, and Open-Core tree
+        id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+        run: |
+          python - <<'PY'
+          import os, re, tomllib
+          from pathlib import Path
+
+          pyproject = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+          ver = pyproject["project"]["version"]
+          assert re.fullmatch(r"\d+\.\d+\.\d+", ver), f"Unexpected version format: {ver!r}"
+
+          init_text = Path("moltskin/__init__.py").read_text(encoding="utf-8")
+          m = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', init_text, re.M)
+          assert m, "Missing __version__ in moltskin/__init__.py"
+          assert m.group(1) == ver, f"Version mismatch: pyproject={ver} __init__={m.group(1)}"
+
+          if os.environ.get("EVENT_NAME") == "release":
+              tag = os.environ["RELEASE_TAG"]
+              assert re.fullmatch(r"v\d+\.\d+\.\d+", tag), f"Refusing non-semver release tag: {tag!r}"
+              assert tag == f"v{ver}", f"Tag/version mismatch: tag={tag} pyproject={ver}"
+
+          expected = os.environ.get("EXPECTED_VERSION", "").strip().lstrip("v")
+          if expected:
+              assert expected == ver, f"expected_version={expected} != pyproject={ver}"
+
+          for fname in ("kernels_catalog.json", "upstream.json"):
+              src = Path("chromium") / fname
+              dst = Path("moltskin/_chromium") / fname
+              assert src.read_bytes() == dst.read_bytes(), f"{dst} differs from {src}"
+
+          assert not Path("extensions/sales_pro").exists(), "Refusing publish: extensions/sales_pro present"
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"version={ver}\n")
+          print(f"Verified Python package version {ver}")
+          PY
+
+      - name: Install build and check tools
+        run: python -m pip install --upgrade pip build "twine>=6.1"
+
+      - name: Build sdist and wheel
+        run: python -m build --outdir dist-pypi
+
+      - name: Validate distribution metadata (twine)
+        run: twine check --strict dist-pypi/*
+
+      - name: Audit sdist and wheel contents
+        env:
+          PKG_VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          python - <<'PY'
+          import os, tarfile, zipfile
+          from pathlib import Path
+
+          ver = os.environ["PKG_VERSION"]
+          out = Path("dist-pypi")
+          whls = list(out.glob("*.whl"))
+          tars = list(out.glob("*.tar.gz"))
+          assert len(whls) == 1 and len(tars) == 1, (whls, tars)
+
+          forbidden = (
+              "sales_pro",
+              "extensions/",
+              ".mp4",
+              "HANDOFF.md",
+              "proxy.key",
+              "api.token",
+              ".env",
+              "moltskin.db",
+          )
+
+          with zipfile.ZipFile(whls[0]) as z:
+              names = z.namelist()
+              bad = [n for n in names if any(tok in n for tok in forbidden)]
+              assert not bad, f"Forbidden entries in wheel: {bad}"
+              for req in (
+                  "moltskin/__init__.py",
+                  "moltskin/_chromium/kernels_catalog.json",
+                  "moltskin/_chromium/upstream.json",
+                  "moltskin/services/core/mcp_server.py",
+                  "moltskin/cli.py",
+                  "moltskin/browser_cli.py",
+              ):
+                  assert req in names, f"Missing required entry in wheel: {req}"
+              skills = [n for n in names if n.startswith("moltskin/agent_skills/") and n.endswith(".md")]
+              assert skills, "No agent_skills/*.md bundled in wheel"
+              print(f"Wheel OK: {whls[0].name} ({len(names)} files, {len(skills)} agent_skills)")
+
+          with tarfile.open(tars[0], "r:gz") as t:
+              names = t.getnames()
+              bad = [n for n in names if any(tok in n for tok in forbidden)]
+              assert not bad, f"Forbidden entries in sdist: {bad}"
+              assert any(n.endswith("/LICENSE") for n in names), "Missing LICENSE in sdist"
+              assert any(n.endswith("/NOTICE") for n in names), "Missing NOTICE in sdist"
+              print(f"Sdist OK: {tars[0].name} ({len(names)} files)")
+
+          assert ver in whls[0].name and ver in tars[0].name
+          PY
+
+      - name: Smoke-test wheel installation and entry points
+        env:
+          PKG_VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          python -m venv "${RUNNER_TEMP}/smoke-venv"
+          "${RUNNER_TEMP}/smoke-venv/bin/pip" install --no-deps dist-pypi/*.whl
+          "${RUNNER_TEMP}/smoke-venv/bin/python" -c "import importlib.metadata as m, os; assert m.version('moltskin') == os.environ['PKG_VERSION']"
+          for bin_name in moltskin moltskin-browser moltskin-mcp; do
+            test -x "${RUNNER_TEMP}/smoke-venv/bin/${bin_name}"
+          done
+
+      - name: Upload Python distribution artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-dist
+          path: dist-pypi/
+          retention-days: 7
+
+  publish-pypi:
+    name: Publish to PyPI
+    needs: build-python
+    if: github.event_name != 'workflow_dispatch' || !inputs.dry_run
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/moltskin/${{ needs.build-python.outputs.version }}/
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Download Python distribution artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: python-dist
+          path: dist-pypi
+
+      - name: Publish to PyPI (Trusted Publisher)
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist-pypi/
+          skip-existing: true
+
+  build-npm:
+    name: Build & Verify npm Package
+    if: >-
+      github.repository == 'yushui2022/Moltskin-Browser' &&
+      (github.event_name == 'workflow_dispatch' ||
+        (!github.event.release.draft &&
+         !github.event.release.prerelease &&
+         startsWith(github.event.release.tag_name, 'v'))) &&
+      (github.event_name != 'workflow_dispatch' ||
+        inputs.target == 'both' ||
+        inputs.target == 'npm')
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Verify version, sync, and repository metadata
+        id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+        run: |
+          node - <<'JS'
+          const fs = require("node:fs");
+          const assert = require("node:assert/strict");
+
+          const pkg = JSON.parse(fs.readFileSync("packages/js/package.json", "utf8"));
+          const ver = pkg.version;
+          assert.match(ver, /^\d+\.\d+\.\d+$/, `Unexpected package.json version: ${ver}`);
+
+          const pyproject = fs.readFileSync("pyproject.toml", "utf8");
+          const m = pyproject.match(/^version\s*=\s*"([^"]+)"/m);
+          assert.ok(m, "Missing version in pyproject.toml");
+          assert.equal(ver, m[1], `Version mismatch: package.json=${ver} pyproject.toml=${m[1]}`);
+
+          if (process.env.EVENT_NAME === "release") {
+            const tag = process.env.RELEASE_TAG || "";
+            assert.match(tag, /^v\d+\.\d+\.\d+$/, `Refusing non-semver release tag: ${tag}`);
+            assert.equal(tag, `v${ver}`, `Tag/version mismatch: tag=${tag} package.json=${ver}`);
+          }
+
+          const expected = (process.env.EXPECTED_VERSION || "").trim().replace(/^v/, "");
+          if (expected) {
+            assert.equal(expected, ver, `expected_version=${expected} != package.json=${ver}`);
+          }
+
+          assert.equal(
+            pkg.repository && pkg.repository.url,
+            "git+https://github.com/yushui2022/Moltskin-Browser.git",
+            "repository.url must match GitHub repo casing for npm provenance/OIDC"
+          );
+
+          assert.ok(
+            fs.readFileSync("chromium/kernels_catalog.json").equals(
+              fs.readFileSync("packages/js/kernels_catalog.json")
+            ),
+            "packages/js/kernels_catalog.json is out of sync (run npm --prefix packages/js run sync-catalog)"
+          );
+          assert.ok(
+            fs.readFileSync("LICENSE").equals(fs.readFileSync("packages/js/LICENSE")),
+            "packages/js/LICENSE is out of sync (run npm --prefix packages/js run sync-catalog)"
+          );
+
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${ver}\n`);
+          console.log(`Verified npm package version ${ver}`);
+          JS
+
+      - name: Run JS SDK & CLI tests
+        run: npm --prefix packages/js test
+
+      - name: Pack and audit npm tarball
+        env:
+          PKG_VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/npm-dist"
+          (cd packages/js && npm pack --pack-destination "${RUNNER_TEMP}/npm-dist")
+          TGZ="${RUNNER_TEMP}/npm-dist/moltskin-${PKG_VERSION}.tgz"
+          test -f "$TGZ"
+          FILES=$(tar -tzf "$TGZ")
+          echo "$FILES"
+          for tok in sales_pro extensions/ .mp4 HANDOFF.md proxy.key api.token .env moltskin.db; do
+            if printf '%s\n' "$FILES" | grep -Fq "$tok"; then
+              echo "Forbidden entry matching ${tok} found in tarball" >&2
+              exit 1
+            fi
+          done
+          for req in \
+            package/package.json \
+            package/LICENSE \
+            package/README.md \
+            package/bin/moltskin.mjs \
+            package/src/index.mjs \
+            package/src/index.cjs \
+            package/types/index.d.ts \
+            package/kernels_catalog.json; do
+            printf '%s\n' "$FILES" | grep -Fxq "$req" || { echo "Missing $req" >&2; exit 1; }
+          done
+
+  publish-npm:
+    name: Publish to npm
+    needs: build-npm
+    if: github.event_name != 'workflow_dispatch' || !inputs.dry_run
+    runs-on: ubuntu-latest
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/moltskin/v/${{ needs.build-npm.outputs.version }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Ensure npm >= 11.5.1 (for OIDC Trusted Publishing)
+        run: |
+          node - <<'JS'
+          const { execSync } = require("node:child_process");
+          const cur = execSync("npm --version", { encoding: "utf8" }).trim();
+          const [maj, min, pat] = cur.split(".").map((n) => parseInt(n, 10) || 0);
+          const ok = maj > 11 || (maj === 11 && (min > 5 || (min === 5 && pat >= 1)));
+          console.log(`Current npm: ${cur} (requires >= 11.5.1, ok=${ok})`);
+          if (!ok) {
+            execSync("npm install -g npm@latest", { stdio: "inherit" });
+          }
+          JS
+
+      - name: Check if version already exists on npm
+        id: exists
+        env:
+          PKG_VERSION: ${{ needs.build-npm.outputs.version }}
+        run: |
+          code=$(curl -sS -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/moltskin/${PKG_VERSION}")
+          echo "Registry HTTP status for moltskin@${PKG_VERSION}: ${code}"
+          if [ "$code" = "200" ]; then
+            echo "already_published=true" >> "$GITHUB_OUTPUT"
+          elif [ "$code" = "404" ]; then
+            echo "already_published=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Unexpected npm registry status: ${code}" >&2
+            exit 1
+          fi
+
+      - name: Publish to npm (OIDC Trusted Publisher, or NPM_TOKEN bootstrap)
+        if: steps.exists.outputs.already_published != 'true'
+        working-directory: packages/js
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "${NPM_TOKEN:-}" ]; then
+            echo "Publishing with NPM_TOKEN secret (first-publish bootstrap / fallback)."
+            NPMRC="${RUNNER_TEMP}/publish.npmrc"
+            printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$NPMRC"
+            chmod 600 "$NPMRC"
+            trap 'rm -f "$NPMRC"' EXIT
+            npm_config_userconfig="$NPMRC" npm publish --access public --provenance
+          else
+            echo "Publishing with npm OIDC Trusted Publishing (tokenless)."
+            npm publish --access public --provenance
+          fi
