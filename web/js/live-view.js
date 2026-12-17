@@ -878,8 +878,17 @@ function openLiveViewport(profileId) {
     }
   }
 
+  let vaultEditState = { id: "", hasPassword: false, revealedPassword: null, dirty: false, seq: 0 };
+
   function openVaultModal(item = null) {
     syncVaultProfileSelects();
+    vaultEditState = {
+      id: item ? String(item.id || "") : "",
+      hasPassword: Boolean(item && item.has_password),
+      revealedPassword: null,
+      dirty: false,
+      seq: vaultEditState.seq + 1,
+    };
     $("vaultModalTitle").textContent = item ? "编辑凭证" : "新增凭证";
     $("vId").value = item ? item.id : "";
     $("vTitle").value = item ? item.title : "";
@@ -889,7 +898,9 @@ function openLiveViewport(profileId) {
     $("vPassword").type = "password";
     $("vPassword").value = "";
     $("vPassword").placeholder = item && item.has_password ? "已加密保存，留空保持原密码不变" : "输入密码或点击右侧生成";
-    const eyeUse = $("vTogglePwBtn")?.querySelector("use");
+    const toggleBtn = $("vTogglePwBtn");
+    if (toggleBtn) toggleBtn.disabled = false;
+    const eyeUse = toggleBtn?.querySelector("use");
     if (eyeUse) eyeUse.setAttribute("href", "#i-eye");
     $("vTotp").value = "";
     $("vTotp").placeholder = item && item.has_totp ? "已配置 2FA，留空保持不变" : "Base32 密钥（可选）";
@@ -968,26 +979,84 @@ function openLiveViewport(profileId) {
     }
   });
 
-  $("vTogglePwBtn")?.addEventListener("click", () => {
+  $("vaultModal")?.addEventListener("close", () => {
+    vaultEditState.seq += 1;
+    vaultEditState.revealedPassword = null;
+    vaultEditState.dirty = false;
     const inp = $("vPassword");
-    if (!inp) return;
+    if (inp) {
+      inp.value = "";
+      inp.type = "password";
+    }
+    const btn = $("vTogglePwBtn");
+    if (btn) btn.disabled = false;
+    const useEl = btn?.querySelector("use");
+    if (useEl) useEl.setAttribute("href", "#i-eye");
+  });
+
+  $("vPassword")?.addEventListener("input", () => {
+    vaultEditState.dirty = true;
+  });
+
+  $("vTogglePwBtn")?.addEventListener("click", async () => {
+    const btn = $("vTogglePwBtn");
+    const inp = $("vPassword");
+    if (!btn || !inp) return;
+    const useEl = btn.querySelector("use");
     const show = inp.type === "password";
-    inp.type = show ? "text" : "password";
-    const useEl = $("vTogglePwBtn").querySelector("use");
-    if (useEl) useEl.setAttribute("href", show ? "#i-eye-off" : "#i-eye");
+    if (!show) {
+      if (!vaultEditState.dirty && vaultEditState.revealedPassword !== null) {
+        inp.value = "";
+      }
+      inp.type = "password";
+      if (useEl) useEl.setAttribute("href", "#i-eye");
+      return;
+    }
+    const id = ($("vId")?.value || "").trim();
+    if (id && vaultEditState.id === id && vaultEditState.hasPassword && !vaultEditState.dirty && !inp.value) {
+      if (vaultEditState.revealedPassword === null) {
+        const seq = ++vaultEditState.seq;
+        btn.disabled = true;
+        try {
+          const res = await api(`/vault/${encodeURIComponent(id)}/reveal`, { method: "POST" });
+          if (
+            seq !== vaultEditState.seq
+            || ($("vId")?.value || "").trim() !== id
+            || !$("vaultModal")?.open
+            || vaultEditState.dirty
+          ) {
+            return;
+          }
+          vaultEditState.revealedPassword = String(res?.password ?? "");
+        } catch (err) {
+          if (seq === vaultEditState.seq) toast(err.message || "读取密码失败", true);
+          return;
+        } finally {
+          if (seq === vaultEditState.seq) btn.disabled = false;
+        }
+      }
+      inp.value = vaultEditState.revealedPassword;
+    }
+    inp.type = "text";
+    if (useEl) useEl.setAttribute("href", "#i-eye-off");
   });
 
   $("vGenPwBtn")?.addEventListener("click", async () => {
+    const seq = vaultEditState.seq;
     try {
       const res = await api("/vault/generate-password");
+      if (seq !== vaultEditState.seq || !$("vaultModal")?.open) return;
       if (res?.password) {
         $("vPassword").type = "text";
         $("vPassword").value = res.password;
+        vaultEditState.dirty = true;
         const useEl = $("vTogglePwBtn")?.querySelector("use");
         if (useEl) useEl.setAttribute("href", "#i-eye-off");
         toast("已生成强密码");
       }
-    } catch (err) { toast(err.message, true); }
+    } catch (err) {
+      if (seq === vaultEditState.seq) toast(err.message, true);
+    }
   });
 
   async function importFromProfiles() {
@@ -1057,7 +1126,7 @@ function openLiveViewport(profileId) {
       notes: $("vNotes").value.trim(),
     };
     const pw = $("vPassword").value;
-    if (pw) payload.password = pw;
+    if (pw && (!id || vaultEditState.dirty)) payload.password = pw;
     const totp = $("vTotp").value.trim();
     if (totp) payload.totp_secret = totp;
     try {

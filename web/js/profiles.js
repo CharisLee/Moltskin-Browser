@@ -354,7 +354,30 @@ function reportNameError(message) {
   $("fName").setAttribute("aria-invalid", "true");
   $("fName").focus();
 }
+function clearExternalIdError() {
+  const inp = $("fExternalId");
+  const err = $("fExternalIdError");
+  if (inp) inp.removeAttribute("aria-invalid");
+  if (err) {
+    err.textContent = "";
+    err.hidden = true;
+  }
+}
+function reportExternalIdError(message) {
+  $("profileBasics").open = true;
+  const err = $("fExternalIdError");
+  if (err) {
+    err.textContent = message;
+    err.hidden = false;
+  }
+  const inp = $("fExternalId");
+  if (inp) {
+    inp.setAttribute("aria-invalid", "true");
+    inp.focus();
+  }
+}
 $("fName").addEventListener("input", updateEditorName);
+$("fExternalId")?.addEventListener("input", clearExternalIdError);
 editor.addEventListener("change", renderEditorSettings);
 
 function presetCompatibilityMessage(platform, webgl, hardwareConcurrency = 0) {
@@ -886,6 +909,10 @@ async function openProfileModal(id = null, {engine = "chromium", section = "prof
   if ($("fTags")) $("fTags").value = (p?.tags || []).join(", ");
   if ($("fBadgeText")) $("fBadgeText").value = p?.badge_text || "";
   if ($("fBadgeColor")) $("fBadgeColor").value = p?.badge_color || "";
+  if ($("fExternalId")) {
+    $("fExternalId").value = isEdit ? (p?.external_id || "") : "";
+    clearExternalIdError();
+  }
   $("fRemark").value = p?.remark || "";
   initSocialCredDrafts(p, credPlatform);
   if ($("fEmailProfile") && typeof window.buildEmailProfileOptionsHtml === "function") {
@@ -1064,6 +1091,8 @@ $("confirmProfile").onclick = async () => {
     sms_phone: ($("fSmsPhone")?.value || "").trim(),
     tags: ($("fTags")?.value || "").split(",").map((x) => x.trim()).filter(Boolean),
   };
+  const externalId = ($("fExternalId")?.value || "").trim();
+  if (state.editingId || externalId) payload.external_id = externalId;
   if (primaryDraft.password) payload.account_password = primaryDraft.password;
   else if (!state.editingId) payload.account_password = "";
   if (primaryDraft.totp_secret) payload.totp_secret = primaryDraft.totp_secret;
@@ -1126,6 +1155,11 @@ $("confirmProfile").onclick = async () => {
   } catch (err) {
     if (profileForm !== form) return;
     if (err.code === "PROFILE_NAME_EXISTS") return reportNameError("已有同名窗口，请换一个名称");
+    if (err.code === "EXTERNAL_ID_CONFLICT") {
+      const msg = err.message || "外部编号已被其他窗口占用，请换一个或先清空原窗口";
+      reportExternalIdError(msg);
+      return toast(msg, true);
+    }
     toast(err.message, true);
   } finally {
     form.saving = false;

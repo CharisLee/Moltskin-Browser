@@ -5385,7 +5385,9 @@
     "解绑直连": "직접 연결 해제",
     "默认平台": "기본 플랫폼",
     "或直接粘贴 Excel / WPS 表格、竖线账号串（|）、BitBrowser / AdsPower JSON 或导出文本（可选）": "또는 Excel / WPS 표, 파이프(|) 구분 계정 문자열, BitBrowser / AdsPower JSON/텍스트를 붙여넣기(선택)",
-    "支持框选表格粘贴、竖线分隔账号串（如 账号|密码|邮箱|邮箱密码|token|client_id|备用邮箱），或比特浏览器 / AdsPower 导出的 JSON / .txt": "표 복사 붙여넣기, 파이프(|) 구분 계정 문자열(예: user|pass|email|email_pass|token|client_id|recovery), BitBrowser / AdsPower JSON / .txt 지원"
+    "支持框选表格粘贴、竖线分隔账号串（如 账号|密码|邮箱|邮箱密码|token|client_id|备用邮箱），或比特浏览器 / AdsPower 导出的 JSON / .txt": "표 복사 붙여넣기, 파이프(|) 구분 계정 문자열(예: user|pass|email|email_pass|token|client_id|recovery), BitBrowser / AdsPower JSON / .txt 지원",
+    "外部编号": "외부 ID",
+    "可选，用于去重导入与保险箱密码匹配": "선택 사항, 중복 제외 가져오기 및 보관함 비밀번호 매칭에 사용"
   },
   "tpl": [
     [
@@ -7339,6 +7341,10 @@
     [
       "已在指纹窗口「${X}」打开客户主页",
       "'${1}' 창에서 고객 프로필을 열었습니다"
+    ],
+    [
+      "外部编号 · ${X}",
+      "외부 ID · ${X}"
     ]
   ]
 }

@@ -72,6 +72,7 @@ class ProfileCreate(ChromiumWindowSettings):
     sms_phone: str = Field(default="", max_length=40)
     badge_text: str = Field(default="", max_length=24)
     badge_color: str = Field(default="", max_length=16)
+    external_id: str = Field(default="", max_length=128)
     platform_credentials: list[dict[str, Any]] | None = None
     name: str = Field(min_length=1, max_length=120)
     group_id: str | None = None
@@ -100,6 +101,7 @@ class ProfileUpdate(ChromiumWindowSettings):
     sms_phone: str | None = Field(default=None, max_length=40)
     badge_text: str | None = Field(default=None, max_length=24)
     badge_color: str | None = Field(default=None, max_length=16)
+    external_id: str | None = Field(default=None, max_length=128)
     platform_credentials: list[dict[str, Any]] | None = None
     name: str | None = None
     group_id: str | None = None

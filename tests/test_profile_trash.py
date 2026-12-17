@@ -203,7 +203,8 @@ def test_symlink_cannot_redirect_purge_or_restore(api, data_dir):
     outside.mkdir()
     marker = outside / "keep"
     marker.touch()
-    directory.rmdir()
+    saved = data_dir / "saved-original"
+    directory.rename(saved)
     directory.symlink_to(outside, target_is_directory=True)
     url = f"{TRASH}/{pid}"
     assert not api.delete(url).is_success
@@ -212,6 +213,11 @@ def test_symlink_cannot_redirect_purge_or_restore(api, data_dir):
     assert [row["id"] for row in api.get(TRASH).json()["data"]] == [pid]
     directory.unlink()
     directory.mkdir()
+    replaced = api.post(f"{url}/restore")
+    assert replaced.status_code == 409
+    assert replaced.json()["error"]["code"] == "PROFILE_CHANGED"
+    directory.rmdir()
+    saved.rename(directory)
     api.post(f"{url}/restore").raise_for_status()
 
 

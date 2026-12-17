@@ -78,7 +78,7 @@ _URL_LIKE_RE = re.compile(r"^https?://", re.I)
 # Canonical import fields shown in the UI column mapper
 FIELD_SPECS: tuple[dict[str, Any], ...] = (
     {"key": "name", "label": "窗口名称", "group": "basic", "secret": False},
-    {"key": "external_id", "label": "外部编号 / 幂等键 (acc_id / serial)", "group": "basic", "secret": False},
+    {"key": "external_id", "label": "外部编号 / 幂等键 (user_id / acc_id / serial)", "group": "basic", "secret": False},
     {"key": "social_platform", "label": "平台", "group": "basic", "secret": False},
     {"key": "account_username", "label": "账号 / 邮箱", "group": "account", "secret": False},
     {"key": "account_password", "label": "账号密码", "group": "account", "secret": True},

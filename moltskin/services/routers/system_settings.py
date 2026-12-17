@@ -176,6 +176,7 @@ def _profile_export(ids: list[str] | None = None):
                 "modules": db.parse_profile_modules(row["module_key"]),
                 "badge_text": row["badge_text"] if "badge_text" in row.keys() else "",
                 "badge_color": row["badge_color"] if "badge_color" in row.keys() else "",
+                "external_id": (row["external_id"] if "external_id" in row.keys() else "") or "",
                 "group": row["group_name"],
                 "tags": json.loads(row["tags"] or "[]"),
                 "remark": row["remark"],

@@ -684,6 +684,7 @@ def _restore_locked(archive: bytes, *, passphrase: str | None = None) -> dict[st
 
             step = "stage_profiles"
             restored_profiles = 0
+            restored_profile_ids: set[str] = set()
             if profiles_in.exists():
                 for profile_dir in profiles_in.iterdir():
                     if not profile_dir.is_dir() or profile_dir.name not in restorable:
@@ -720,6 +721,7 @@ def _restore_locked(archive: bytes, *, passphrase: str | None = None) -> dict[st
                                 removals.append((f"commit_profile:{profile_dir.name}", dest / rel))
                     if copied_any:
                         restored_profiles += 1
+                        restored_profile_ids.add(profile_dir.name)
 
             # Take an atomic safety copy of the live DB only after all staging succeeded.
             step = "backup_current_db"
@@ -770,6 +772,37 @@ def _restore_locked(archive: bytes, *, passphrase: str | None = None) -> dict[st
                         rb_slot = rollback_root / f"rem-{rb_seq:06d}"
                         _atomic_move_file(rem_path, rb_slot)
                         undo.append((rem_path, rb_slot))
+
+                step = "refresh_trash_identities"
+                with db.session() as conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    if conn.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='trashed_profiles'"
+                    ).fetchone():
+                        for ident, raw_json in conn.execute(
+                            "SELECT id, profile_json FROM trashed_profiles"
+                        ).fetchall():
+                            try:
+                                prof = json.loads(raw_json)
+                            except (TypeError, ValueError):
+                                continue
+                            if not isinstance(prof, dict):
+                                continue
+                            dest = config.profile_directory(ident)
+                            changed = False
+                            if ident in restored_profile_ids and dest.is_dir():
+                                new_id = config.profile_directory_identity(dest)
+                                if prof.get("_directory_id") != new_id:
+                                    prof["_directory_id"] = new_id
+                                    changed = True
+                            elif not dest.exists() and "_directory_id" in prof:
+                                prof.pop("_directory_id", None)
+                                changed = True
+                            if changed:
+                                conn.execute(
+                                    "UPDATE trashed_profiles SET profile_json=? WHERE id=?",
+                                    (json.dumps(prof, ensure_ascii=False), ident),
+                                )
             except Exception as exc:
                 rollback_ok = True
                 for live_dst, rb_slot in reversed(undo):

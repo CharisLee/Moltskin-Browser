@@ -293,10 +293,11 @@ function openDetail(id, initialFocus = null) {
   $("detailSub").textContent = [
     moduleLabelsText(p),
     engineName(p),
+    p.external_id ? `外部编号 · ${p.external_id}` : null,
     `上次启动版本 · ${lastBrowserVersion(p)}`,
     p.proxy ? "指定代理 · " + (p.proxy.name || proxyLabel(p).text) : "系统网络",
     `打开 ${p.open_count || 0} 次`,
-  ].join(" · ");
+  ].filter(Boolean).join(" · ");
   $("detailStatus").innerHTML = statusHtml(p);
 
   $("detailConfigHeading").textContent = "指纹设置";

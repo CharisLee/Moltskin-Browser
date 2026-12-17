@@ -5385,7 +5385,9 @@
     "解绑直连": "Desvincular directo",
     "默认平台": "Plataforma predeterminada",
     "或直接粘贴 Excel / WPS 表格、竖线账号串（|）、BitBrowser / AdsPower JSON 或导出文本（可选）": "O pega filas de Excel / WPS, líneas de cuenta separadas por barra (|), o JSON / texto de BitBrowser / AdsPower (opcional)",
-    "支持框选表格粘贴、竖线分隔账号串（如 账号|密码|邮箱|邮箱密码|token|client_id|备用邮箱），或比特浏览器 / AdsPower 导出的 JSON / .txt": "Admite tablas pegadas, líneas separadas por | (ej.: user|pass|email|email_pass|token|client_id|recovery), o JSON / .txt de BitBrowser / AdsPower"
+    "支持框选表格粘贴、竖线分隔账号串（如 账号|密码|邮箱|邮箱密码|token|client_id|备用邮箱），或比特浏览器 / AdsPower 导出的 JSON / .txt": "Admite tablas pegadas, líneas separadas por | (ej.: user|pass|email|email_pass|token|client_id|recovery), o JSON / .txt de BitBrowser / AdsPower",
+    "外部编号": "ID externo",
+    "可选，用于去重导入与保险箱密码匹配": "Opcional, para importación sin duplicados y coincidencia de contraseñas"
   },
   "tpl": [
     [
@@ -7339,6 +7341,10 @@
     [
       "已在指纹窗口「${X}」打开客户主页",
       "Perfil abierto en ventana «${1}»"
+    ],
+    [
+      "外部编号 · ${X}",
+      "ID externo · ${X}"
     ]
   ]
 }

@@ -259,6 +259,19 @@ def create_chromium_fingerprint_preset(payload: ChromiumPresetRequest = Body(def
     return {"data": preset}
 
 
+def _clean_external_id(value: str | None) -> str:
+    return re.sub(r"[\r\n\t\x00]+", " ", str(value or "")).strip()[:128]
+
+
+def _profile_integrity_error(exc: sqlite3.IntegrityError) -> HTTPException:
+    if "external_id" in str(exc).lower():
+        return HTTPException(
+            409,
+            detail={"code": "EXTERNAL_ID_CONFLICT", "message": "外部编号已被其他窗口占用，请换一个或先清空原窗口"},
+        )
+    return HTTPException(409, detail={"code": "PROFILE_NAME_EXISTS", "message": "环境名称已存在"})
+
+
 @router.post("/api/v1/profiles", status_code=201)
 def create_profile(payload: NewProfile):
     if payload.preset_selection_id and not payload.preset_draft_id:
@@ -330,6 +343,7 @@ def create_profile(payload: NewProfile):
             bound_sms_phone = _validate_bound_sms_phone(effective.sms_phone)
             clean_badge_text = re.sub(r"[\r\n\t\x00]+", " ", str(effective.badge_text or "")).strip()[:24]
             clean_badge_color = _validate_badge_color(effective.badge_color)
+            clean_external_id = _clean_external_id(effective.external_id)
             if limit > 0 and conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0] >= limit:
                 raise HTTPException(409, detail={
                     "code": "PROFILE_LIMIT", "message": f"环境数量已达上限（{limit}），可在设置中调整",
@@ -390,8 +404,8 @@ def create_profile(payload: NewProfile):
                     "chromium_js_heap_mb, chromium_mute_audio, chromium_renderer_limit, "
                     "chromium_hardware_concurrency, chromium_device_memory, "
                     "browser_language, browser_timezone, locale_auto, browser_window_size, chromium_screen, chromium_platform, chromium_webgl, chromium_canvas_noise, chromium_audio_noise, chromium_user_agent, "
-                    "preview_platform, preview_platform_version, preview_architecture, canvas_readback, webgl_debug_info, hardware_reporting) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "preview_platform, preview_platform_version, preview_architecture, canvas_readback, webgl_debug_info, hardware_reporting, external_id) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (profile_id, effective.name.strip(), effective.group_id or None, effective.proxy_id or None,
                      json.dumps(effective.tags, ensure_ascii=False), effective.remark,
                      "native",
@@ -406,10 +420,10 @@ def create_profile(payload: NewProfile):
                      eff_lang,
                      eff_tz, locale_auto_val, effective.browser_window_size, effective.chromium_screen, effective.chromium_platform, effective.chromium_webgl, int(effective.chromium_canvas_noise), int(effective.chromium_audio_noise), effective.chromium_user_agent,
                      effective.preview_platform, effective.preview_platform_version, effective.preview_architecture,
-                     effective.canvas_readback, effective.webgl_debug_info, effective.hardware_reporting),
+                     effective.canvas_readback, effective.webgl_debug_info, effective.hardware_reporting, clean_external_id),
                 )
             except sqlite3.IntegrityError as exc:
-                raise HTTPException(409, detail={"code": "PROFILE_NAME_EXISTS", "message": "环境名称已存在"}) from exc
+                raise _profile_integrity_error(exc) from exc
             user_data_dir.mkdir(mode=0o700)
             cleanup.callback(user_data_dir.rmdir)
         cleanup.pop_all()
@@ -533,6 +547,8 @@ def update_profile(profile_id: str, payload: ProfileUpdate):
         fields["badge_text"] = re.sub(r"[\r\n\t\x00]+", " ", str(provided["badge_text"] or "")).strip()[:24]
     if "badge_color" in provided:
         fields["badge_color"] = _validate_badge_color(provided["badge_color"])
+    if "external_id" in provided:
+        fields["external_id"] = _clean_external_id(provided["external_id"])
     if "startup_urls" in provided and payload.startup_urls is not None:
         fields["startup_urls"] = json.dumps(payload.startup_urls, ensure_ascii=False)
     if "tags" in provided and payload.tags is not None:
@@ -590,8 +606,8 @@ def update_profile(profile_id: str, payload: ProfileUpdate):
                     raise HTTPException(409, detail={"code": "PROFILE_CHANGED", "message": "环境设置已变更，请刷新后重试。"})
                 if module_changed:
                     _set_profile_module(conn, profile_id, _normalize_modules(provided.get("modules"), provided.get("module")))
-        except sqlite3.IntegrityError:
-            raise HTTPException(409, detail={"code": "PROFILE_NAME_EXISTS", "message": "环境名称已存在"})
+        except sqlite3.IntegrityError as exc:
+            raise _profile_integrity_error(exc) from exc
 
     if has_plat_creds:
         eff_name = str(fields.get("name") or row["name"]).strip()

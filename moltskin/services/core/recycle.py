@@ -300,52 +300,77 @@ def restore(profile_id: str) -> None:
         with db.session() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = _record(conn, profile_id)
-            if row["purge_started"]:
-                raise _error(409, "PURGE_STARTED", "永久删除已开始，请重试永久删除。")
-            if limit > 0 and conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0] >= limit:
-                raise _error(409, "PROFILE_LIMIT", f"环境数量已达上限（{limit}），可在设置中调整")
-            profile = _profile_data(row)
-            path = _profile_dir(profile_id, profile.get("user_data_dir"))
-            profile["name"] = db.available_profile_name(conn, row["name"])
-            profile["engine"] = "chromium"
-            profile["os"] = "native"
-            if profile.get("group_id") and not conn.execute("SELECT 1 FROM groups WHERE id=?", (profile["group_id"],)).fetchone():
-                profile["group_id"] = None
-            if profile.get("proxy_id") and not conn.execute("SELECT 1 FROM proxies WHERE id=?", (profile["proxy_id"],)).fetchone():
-                profile["proxy_id"] = None
-            try:
-                sessions = json.loads(row["sessions_json"])
-            except (TypeError, ValueError) as exc:
-                raise _error(409, "INVALID_TRASH_RECORD", "回收站中的会话记录异常") from exc
-            if not db.valid_archived_sessions(sessions, profile_id):
-                raise _error(409, "INVALID_TRASH_RECORD", "回收站中的会话记录异常")
-            if profile.get("email_profile_id") and not conn.execute(
-                "SELECT 1 FROM profiles WHERE id=?", (profile["email_profile_id"],)
-            ).fetchone():
-                profile["email_profile_id"] = None
-            if profile.get("external_id") and conn.execute(
-                "SELECT 1 FROM profiles WHERE external_id=?", (profile["external_id"],)
-            ).fetchone():
-                raise _error(409, "EXTERNAL_ID_CONFLICT", "外部编号已被使用，请先修改占用该编号的窗口")
-            profile_columns = [c["name"] for c in conn.execute("PRAGMA table_info(profiles)")]
-            session_columns = [c["name"] for c in conn.execute("PRAGMA table_info(sessions)")]
-            try:
-                _insert_saved(conn, "profiles", profile, profile_columns)
-                _restore_details(conn, profile_id, profile.get("_related", {}))
-            except sqlite3.IntegrityError as exc:
-                raise _error(409, "RESTORE_CONFLICT", "关联记录存在冲突，已保留回收站原件") from exc
-            for session in sessions:
-                _insert_saved(conn, "sessions", session, session_columns)
-            conn.execute(
-                "INSERT INTO profile_extensions(profile_id, ext_id) "
-                "SELECT ?, id FROM extensions WHERE id IN (SELECT value FROM json_each(?))",
-                (profile_id, row["extensions_json"]),
-            )
-            if not path.exists():
-                path.mkdir(mode=0o700)
-                cleanup.callback(path.rmdir)
-            conn.execute("DELETE FROM trashed_profiles WHERE id=?", (profile_id,))
-            _log(conn, "profile.restore", profile_id, {"name": profile["name"]})
+            with reserve_profile(profile_id):
+                if row["purge_started"]:
+                    raise _error(409, "PURGE_STARTED", "永久删除已开始，请重试永久删除。")
+                if limit > 0 and conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0] >= limit:
+                    raise _error(409, "PROFILE_LIMIT", f"环境数量已达上限（{limit}），可在设置中调整")
+                profile = _profile_data(row)
+                path = _profile_dir(profile_id, profile.get("user_data_dir"))
+                identity = config.profile_directory_identity(path)
+                if "_directory_id" in profile:
+                    expected_id = str(profile.get("_directory_id") or "")
+                    if expected_id:
+                        if not identity:
+                            raise _error(
+                                409,
+                                "PROFILE_CHANGED",
+                                "回收站原目录已缺失，已拒绝恢复以防误建空目录；回收站记录已保留。",
+                            )
+                        if expected_id != identity:
+                            raise _error(
+                                409,
+                                "PROFILE_CHANGED",
+                                "回收站原目录已被替换，已拒绝恢复以防串登录态；回收站记录已保留。",
+                            )
+                    elif identity:
+                        raise _error(
+                            409,
+                            "PROFILE_CHANGED",
+                            "回收站原目录已被新建目录占用，已拒绝恢复以防串登录态；回收站记录已保留。",
+                        )
+                if chromium_owns_directory(path):
+                    raise _error(409, "PROFILE_RUNNING", "请先关闭环境")
+                profile["name"] = db.available_profile_name(conn, row["name"])
+                profile["engine"] = "chromium"
+                profile["os"] = "native"
+                if profile.get("group_id") and not conn.execute("SELECT 1 FROM groups WHERE id=?", (profile["group_id"],)).fetchone():
+                    profile["group_id"] = None
+                if profile.get("proxy_id") and not conn.execute("SELECT 1 FROM proxies WHERE id=?", (profile["proxy_id"],)).fetchone():
+                    profile["proxy_id"] = None
+                try:
+                    sessions = json.loads(row["sessions_json"])
+                except (TypeError, ValueError) as exc:
+                    raise _error(409, "INVALID_TRASH_RECORD", "回收站中的会话记录异常") from exc
+                if not db.valid_archived_sessions(sessions, profile_id):
+                    raise _error(409, "INVALID_TRASH_RECORD", "回收站中的会话记录异常")
+                if profile.get("email_profile_id") and not conn.execute(
+                    "SELECT 1 FROM profiles WHERE id=?", (profile["email_profile_id"],)
+                ).fetchone():
+                    profile["email_profile_id"] = None
+                if profile.get("external_id") and conn.execute(
+                    "SELECT 1 FROM profiles WHERE external_id=?", (profile["external_id"],)
+                ).fetchone():
+                    raise _error(409, "EXTERNAL_ID_CONFLICT", "外部编号已被使用，请先修改占用该编号的窗口")
+                profile_columns = [c["name"] for c in conn.execute("PRAGMA table_info(profiles)")]
+                session_columns = [c["name"] for c in conn.execute("PRAGMA table_info(sessions)")]
+                try:
+                    _insert_saved(conn, "profiles", profile, profile_columns)
+                    _restore_details(conn, profile_id, profile.get("_related", {}))
+                except sqlite3.IntegrityError as exc:
+                    raise _error(409, "RESTORE_CONFLICT", "关联记录存在冲突，已保留回收站原件") from exc
+                for session in sessions:
+                    _insert_saved(conn, "sessions", session, session_columns)
+                conn.execute(
+                    "INSERT INTO profile_extensions(profile_id, ext_id) "
+                    "SELECT ?, id FROM extensions WHERE id IN (SELECT value FROM json_each(?))",
+                    (profile_id, row["extensions_json"]),
+                )
+                if not path.exists():
+                    path.mkdir(mode=0o700)
+                    cleanup.callback(path.rmdir)
+                conn.execute("DELETE FROM trashed_profiles WHERE id=?", (profile_id,))
+                _log(conn, "profile.restore", profile_id, {"name": profile["name"]})
         cleanup.pop_all()
 
 

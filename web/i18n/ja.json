@@ -5385,7 +5385,9 @@
     "解绑直连": "直接接続を解除",
     "默认平台": "デフォルトプラットフォーム",
     "或直接粘贴 Excel / WPS 表格、竖线账号串（|）、BitBrowser / AdsPower JSON 或导出文本（可选）": "または Excel / WPS の表、パイプ区切り（|）アカウント文字列、BitBrowser / AdsPower の JSON・テキストを貼り付け（任意）",
-    "支持框选表格粘贴、竖线分隔账号串（如 账号|密码|邮箱|邮箱密码|token|client_id|备用邮箱），或比特浏览器 / AdsPower 导出的 JSON / .txt": "表の貼り付け、パイプ区切り文字列（例: user|pass|email|email_pass|token|client_id|recovery）、BitBrowser / AdsPower の JSON / .txt に対応"
+    "支持框选表格粘贴、竖线分隔账号串（如 账号|密码|邮箱|邮箱密码|token|client_id|备用邮箱），或比特浏览器 / AdsPower 导出的 JSON / .txt": "表の貼り付け、パイプ区切り文字列（例: user|pass|email|email_pass|token|client_id|recovery）、BitBrowser / AdsPower の JSON / .txt に対応",
+    "外部编号": "外部 ID",
+    "可选，用于去重导入与保险箱密码匹配": "任意（重複排除インポートや保管庫パスワード照合に使用）"
   },
   "tpl": [
     [
@@ -7339,6 +7341,10 @@
     [
       "已在指纹窗口「${X}」打开客户主页",
       "ウィンドウ「${1}」でプロフィールを開きました"
+    ],
+    [
+      "外部编号 · ${X}",
+      "外部 ID · ${X}"
     ]
   ]
 }
