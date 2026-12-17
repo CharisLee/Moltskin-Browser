@@ -14,6 +14,7 @@ When a website sends a 4–8 digit verification code to the user's email:
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 import threading
@@ -25,6 +26,17 @@ from urllib.parse import urlparse
 from . import cdp, config, db, email_oauth, memory_governor, social_accounts
 
 _EMAIL_LOCK = threading.Lock()
+_log = logging.getLogger(__name__)
+
+
+def _finite_timestamp(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        ts = float(value)
+    except (TypeError, ValueError):
+        return None
+    return ts if math.isfinite(ts) else None
 
 
 def _is_mail_item_within_cutoff(item: dict[str, Any], cutoff_ts: float) -> bool:
@@ -32,16 +44,8 @@ def _is_mail_item_within_cutoff(item: dict[str, Any], cutoff_ts: float) -> bool:
 
     Fails CLOSED: returns False for None, bool, non-numeric, NaN, inf, or stale timestamps.
     """
-    received_ts = item.get("received_ts")
-    if received_ts is None or isinstance(received_ts, bool):
-        return False
-    try:
-        ts = float(received_ts)
-    except (TypeError, ValueError):
-        return False
-    if not math.isfinite(ts):
-        return False
-    return ts >= cutoff_ts
+    ts = _finite_timestamp(item.get("received_ts"))
+    return ts is not None and ts >= cutoff_ts
 
 _WEBMAIL_DOMAINS = (
     "mail.google.com",
@@ -691,10 +695,32 @@ def _autofill_via_oauth(
     deadline = time.time() + max(0.0, min(float(timeout_sec if timeout_sec is not None else 12.0), 30.0))
     cutoff_ts = (time.time() - float(max_age_sec)) if (max_age_sec and max_age_sec > 0) else None
     found_otp: dict[str, Any] | None = None
+    warned_invalid = False
     while True:
         items = email_oauth.fetch_recent_messages(access_token, top=15, timeout=req_timeout)
         if cutoff_ts is not None:
-            items = [it for it in items if _is_mail_item_within_cutoff(it, cutoff_ts)]
+            filtered: list[dict[str, Any]] = []
+            invalid_count = 0
+            invalid_samples: list[str] = []
+            for it in items:
+                ts = _finite_timestamp(it.get("received_ts"))
+                if ts is None:
+                    invalid_count += 1
+                    if len(invalid_samples) < 3:
+                        raw_at = str(it.get("received_at") or "").strip()
+                        invalid_samples.append((raw_at or "<missing>")[:40])
+                    continue
+                if ts >= cutoff_ts:
+                    filtered.append(it)
+            if invalid_count and not warned_invalid:
+                warned_invalid = True
+                _log.warning(
+                    "Dropped %d OAuth email(s) for profile %s with missing/invalid timestamp (samples=%r)",
+                    invalid_count,
+                    profile_id,
+                    invalid_samples,
+                )
+            items = filtered
         found_otp = extract_otp_from_mail_items(items, domain_hints=hints, expected_len=expected_len)
         if found_otp is not None or time.time() >= deadline:
             break

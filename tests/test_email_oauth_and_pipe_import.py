@@ -5,14 +5,14 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import io
 import json
+import logging
 import time
 from urllib import error as urlerror
 
 from fastapi.testclient import TestClient
 import pytest
 
-from moltskin.services.core import db, email_oauth, main, table_import
-from moltskin.services.core import email_otp
+from moltskin.services.core import db, email_oauth, email_otp, main, table_import
 from moltskin.services.core.agent_tools import ops_tools
 from moltskin.services.core.secret_store import is_encrypted
 from moltskin.services.core.security import get_token
@@ -453,13 +453,14 @@ def test_stripped_asterisk_ms_token_warns_in_preview_and_error(api, monkeypatch)
 
 
 def test_parse_iso_ts_edge_cases():
-    # Valid ISO timestamps
-    assert email_oauth._parse_iso_ts("2024-01-15T10:30:00Z") is not None
-    assert email_oauth._parse_iso_ts("2024-01-15T10:30:00+00:00") is not None
-    assert email_oauth._parse_iso_ts("2024-01-15T10:30:00-05:00") is not None
-    # Naive datetime (no tzinfo) treated as UTC
-    naive_ts = email_oauth._parse_iso_ts("2024-01-15T10:30:00")
-    assert naive_ts is not None
+    # Valid ISO timestamps (and explicit offset equivalence)
+    utc_ts = email_oauth._parse_iso_ts("2024-01-15T10:30:00Z")
+    assert utc_ts is not None
+    assert email_oauth._parse_iso_ts("2024-01-15T10:30:00+00:00") == utc_ts
+    assert email_oauth._parse_iso_ts("2024-01-15T05:30:00-05:00") == utc_ts
+    assert email_oauth._parse_iso_ts("2024-01-15T10:30:00-05:00") == utc_ts + 5 * 3600
+    # Naive datetime (no tzinfo) treated as UTC, not host local timezone
+    assert email_oauth._parse_iso_ts("2024-01-15T10:30:00") == utc_ts
     # Invalid/empty/non-string inputs return None
     assert email_oauth._parse_iso_ts("") is None
     assert email_oauth._parse_iso_ts("not-a-date") is None
@@ -497,7 +498,7 @@ def test_is_mail_item_within_cutoff_rejects_invalid():
     assert email_otp._is_mail_item_within_cutoff({"received_ts": cutoff}, cutoff) is True
 
 
-def test_autofill_via_oauth_rejects_unparseable_timestamps(api, monkeypatch):
+def test_autofill_via_oauth_rejects_unparseable_timestamps(api, monkeypatch, caplog):
     prof = api.post("/api/v1/profiles", json={"name": "OAuthTimestampTest", "social_platform": "tiktok"}).json()["data"]
     pid = prof["id"]
     api.put(
@@ -507,25 +508,15 @@ def test_autofill_via_oauth_rejects_unparseable_timestamps(api, monkeypatch):
 
     now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     old_iso = (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat().replace("+00:00", "Z")
-    calls: list[str] = []
 
     def fake_urlopen(req, timeout=10.0):
-        calls.append(req.full_url)
         if "oauth2/v2.0/token" in req.full_url:
             return _FakeHTTPResponse({"access_token": "tok_ts", "refresh_token": FAKE_TOKEN_ROTATED})
         if "graph.microsoft.com/v1.0/me/messages" in req.full_url:
+            # Place invalid-timestamp messages before the valid one so fail-open regressions select them first.
             return _FakeHTTPResponse(
                 {
                     "value": [
-                        {
-                            "id": "m1",
-                            "subject": "TikTok code 111222",
-                            "bodyPreview": "Your code is 111222",
-                            "body": {"contentType": "text", "content": "111222"},
-                            "isRead": False,
-                            "receivedDateTime": now_iso,
-                            "from": {"emailAddress": {"address": "noreply@account.tiktok.com"}},
-                        },
                         {
                             "id": "m2",
                             "subject": "TikTok code 333444",
@@ -553,6 +544,15 @@ def test_autofill_via_oauth_rejects_unparseable_timestamps(api, monkeypatch):
                             "receivedDateTime": old_iso,
                             "from": {"emailAddress": {"address": "noreply@account.tiktok.com"}},
                         },
+                        {
+                            "id": "m1",
+                            "subject": "TikTok code 111222",
+                            "bodyPreview": "Your code is 111222",
+                            "body": {"contentType": "text", "content": "111222"},
+                            "isRead": False,
+                            "receivedDateTime": now_iso,
+                            "from": {"emailAddress": {"address": "noreply@account.tiktok.com"}},
+                        },
                     ]
                 }
             )
@@ -560,17 +560,19 @@ def test_autofill_via_oauth_rejects_unparseable_timestamps(api, monkeypatch):
 
     monkeypatch.setattr(email_oauth.urlrequest, "urlopen", fake_urlopen)
 
-    # With max_age_sec=900 (15 min), only the recent message (m1) should be considered
-    # m2 and m3 have unparseable/missing timestamps and should be rejected (fail CLOSED)
-    # m4 is stale (3 hours old) and should be filtered out
-    otp_res = api.post(
-        f"/api/v1/profiles/{pid}/autofill-email-otp",
-        json={"timeout_sec": 2, "max_age_sec": 900, "fill": False},
-    )
+    with caplog.at_level(logging.WARNING, logger="moltskin.services.core.email_otp"):
+        otp_res = api.post(
+            f"/api/v1/profiles/{pid}/autofill-email-otp",
+            json={"timeout_sec": 2, "max_age_sec": 900, "fill": False},
+        )
     assert otp_res.status_code == 200
     odata = otp_res.json()["data"]
     assert odata["source"] == "oauth2"
     assert odata["code"] == "111222"  # Only the valid recent OTP is selected
+    assert "Dropped 2 OAuth email(s)" in caplog.text
+    assert "invalid-timestamp" in caplog.text
+    for secret in ("111222", "333444", "555666", "777888", FAKE_TOKEN_ROTATED):
+        assert secret not in caplog.text
 
 
 def test_autofill_via_oauth_raises_when_all_timestamps_invalid(api, monkeypatch):
