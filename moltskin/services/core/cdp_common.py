@@ -427,9 +427,30 @@ _SNAPSHOT_JS = """
     seenRoots.add(rootNode);
     let nodes = [];
     try {
-      nodes = rootNode.querySelectorAll(interactiveSelector);
+      nodes = Array.from(rootNode.querySelectorAll(interactiveSelector));
     } catch (_) {
       return;
+    }
+    if (rootNode === document && nodes.length > 1) {
+      try {
+        const dialogs = Array.from(document.querySelectorAll('dialog[open], [role="dialog"], [aria-modal="true"]'))
+          .filter((d) => {
+            const dr = visibleRect(d, win, viewport, 0, 0);
+            return Boolean(dr && dr.width >= 40 && dr.height >= 40);
+          });
+        if (dialogs.length) {
+          const dialogRank = (el) => {
+            for (let i = dialogs.length - 1; i >= 0; i--) {
+              if (dialogs[i].contains(el)) return i;
+            }
+            return -1;
+          };
+          nodes = nodes
+            .map((el, idx) => ({ el, idx, rank: dialogRank(el) }))
+            .sort((a, b) => (b.rank - a.rank) || (a.idx - b.idx))
+            .map((x) => x.el);
+        }
+      } catch (_) {}
     }
     for (const el of nodes) {
       if (elements.length >= __MAX_ELEMENTS__) break;
@@ -532,6 +553,22 @@ _SNAPSHOT_JS = """
   let bodyText = __INCLUDE_TEXT__
     ? ((document.body && document.body.innerText) || '').replace(/\\n{3,}/g, '\\n\\n').trim()
     : '';
+  if (__INCLUDE_TEXT__ && __TEXT_OFFSET__ === 0) {
+    try {
+      const topDlg = Array.from(document.querySelectorAll('dialog[open], [role="dialog"], [aria-modal="true"]'))
+        .filter((d) => {
+          const dr = visibleRect(d, window, viewport, 0, 0);
+          return Boolean(dr && dr.width >= 40 && dr.height >= 40);
+        })
+        .pop();
+      if (topDlg) {
+        const dt = (topDlg.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim();
+        if (dt && !bodyText.startsWith(dt.slice(0, 80))) {
+          bodyText = `${dt}\\n\\n${bodyText}`;
+        }
+      }
+    } catch (_) {}
+  }
   if (__INCLUDE_TEXT__ && extraTexts.length) {
     bodyText = (bodyText ? bodyText + '\\n\\n' : '') + extraTexts.join('\\n\\n');
   }
@@ -603,27 +640,73 @@ def _resolve_target_iife(selector: str) -> str:
     sel_json = json.dumps(selector)
     return f"""(() => {{
       const raw = {sel_json};
-      const searchText = (root, needle, offsetX, offsetY, depth) => {{
-        if (!root || depth > 4) return null;
+      const isVisibleNode = (n) => {{
+        if (!n || !n.getBoundingClientRect) return false;
+        const r = n.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) return false;
+        if (typeof n.checkVisibility === 'function' && !n.checkVisibility({{ checkOpacity: true, checkVisibilityCSS: true }})) {{
+          return false;
+        }}
+        return true;
+      }};
+      const isUnoccluded = (n) => {{
+        try {{
+          const r = n.getBoundingClientRect();
+          const cx = r.left + r.width / 2;
+          const cy = r.top + r.height / 2;
+          const doc = n.ownerDocument || document;
+          const rootHit = (n.getRootNode && n.getRootNode().elementFromPoint) ? n.getRootNode() : doc;
+          if (rootHit !== doc && rootHit.host && doc.elementFromPoint) {{
+            const topHit = doc.elementFromPoint(cx, cy);
+            if (topHit && topHit !== rootHit.host && !rootHit.host.contains(topHit) && !topHit.contains(rootHit.host)) {{
+              return false;
+            }}
+          }}
+          const hit = rootHit.elementFromPoint ? rootHit.elementFromPoint(cx, cy) : null;
+          if (!hit) return true;
+          return hit === n || n.contains(hit) || hit.contains(n);
+        }} catch (_) {{
+          return true;
+        }}
+      }};
+      const isInteractive = (n) => {{
+        const t = (n.tagName || '').toLowerCase();
+        if (t === 'a' || t === 'button' || t === 'label' || t === 'input' || t === 'textarea' || t === 'select') return true;
+        const role = (n.getAttribute && n.getAttribute('role') || '').toLowerCase();
+        return role === 'button' || role === 'link' || role === 'tab' || role === 'menuitem' || role === 'option' || role === 'checkbox' || role === 'radio';
+      }};
+      const searchText = (root, needle, offsetX, offsetY, depth, acc) => {{
+        if (!root || depth > 4) return;
         try {{
           const candidates = Array.from(root.querySelectorAll(
-            'a,button,label,input,textarea,select,[role="button"],[role="link"],[role="tab"],[role="menuitem"],span,div,li,p,h1,h2,h3'
+            'a,button,label,input,textarea,select,[role="button"],[role="link"],[role="tab"],[role="menuitem"],[role="option"],span,div,li,p,h1,h2,h3'
           ));
-          const hit = candidates.find((n) => (n.innerText || n.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase().includes(needle));
-          if (hit) return {{ el: hit, offsetX, offsetY }};
+          for (const n of candidates) {{
+            const txt = (n.innerText || n.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+            if (!txt || !txt.includes(needle)) continue;
+            const vis = isVisibleNode(n);
+            const unocc = vis && isUnoccluded(n);
+            acc.push({{
+              el: n,
+              offsetX,
+              offsetY,
+              visTier: unocc ? 2 : (vis ? 1 : 0),
+              exact: txt === needle ? 1 : 0,
+              interactive: isInteractive(n) ? 1 : 0,
+              len: txt.length,
+              order: acc.length,
+            }});
+          }}
           for (const host of Array.from(root.querySelectorAll('*'))) {{
             if (host.shadowRoot) {{
-              const sub = searchText(host.shadowRoot, needle, offsetX, offsetY, depth + 1);
-              if (sub) return sub;
+              searchText(host.shadowRoot, needle, offsetX, offsetY, depth + 1, acc);
             }}
             if ((host.tagName === 'IFRAME' || host.tagName === 'FRAME') && host.contentDocument) {{
               const fr = host.getBoundingClientRect();
-              const sub = searchText(host.contentDocument, needle, offsetX + fr.left, offsetY + fr.top, depth + 1);
-              if (sub) return sub;
+              searchText(host.contentDocument, needle, offsetX + fr.left, offsetY + fr.top, depth + 1, acc);
             }}
           }}
         }} catch (_) {{}}
-        return null;
       }};
       if (raw.startsWith('snap-ref:')) {{
         const parts = raw.split(':');
@@ -645,8 +728,24 @@ def _resolve_target_iife(selector: str) -> str:
         return {{ el, offsetX: offs.offsetX || 0, offsetY: offs.offsetY || 0, fromRef: true }};
       }}
       if (raw.startsWith('text=')) {{
-        const needle = raw.slice(5).trim().toLowerCase();
-        return searchText(document, needle, 0, 0, 0);
+        let needle = raw.slice(5).trim();
+        if (needle.length >= 2 && ((needle.startsWith('"') && needle.endsWith('"')) || (needle.startsWith("'") && needle.endsWith("'")))) {{
+          needle = needle.slice(1, -1).trim();
+        }}
+        needle = needle.toLowerCase();
+        if (!needle) return null;
+        const matches = [];
+        searchText(document, needle, 0, 0, 0, matches);
+        if (!matches.length) return null;
+        matches.sort((a, b) =>
+          (b.visTier - a.visTier)
+          || (b.exact - a.exact)
+          || (a.len - b.len)
+          || (b.interactive - a.interactive)
+          || (b.order - a.order)
+        );
+        const best = matches[0];
+        return {{ el: best.el, offsetX: best.offsetX, offsetY: best.offsetY }};
       }}
       if (raw.includes(' >>> ')) {{
         const parts = raw.split(' >>> ').map((s) => s.trim()).filter(Boolean);
@@ -676,8 +775,26 @@ def _resolve_target_iife(selector: str) -> str:
         }}
         return el ? {{ el, offsetX, offsetY }} : null;
       }}
-      const direct = document.querySelector(raw);
-      if (direct) return {{ el: direct, offsetX: 0, offsetY: 0 }};
+      const allDirect = Array.from(document.querySelectorAll(raw));
+      if (allDirect.length === 1) return {{ el: allDirect[0], offsetX: 0, offsetY: 0 }};
+      if (allDirect.length > 1) {{
+        const vis = allDirect.filter(isVisibleNode);
+        const unocc = vis.filter(isUnoccluded);
+        if (unocc.length) {{
+          const openDialogs = Array.from(document.querySelectorAll('dialog[open], [role="dialog"], [aria-modal="true"]')).filter(isVisibleNode);
+          if (openDialogs.length) {{
+            const rankOf = (n) => {{
+              for (let i = openDialogs.length - 1; i >= 0; i--) {{
+                if (openDialogs[i].contains(n)) return i;
+              }}
+              return -1;
+            }};
+            unocc.sort((a, b) => rankOf(b) - rankOf(a));
+          }}
+          return {{ el: unocc[0], offsetX: 0, offsetY: 0 }};
+        }}
+        return {{ el: vis.length ? vis[0] : allDirect[0], offsetX: 0, offsetY: 0 }};
+      }}
       return null;
     }})()"""
 

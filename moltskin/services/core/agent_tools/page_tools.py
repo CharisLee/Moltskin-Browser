@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 from urllib.parse import urlparse
 
 from moltskin.input_mode import parse_request_input_mode, resolve_input_mode
 
-from .. import cdp, db, live_view, social_accounts, vault
+from .. import cdp, config, db, live_view, social_accounts, vault
 from ..agent_memory import _profile_brief, _strip_dir, upsert_window_memory
 from ..agent_providers import AgentError, get_agent_config
 from ..secret_store import decrypt
@@ -477,7 +478,11 @@ def _tool_run_browser_steps(args: dict[str, Any]) -> dict[str, Any]:
                 target_id=str(kw.get("target_id") or ""),
             )
 
-    sess = browser_cli.MoltskinBrowserSession(_LocalCDPClient(), profile_id=pid, input_mode=batch_mode)  # type: ignore[arg-type]
+    safe_pid = re.sub(r"[^A-Za-z0-9_-]", "_", pid) or "default"
+    refs_path = config.DATA_DIR / "agent-refs" / f"{safe_pid}.json"
+    sess = browser_cli.MoltskinBrowserSession(
+        _LocalCDPClient(), profile_id=pid, input_mode=batch_mode, persist_refs=True, refs_store_path=refs_path
+    )  # type: ignore[arg-type]
     try:
         rep = browser_cli.execute_steps(sess, steps)
     except (browser_cli.BrowserCLIError, ValueError) as exc:
