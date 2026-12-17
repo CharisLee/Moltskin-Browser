@@ -110,7 +110,18 @@ function agentControlBadge(p) {
   return `<span class="ag-ctrl-tag ${active ? "is-active" : "is-idle"}" style="--ag-c:${m.color}" title="${esc(tip)}">${active ? `<span class="ag-ctrl-pulse" aria-hidden="true"></span>` : ""}${m.svg}<span>${esc(m.label)}</span><span class="ag-ctrl-time">· ${esc(timeText)}</span></span>`;
 }
 
+function hasBoundEmailOtp(p) {
+  return Boolean(p?.has_email_oauth || p?.email_profile_id);
+}
+window.hasBoundEmailOtp = hasBoundEmailOtp;
+
 function formatBoundEmailBadgeLabel(p) {
+  if (p?.has_email_oauth) {
+    const addr = String(p.email_otp_address || "").trim();
+    const local = addr.includes("@") ? addr.split("@")[0] : addr;
+    const prefix = local ? (local.length > 10 ? local.slice(0, 9) + "…" : local) : "OAuth2";
+    return `${prefix} 邮箱直连`;
+  }
   const ep = (state.profiles || []).find((x) => x.id === p?.email_profile_id);
   const rawName = String(ep?.name || p?.email_profile_name || "").trim();
   let prefix = rawName
@@ -165,12 +176,19 @@ function socialRowBadges(p) {
   if (p.has_totp) {
     parts.push(`<button type="button" class="mini-act" data-action="copy-totp" data-id="${p.id}" title="点击复制当前 6 位 2FA 动态验证码">2FA</button>`);
   }
-  if (p.email_profile_id) {
-    const ep = (state.profiles || []).find((x) => x.id === p.email_profile_id);
-    const epName = ep?.name || p.email_profile_name || "邮箱窗口";
-    const epUser = ep?.account_username ? ` (${ep.account_username})` : "";
+  if (hasBoundEmailOtp(p)) {
     const badgeLabel = formatBoundEmailBadgeLabel(p);
-    parts.push(`<button type="button" class="mini-act" data-action="bound-email-menu" data-id="${p.id}" title="${esc(`已绑定「${epName}${epUser}」· 点击读取验证码或更换绑定`)}">${esc(badgeLabel)}</button>`);
+    let tip = "";
+    if (p.has_email_oauth) {
+      const addr = p.email_otp_address ? `（${p.email_otp_address}）` : "";
+      tip = `已绑定 OAuth2 直连接码邮箱${addr} · 点击读取验证码或管理`;
+    } else {
+      const ep = (state.profiles || []).find((x) => x.id === p.email_profile_id);
+      const epName = ep?.name || p.email_profile_name || "邮箱窗口";
+      const epUser = ep?.account_username ? ` (${ep.account_username})` : "";
+      tip = `已绑定「${epName}${epUser}」· 点击读取验证码或更换绑定`;
+    }
+    parts.push(`<button type="button" class="mini-act" data-action="bound-email-menu" data-id="${p.id}" title="${esc(tip)}">${esc(badgeLabel)}</button>`);
   }
   if (p.sms_phone) {
     const smsLabel = formatBoundSmsBadgeLabel(p);
@@ -500,17 +518,19 @@ window.buildEmailProfileOptionsHtml = function buildEmailProfileOptionsHtml(excl
 
 window.autofillProfileEmailOtp = async function autofillProfileEmailOtp(id) {
   if (!id) return;
+  const prof = (state.profiles || []).find((x) => x.id === id);
   try {
-    toast("正在从绑定的邮箱窗口读取最新验证码…");
+    toast(prof?.has_email_oauth ? "正在通过 OAuth2 读取最新邮箱验证码…" : "正在从绑定的邮箱窗口读取最新验证码…");
     const res = await api(`/profiles/${encodeURIComponent(id)}/autofill-email-otp`, {
       method: "POST",
       body: JSON.stringify({ submit: false, timeout_sec: 14 }),
     });
     try { await navigator.clipboard.writeText(res.code); } catch (_) {}
+    const srcLabel = res.email_profile_name || res.email_address || "接码邮箱";
     if (res.filled) {
-      toast(`已从「${res.email_profile_name}」读取验证码 ${res.code} 并自动填入（已同步复制）`);
+      toast(`已从「${srcLabel}」读取验证码 ${res.code} 并自动填入（已同步复制）`);
     } else {
-      toast(`已从「${res.email_profile_name}」读取验证码：${res.code}（已复制到剪贴板）`);
+      toast(`已从「${srcLabel}」读取验证码：${res.code}（已复制到剪贴板）`);
     }
     if (res.woke_email_window) {
       await refresh({ silent: true }).catch(() => {});
@@ -520,7 +540,82 @@ window.autofillProfileEmailOtp = async function autofillProfileEmailOtp(id) {
   }
 };
 
-window.openQuickEmailBindModal = function openQuickEmailBindModal(id) {
+let _qebMode = "oauth";
+let _qebOauthBound = false;
+
+function _setQebStatus(text, cls = "") {
+  const el = $("qebOauthStatus");
+  if (!el) return;
+  el.textContent = text || "";
+  el.className = cls ? `qeb-status ${cls}` : "qeb-status";
+  el.hidden = !text;
+}
+
+function _setQebMode(mode) {
+  _qebMode = mode === "window" ? "window" : "oauth";
+  document.querySelectorAll("#qebModeTabs [data-qeb-mode]").forEach((btn) => {
+    const active = btn.dataset.qebMode === _qebMode;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  if ($("qebPaneOauth")) $("qebPaneOauth").hidden = _qebMode !== "oauth";
+  if ($("qebPaneWindow")) $("qebPaneWindow").hidden = _qebMode !== "window";
+  if ($("qebOauthFootLeft")) $("qebOauthFootLeft").style.display = _qebMode === "oauth" ? "flex" : "none";
+  if ($("qebNewEmailWinBtn")) $("qebNewEmailWinBtn").hidden = _qebMode !== "window";
+}
+
+function _parseQebPipeLine(raw) {
+  const line = String(raw || "").split(/\r?\n/).map((s) => s.trim()).find(Boolean) || "";
+  if (!line.includes("|")) return null;
+  const parts = line.split("|").map((s) => s.trim());
+  const tokRe = /^M\.[A-Za-z0-9_]+\.[A-Za-z0-9._!*~+/=-]{50,}$/;
+  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const emailRe = /^[^@\s|]+@[^@\s|]+\.[^@\s|]+$/;
+  const isMs = (s) => /^(?:hotmail|outlook|live|msn)\./i.test(String(s || "").split("@")[1] || "");
+  const tokIdx = parts.findIndex((p) => p.length >= 60 && tokRe.test(p));
+  if (tokIdx < 0) return null;
+  const used = new Set([tokIdx]);
+  const cidIdx = parts.findIndex((p, i) => !used.has(i) && uuidRe.test(p));
+  if (cidIdx >= 0) used.add(cidIdx);
+  const emailIdxs = parts.map((p, i) => (!used.has(i) && emailRe.test(p) ? i : -1)).filter((i) => i >= 0);
+  let mailIdx = -1;
+  let recIdx = -1;
+  if (emailIdxs.length) {
+    const before = emailIdxs.filter((i) => i < tokIdx);
+    const pool = before.length ? before : emailIdxs;
+    const ms = pool.filter((i) => isMs(parts[i]));
+    mailIdx = ms.length ? ms[ms.length - 1] : pool[pool.length - 1];
+    used.add(mailIdx);
+    const after = emailIdxs.filter((i) => !used.has(i) && i > tokIdx);
+    if (after.length) recIdx = after[0];
+  }
+  let passIdx = -1;
+  if (mailIdx >= 0) {
+    for (let i = mailIdx + 1; i < tokIdx; i += 1) {
+      if (!used.has(i) && parts[i]) { passIdx = i; break; }
+    }
+  }
+  return {
+    email: mailIdx >= 0 ? parts[mailIdx] : "",
+    email_password: passIdx >= 0 ? parts[passIdx] : "",
+    refresh_token: parts[tokIdx],
+    client_id: cidIdx >= 0 ? parts[cidIdx] : "",
+    recovery_email: recIdx >= 0 ? parts[recIdx] : "",
+  };
+}
+
+function _collectQebOauthPayload() {
+  return {
+    raw_line: ($("qebRawLine")?.value || "").trim(),
+    email: ($("qebOauthEmail")?.value || "").trim(),
+    client_id: ($("qebOauthClientId")?.value || "").trim(),
+    refresh_token: ($("qebOauthToken")?.value || "").trim(),
+    email_password: ($("qebOauthPassword")?.value || "").trim(),
+    recovery_email: ($("qebOauthRecovery")?.value || "").trim(),
+  };
+}
+
+window.openQuickEmailBindModal = async function openQuickEmailBindModal(id) {
   const p = (state.profiles || []).find((x) => x.id === id);
   if (!p) return;
   if ($("qebTargetProfileId")) $("qebTargetProfileId").value = p.id;
@@ -532,24 +627,120 @@ window.openQuickEmailBindModal = function openQuickEmailBindModal(id) {
     $("qebEmailProfile").innerHTML = window.buildEmailProfileOptionsHtml(p.id, p.email_profile_id || "");
     $("qebEmailProfile").value = p.email_profile_id || "";
   }
+  if ($("qebRawLine")) $("qebRawLine").value = "";
+  if ($("qebOauthEmail")) $("qebOauthEmail").value = p.email_otp_address || "";
+  if ($("qebOauthClientId")) $("qebOauthClientId").value = "";
+  if ($("qebOauthToken")) {
+    $("qebOauthToken").value = "";
+    $("qebOauthToken").placeholder = p.has_email_oauth ? "已加密保存，留空表示不修改" : "粘贴微软 Refresh Token";
+  }
+  if ($("qebOauthPassword")) {
+    $("qebOauthPassword").value = "";
+    $("qebOauthPassword").placeholder = "仅本地加密保存";
+  }
+  if ($("qebOauthRecovery")) $("qebOauthRecovery").value = "";
+  _qebOauthBound = Boolean(p.has_email_oauth);
+  if ($("qebClearOauthBtn")) $("qebClearOauthBtn").hidden = !_qebOauthBound;
+  _setQebStatus(_qebOauthBound ? `当前已加密绑定 OAuth2 直连邮箱${p.email_otp_address ? "：" + p.email_otp_address : ""}。` : "", _qebOauthBound ? "ok" : "");
+  _setQebMode(p.email_profile_id && !p.has_email_oauth ? "window" : "oauth");
   openModal("quickEmailBindMask");
+  if (p.has_email_oauth) {
+    try {
+      const meta = await api(`/profiles/${encodeURIComponent(p.id)}/email-oauth`);
+      if ($("qebTargetProfileId")?.value !== p.id) return;
+      _qebOauthBound = Boolean(meta?.bound);
+      if ($("qebClearOauthBtn")) $("qebClearOauthBtn").hidden = !_qebOauthBound;
+      if ($("qebOauthEmail") && meta?.email) $("qebOauthEmail").value = meta.email;
+      if ($("qebOauthClientId") && meta?.client_id) $("qebOauthClientId").value = meta.client_id;
+      if ($("qebOauthRecovery") && meta?.recovery_email) $("qebOauthRecovery").value = meta.recovery_email;
+      if ($("qebOauthPassword") && meta?.has_email_password) {
+        $("qebOauthPassword").placeholder = "已加密保存，留空表示不修改";
+      }
+    } catch (_) {}
+  }
 };
+
+document.querySelectorAll("#qebModeTabs [data-qeb-mode]").forEach((btn) => {
+  btn.addEventListener("click", () => _setQebMode(btn.dataset.qebMode));
+});
+
+$("qebParseLineBtn")?.addEventListener("click", () => {
+  const parsed = _parseQebPipeLine($("qebRawLine")?.value || "");
+  if (!parsed) {
+    _setQebStatus("未识别到有效的微软 OAuth2 Refresh Token（请粘贴使用 | 分隔的 4–7 段账号/邮箱串）。", "err");
+    return;
+  }
+  if ($("qebOauthEmail") && parsed.email) $("qebOauthEmail").value = parsed.email;
+  if ($("qebOauthClientId") && parsed.client_id) $("qebOauthClientId").value = parsed.client_id;
+  if ($("qebOauthToken") && parsed.refresh_token) $("qebOauthToken").value = parsed.refresh_token;
+  if ($("qebOauthPassword") && parsed.email_password) $("qebOauthPassword").value = parsed.email_password;
+  if ($("qebOauthRecovery") && parsed.recovery_email) $("qebOauthRecovery").value = parsed.recovery_email;
+  _setQebStatus("已解析并填入下方字段，可先点击「测试连接」或直接保存。", "ok");
+});
+
+$("qebTestOauthBtn")?.addEventListener("click", async () => {
+  const tid = $("qebTargetProfileId")?.value;
+  if (!tid) return;
+  const btn = $("qebTestOauthBtn");
+  if (btn) { btn.disabled = true; btn.textContent = "测试中…"; }
+  _setQebStatus("正在连接微软 Graph 接口验证收件箱读取权限…");
+  try {
+    const res = await api(`/profiles/${encodeURIComponent(tid)}/email-oauth/test`, {
+      method: "POST",
+      body: JSON.stringify(_collectQebOauthPayload()),
+    });
+    const subj = res.latest_subject ? `，最新主题：${res.latest_subject}` : "";
+    _setQebStatus(`连接成功，已读取最近 ${res.checked_messages || 0} 封邮件${subj}`, "ok");
+  } catch (err) {
+    _setQebStatus(err.message || "连接测试失败", "err");
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "测试连接"; }
+  }
+});
+
+$("qebClearOauthBtn")?.addEventListener("click", async () => {
+  const tid = $("qebTargetProfileId")?.value;
+  if (!tid) return;
+  try {
+    const saved = await api(`/profiles/${encodeURIComponent(tid)}/email-oauth`, { method: "DELETE" });
+    state.profiles = state.profiles.map((p) => (p.id === saved.id ? saved : p));
+    _qebOauthBound = false;
+    closeModal("quickEmailBindMask");
+    renderList();
+    toast("已解绑 OAuth2 直连接码邮箱");
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
 
 $("quickEmailBindForm")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   const tid = $("qebTargetProfileId")?.value;
   if (!tid) return;
-  const emailPid = $("qebEmailProfile")?.value || null;
   try {
-    const saved = await api(`/profiles/${encodeURIComponent(tid)}`, {
-      method: "PATCH",
-      body: JSON.stringify({ email_profile_id: emailPid }),
-    });
+    let saved;
+    let msg;
+    if (_qebMode === "oauth") {
+      const body = _collectQebOauthPayload();
+      saved = await api(`/profiles/${encodeURIComponent(tid)}/email-oauth`, {
+        method: "PUT",
+        body: JSON.stringify(body),
+      });
+      msg = `已绑定 OAuth2 直连邮箱${saved.email_otp_address ? "「" + saved.email_otp_address + "」" : ""}`;
+    } else {
+      const emailPid = $("qebEmailProfile")?.value || null;
+      saved = await api(`/profiles/${encodeURIComponent(tid)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ email_profile_id: emailPid }),
+      });
+      msg = emailPid ? `已绑定接码邮箱窗口「${saved.email_profile_name || "邮箱窗口"}」` : "已解除接码邮箱窗口绑定";
+    }
     state.profiles = state.profiles.map((p) => (p.id === saved.id ? saved : p));
     closeModal("quickEmailBindMask");
     renderList();
-    toast(emailPid ? `已绑定接码邮箱窗口「${saved.email_profile_name || "邮箱窗口"}」` : "已解除接码邮箱窗口绑定");
+    toast(msg);
   } catch (err) {
+    if (_qebMode === "oauth") _setQebStatus(err.message, "err");
     toast(err.message, true);
   }
 });

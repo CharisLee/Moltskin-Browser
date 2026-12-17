@@ -540,16 +540,18 @@ def _auto_autofill_watcher(profile_id: str, profile_dir: Path, proc: subprocess.
             try:
                 with db.session() as conn:
                     erow = conn.execute(
-                        "SELECT email_profile_id, sms_phone FROM profiles WHERE id=?", (profile_id,)
+                        "SELECT email_profile_id, email_oauth_enc, sms_phone FROM profiles WHERE id=?", (profile_id,)
                     ).fetchone()
                 bound_email_pid = str((erow["email_profile_id"] if erow else "") or "").strip()
+                has_bound_email_oauth = bool(erow and erow["email_oauth_enc"])
                 bound_sms_phone = str((erow["sms_phone"] if erow else "") or "").strip()
             except Exception:  # noqa: BLE001
                 bound_email_pid = ""
+                has_bound_email_oauth = False
                 bound_sms_phone = ""
         else:
             break
-        if not (u or p or t or plat_map or site_creds or bound_email_pid or bound_sms_phone):
+        if not (u or p or t or plat_map or site_creds or bound_email_pid or has_bound_email_oauth or bound_sms_phone):
             if step >= len(delays):
                 time.sleep(5.5)
             continue
@@ -607,7 +609,7 @@ def _auto_autofill_watcher(profile_id: str, profile_dir: Path, proc: subprocess.
                                 pass
 
                     # 2. Try Bound Email window OTP
-                    if not otp_filled_now and bound_email_pid and (not has_local_totp or det.get("email_hint")):
+                    if not otp_filled_now and (bound_email_pid or has_bound_email_oauth) and (not has_local_totp or det.get("email_hint")):
                         tries = email_attempts.get(att_key, 0)
                         if tries < 3:
                             email_attempts[att_key] = tries + 1
@@ -617,6 +619,7 @@ def _auto_autofill_watcher(profile_id: str, profile_dir: Path, proc: subprocess.
                                     target_id=str(det.get("target_id") or ""),
                                     timeout_sec=5.0,
                                     fill_if_possible=False,
+                                    max_age_sec=900.0 if has_bound_email_oauth else None,
                                 )
                                 code_key = f"{att_key}:{res['code']}"
                                 if res.get("code") and code_key not in filled_email_codes:
@@ -626,7 +629,11 @@ def _auto_autofill_watcher(profile_id: str, profile_dir: Path, proc: subprocess.
                                         db.log(
                                             "profile.email_otp_autofill",
                                             profile_id,
-                                            {"email_profile_id": bound_email_pid, "auto": True},
+                                            {
+                                                "email_profile_id": bound_email_pid,
+                                                "source": res.get("source") or "email_window",
+                                                "auto": True,
+                                            },
                                         )
                             except Exception:  # noqa: BLE001
                                 pass

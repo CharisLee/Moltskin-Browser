@@ -24,6 +24,7 @@ from . import (
     config,
     cookies as cookie_store,
     db,
+    email_oauth,
     profile_defaults,
     proxy_parser,
     proxy_settings,
@@ -83,6 +84,11 @@ FIELD_SPECS: tuple[dict[str, Any], ...] = (
     {"key": "account_password", "label": "账号密码", "group": "account", "secret": True},
     {"key": "totp_secret", "label": "2FA / TOTP 密钥", "group": "account", "secret": True},
     {"key": "sms_phone", "label": "绑定手机号", "group": "account", "secret": False},
+    {"key": "email_otp_address", "label": "接码邮箱地址", "group": "email", "secret": False},
+    {"key": "email_password", "label": "接码邮箱密码", "group": "email", "secret": True},
+    {"key": "email_oauth_refresh_token", "label": "邮箱 OAuth2 令牌", "group": "email", "secret": True},
+    {"key": "email_oauth_client_id", "label": "邮箱 OAuth2 Client ID", "group": "email", "secret": False},
+    {"key": "email_recovery_address", "label": "备用 / 辅助邮箱", "group": "email", "secret": False},
     {"key": "proxy", "label": "代理 IP（整串）", "group": "proxy", "secret": True},
     {"key": "proxy_protocol", "label": "代理协议", "group": "proxy", "secret": False},
     {"key": "proxy_host", "label": "代理主机", "group": "proxy", "secret": False},
@@ -135,6 +141,27 @@ _HEADER_ALIASES: dict[str, tuple[str, ...]] = {
     ),
     "sms_phone": (
         "手机号", "绑定手机号", "电话", "手机", "sms", "phone", "smsphone", "mobile",
+    ),
+    "email_otp_address": (
+        "接码邮箱", "接码邮箱地址", "绑定邮箱", "验证邮箱", "oauth邮箱", "outlook邮箱", "hotmail邮箱",
+        "otpemail", "emailotp", "bindemail", "oauthemail", "mailaddress", "verifyemail",
+    ),
+    "email_password": (
+        "邮箱密码", "接码邮箱密码", "邮件密码",
+        "emailpassword", "mailpassword", "emailpass", "mailpass", "emailpwd", "mailpwd",
+    ),
+    "email_oauth_refresh_token": (
+        "邮箱令牌", "邮箱token", "oauth2令牌", "oauth令牌", "刷新令牌",
+        "refreshtoken", "oauthtoken", "oauthrefreshtoken", "emailtoken", "emailrefreshtoken",
+        "mailtoken", "msatoken",
+    ),
+    "email_oauth_client_id": (
+        "客户端id", "应用id", "邮箱clientid", "oauthclientid",
+        "clientid", "emailclientid", "mailclientid", "appid",
+    ),
+    "email_recovery_address": (
+        "备用邮箱", "辅助邮箱", "找回邮箱", "安全邮箱", "恢复邮箱",
+        "recoveryemail", "backupemail", "secondaryemail", "altemail", "recoverymail", "backupmail",
     ),
     "proxy": (
         "代理", "代理ip", "代理地址", "代理信息", "代理串", "代理ip整串", "代理配置", "代理ip端口", "ip", "代理服务器",
@@ -419,22 +446,46 @@ def _ensure_csv_field_size_limit() -> None:
         csv.field_size_limit(min(1024 * 1024, sys.maxsize))
 
 
+def _count_unquoted(line: str, ch: str) -> int:
+    in_quotes = False
+    count = 0
+    for c in line:
+        if c == '"':
+            in_quotes = not in_quotes
+        elif c == ch and not in_quotes:
+            count += 1
+    return count
+
+
 def parse_delimited_text(text: str) -> list[list[str]]:
     clean = (text or "").replace("\x00", "").replace("\r\n", "\n").replace("\r", "\n").strip("\n")
     if not clean.strip():
         return []
-    first_nonempty = next((ln for ln in clean.split("\n") if ln.strip()), "")
+    nonempty_lines = [ln for ln in clean.split("\n") if ln.strip()]
+    first_nonempty = nonempty_lines[0]
+    sample_lines = nonempty_lines[:5]
     if "\t" in first_nonempty:
         delimiter = "\t"
     else:
-        comma_n = first_nonempty.count(",")
-        semi_n = first_nonempty.count(";")
-        if semi_n > comma_n and semi_n >= 1:
+        pipe_n = _count_unquoted(first_nonempty, "|")
+        comma_n = _count_unquoted(first_nonempty, ",")
+        semi_n = _count_unquoted(first_nonempty, ";")
+        if (
+            pipe_n > comma_n
+            and pipe_n > semi_n
+            and (pipe_n >= 2 or (comma_n == 0 and semi_n == 0 and all("|" in ln for ln in sample_lines)))
+        ):
+            delimiter = "|"
+        elif semi_n > comma_n and semi_n >= 1:
             delimiter = ";"
         else:
             delimiter = ","
     _ensure_csv_field_size_limit()
-    reader = csv.reader(io.StringIO(clean), delimiter=delimiter)
+    if delimiter == "|":
+        # Pipe-separated account bundles are plain raw fields; don't let a `"` inside a password merge columns.
+        reader = csv.reader(io.StringIO(clean), delimiter="|", quoting=csv.QUOTE_NONE)
+    else:
+        reader = csv.reader(io.StringIO(clean), delimiter=delimiter)
     rows: list[list[str]] = []
     row_limit = max_import_rows()
     try:
@@ -837,6 +888,7 @@ _SOURCE_LABELS: dict[str, str] = {
     "bitbrowser": "比特浏览器 (BitBrowser)",
     "adspower": "AdsPower",
     "moltskin": "Moltskin 导出",
+    "account_oauth_bundle": "账号串（含 OAuth2 邮箱）",
     "generic": "通用表格",
 }
 
@@ -1107,7 +1159,11 @@ def _parse_input_table_with_source(
     alias_lookup = _build_alias_lookup()
     header_hits = sum(1 for cell in first_row if _normalize_header_token(cell) in alias_lookup)
     looks_like_data = any(
-        _EMAIL_LIKE_RE.match(cell) or _IP_PORT_LIKE_RE.match(cell) or _URL_LIKE_RE.match(cell)
+        _EMAIL_LIKE_RE.match(cell)
+        or _IP_PORT_LIKE_RE.match(cell)
+        or _URL_LIKE_RE.match(cell)
+        or email_oauth.looks_like_ms_refresh_token(cell)
+        or email_oauth.looks_like_uuid(cell)
         for cell in first_row
         if cell
     )
@@ -1205,8 +1261,28 @@ def guess_column_mapping(headers: list[str], data_rows: list[list[str]], had_hea
                     used_cols.add(idx)
                     break
     else:
-        # Headerless paste: infer columns from cell content shapes
+        # Headerless paste: detect OAuth2 mailbox bundles first, then fall back to generic shape inference
         sample = data_rows[:10]
+        inferred_oauth = email_oauth.infer_pipe_oauth_columns(sample, len(headers))
+        if inferred_oauth:
+            for fkey, cidx in inferred_oauth.items():
+                if fkey in mapping:
+                    mapping[fkey] = cidx
+                    used_cols.add(cidx)
+            for idx in range(len(headers)):
+                if idx in used_cols:
+                    continue
+                vals = [r[idx] for r in sample if idx < len(r) and r[idx]]
+                if not vals:
+                    continue
+                if mapping["proxy"] is None and any(_IP_PORT_LIKE_RE.match(v) for v in vals):
+                    mapping["proxy"] = idx
+                    used_cols.add(idx)
+                elif mapping["startup_urls"] is None and all(_URL_LIKE_RE.match(v) for v in vals):
+                    mapping["startup_urls"] = idx
+                    used_cols.add(idx)
+            return mapping
+
         for idx in range(len(headers)):
             vals = [r[idx] for r in sample if idx < len(r) and r[idx]]
             if not vals:
@@ -1510,6 +1586,13 @@ class ParsedImportRow:
     account_password: str = ""
     totp_secret: str = ""
     sms_phone: str = ""
+    email_otp_address: str = ""
+    email_password: str = ""
+    email_oauth_refresh_token: str = ""
+    email_oauth_client_id: str = ""
+    email_recovery_address: str = ""
+    email_oauth_tenant: str = ""
+    has_email_oauth: bool = False
     proxy: dict[str, Any] | None = None
     proxy_action: str = "none"  # none | reuse | create
     proxy_ref_id: str = ""
@@ -1583,6 +1666,7 @@ def _analyze_rows(
     *,
     had_header: bool,
     reuse_proxy: bool = True,
+    default_platform: str = "",
     default_modules: list[str] | None = None,
     default_group_id: str | None = None,
 ) -> tuple[list[ParsedImportRow], dict[str, Any]]:
@@ -1637,6 +1721,11 @@ def _analyze_rows(
         raw_pass = _cell(row, mapping, "account_password")
         raw_totp = _cell(row, mapping, "totp_secret")
         raw_phone = _cell(row, mapping, "sms_phone")
+        raw_email_otp = _cell(row, mapping, "email_otp_address")
+        raw_email_pass = _cell(row, mapping, "email_password")
+        raw_email_token = _cell(row, mapping, "email_oauth_refresh_token")
+        raw_email_cid = _cell(row, mapping, "email_oauth_client_id")
+        raw_email_rec = _cell(row, mapping, "email_recovery_address")
         raw_group = _cell(row, mapping, "group_name")
         raw_modules = _cell(row, mapping, "modules")
         raw_urls = _cell(row, mapping, "startup_urls")
@@ -1648,7 +1737,8 @@ def _analyze_rows(
         raw_user_agent = _cell(row, mapping, "user_agent")
         raw_proxy_ref = _cell(row, mapping, "proxy_ref_id")
 
-        plat_canon, extra_plat_tags = _parse_platform_cell(raw_platform)
+        effective_platform_raw = raw_platform or (default_platform or "").strip()
+        plat_canon, extra_plat_tags = _parse_platform_cell(effective_platform_raw)
         item.social_platform = plat_canon
         item.account_username = raw_user[:160]
         item.account_password = raw_pass[:512]
@@ -1680,10 +1770,18 @@ def _analyze_rows(
         # Name auto-generation when omitted
         if raw_name:
             item.name = raw_name[:120]
-        elif raw_platform and raw_user:
-            item.name = f"{raw_platform.strip()} · {raw_user.strip()}"[:120]
+        elif effective_platform_raw and raw_user:
+            first_plat = plat_canon.split(",", 1)[0] if plat_canon else ""
+            plat_display = (
+                raw_platform.strip()
+                if raw_platform.strip()
+                else str((social_accounts.SOCIAL_PLATFORMS.get(first_plat) or {}).get("label") or effective_platform_raw.strip())
+            )
+            item.name = f"{plat_display} · {raw_user.strip()}"[:120]
         elif raw_user:
             item.name = raw_user.strip()[:120]
+        elif raw_email_otp:
+            item.name = raw_email_otp.strip()[:120]
         elif item.external_id:
             item.name = item.external_id[:120]
         else:
@@ -1710,6 +1808,48 @@ def _analyze_rows(
                 item.errors.append(f"手机号格式无效：{raw_phone}")
             else:
                 item.sms_phone = clean_phone
+
+        # Bound OTP email / OAuth2 credentials
+        if raw_email_token:
+            try:
+                norm_oauth = email_oauth.normalize_config(
+                    {
+                        "email": raw_email_otp,
+                        "email_password": raw_email_pass,
+                        "refresh_token": raw_email_token,
+                        "client_id": raw_email_cid,
+                        "recovery_email": raw_email_rec,
+                    }
+                )
+            except ValueError as exc:
+                item.errors.append(f"接码邮箱 OAuth2 无效：{exc}")
+            else:
+                item.email_otp_address = norm_oauth["email"]
+                item.email_password = norm_oauth["email_password"]
+                item.email_oauth_refresh_token = norm_oauth["refresh_token"]
+                item.email_oauth_client_id = norm_oauth["client_id"]
+                item.email_recovery_address = norm_oauth["recovery_email"]
+                item.email_oauth_tenant = norm_oauth["tenant"]
+                item.has_email_oauth = True
+                if not norm_oauth["email"]:
+                    item.warnings.append("未填接码邮箱地址，将直接按 OAuth2 令牌收信")
+                if email_oauth.looks_like_stripped_ms_token(norm_oauth["refresh_token"]):
+                    item.warnings.append("检测到该微软令牌不含 * 号，请确认是否从聊天框/Markdown 复制时被吞掉了星号")
+        elif any((raw_email_otp, raw_email_pass, raw_email_cid, raw_email_rec)):
+            if raw_email_otp and not email_oauth.looks_like_email(raw_email_otp):
+                item.errors.append(f"接码邮箱地址格式无效：{raw_email_otp}")
+            else:
+                item.email_otp_address = raw_email_otp[:200]
+            if raw_email_rec and not email_oauth.looks_like_email(raw_email_rec):
+                item.warnings.append(f"备用邮箱格式无效，已忽略：{raw_email_rec}")
+            else:
+                item.email_recovery_address = raw_email_rec[:200]
+            if raw_email_pass:
+                item.email_password = raw_email_pass[:512]
+            if raw_email_cid:
+                item.warnings.append("仅填了邮箱 Client ID、缺少 Refresh Token，未启用 OAuth2 直连接码")
+            elif item.email_otp_address and item.email_password:
+                item.warnings.append("仅含邮箱账密、无 OAuth2 令牌，未启用免开窗直连接码（开启同步保险箱时将保存邮箱密码）")
 
         # Proxy parsing & dedup check
         px, px_err = _parse_proxy_for_row(row, mapping)
@@ -1795,6 +1935,7 @@ def _analyze_rows(
         "direct_proxy_warning_rows": sum(1 for r in parsed_rows if not r.errors and not r.duplicate_external_id and r.direct_ip_warning),
         "groups_to_create": len(seen_new_groups),
         "cookies_rows": sum(1 for r in parsed_rows if not r.errors and not r.duplicate_external_id and r.cookies),
+        "email_oauth_rows": sum(1 for r in parsed_rows if not r.errors and not r.duplicate_external_id and r.has_email_oauth),
         "profile_limit": profile_limit,
         "current_profiles": current_count,
         "remaining_capacity": remaining_capacity,
@@ -1818,6 +1959,7 @@ def preview_table(
     pasted_text: str = "",
     raw_mapping: dict[str, Any] | None = None,
     reuse_proxy: bool = True,
+    default_platform: str = "",
     default_modules: list[str] | None = None,
     default_group_id: str | None = None,
 ) -> dict[str, Any]:
@@ -1829,12 +1971,15 @@ def preview_table(
     detected_source = detect_import_source(headers, source_hint)
     auto_mapping = guess_column_mapping(headers, data_rows, had_header)
     mapping = sanitize_mapping(raw_mapping, len(headers), auto_mapping) if raw_mapping is not None else auto_mapping
+    if detected_source["id"] == "generic" and not had_header and mapping.get("email_oauth_refresh_token") is not None:
+        detected_source = {"id": "account_oauth_bundle", "label": _SOURCE_LABELS["account_oauth_bundle"]}
 
     parsed_rows, summary = _analyze_rows(
         data_rows,
         mapping,
         had_header=had_header,
         reuse_proxy=reuse_proxy,
+        default_platform=default_platform,
         default_modules=default_modules,
         default_group_id=default_group_id,
     )
@@ -1870,6 +2015,10 @@ def preview_table(
                 "has_password": bool(item.account_password),
                 "has_totp": bool(item.totp_secret),
                 "sms_phone": item.sms_phone,
+                "email_otp_address": item.email_otp_address,
+                "has_email_password": bool(item.email_password),
+                "has_email_oauth": item.has_email_oauth,
+                "email_recovery_address": item.email_recovery_address,
                 "proxy_summary": _mask_proxy_summary(item.proxy),
                 "proxy_action": item.proxy_action,
                 "proxy_ref_id": item.proxy_ref_id,
@@ -1942,6 +2091,7 @@ def commit_table(
     raw_mapping: dict[str, Any] | None = None,
     excluded_rows: list[int] | None = None,
     reuse_proxy: bool = True,
+    default_platform: str = "",
     default_modules: list[str] | None = None,
     default_group_id: str | None = None,
     sync_vault: bool = True,
@@ -1958,12 +2108,15 @@ def commit_table(
     detected_source = detect_import_source(headers, source_hint)
     auto_mapping = guess_column_mapping(headers, data_rows, had_header)
     mapping = sanitize_mapping(raw_mapping, len(headers), auto_mapping) if raw_mapping is not None else auto_mapping
+    if detected_source["id"] == "generic" and not had_header and mapping.get("email_oauth_refresh_token") is not None:
+        detected_source = {"id": "account_oauth_bundle", "label": _SOURCE_LABELS["account_oauth_bundle"]}
 
     parsed_rows, _ = _analyze_rows(
         data_rows,
         mapping,
         had_header=had_header,
         reuse_proxy=reuse_proxy,
+        default_platform=default_platform,
         default_modules=default_modules,
         default_group_id=default_group_id,
     )
@@ -1982,6 +2135,7 @@ def commit_table(
     cookie_backfilled: list[dict[str, Any]] = []
     cookie_failed: list[dict[str, Any]] = []
     vault_synced = 0
+    email_oauth_bound = 0
     failed: list[dict[str, Any]] = []
     skipped_duplicates: list[dict[str, Any]] = []
     skipped_excluded = 0
@@ -2206,6 +2360,19 @@ def commit_table(
                 final_name = db.available_profile_name(conn, item.name)
                 enc_acc_pwd = encrypt(item.account_password) or "" if item.account_password else ""
                 enc_totp = encrypt(item.totp_secret.strip()) or "" if item.totp_secret else ""
+                enc_email_oauth = ""
+                if item.has_email_oauth:
+                    enc_email_oauth = email_oauth.encrypt_config(
+                        {
+                            "provider": email_oauth.PROVIDER_MICROSOFT_GRAPH,
+                            "tenant": item.email_oauth_tenant or email_oauth.default_tenant_for_email(item.email_otp_address),
+                            "email": item.email_otp_address,
+                            "email_password": item.email_password,
+                            "refresh_token": item.email_oauth_refresh_token,
+                            "client_id": item.email_oauth_client_id,
+                            "recovery_email": item.email_recovery_address,
+                        }
+                    )
 
                 explicit_kwargs: dict[str, Any] = {"name": final_name}
                 if item.startup_urls:
@@ -2298,13 +2465,14 @@ def commit_table(
                     "fingerprint, user_data_dir, headless, status, created_at, updated_at, "
                     "engine, local_fonts, media_capture, geolocation, webrtc_policy, "
                     "startup_page, startup_urls, block_images, chromium_mute_audio, "
-                    "social_platform, account_username, account_password, totp_secret, sms_phone, "
+                    "social_platform, account_username, account_password, totp_secret, "
+                    "email_otp_address, email_oauth_enc, sms_phone, "
                     "chromium_hardware_concurrency, chromium_device_memory, "
                     "browser_language, browser_timezone, locale_auto, browser_window_size, chromium_screen, "
                     "chromium_platform, chromium_webgl, chromium_canvas_noise, chromium_audio_noise, "
                     "chromium_user_agent, external_id) "
                     "VALUES (?, ?, ?, ?, ?, ?, 'native', '{}', ?, 0, 'ready', ?, ?, 'chromium', "
-                    "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         profile_id,
                         final_name,
@@ -2327,6 +2495,8 @@ def commit_table(
                         item.account_username,
                         enc_acc_pwd,
                         enc_totp,
+                        item.email_otp_address,
+                        enc_email_oauth,
                         item.sms_phone,
                         int(effective.chromium_hardware_concurrency or 0),
                         int(effective.chromium_device_memory or 0),
@@ -2375,6 +2545,31 @@ def commit_table(
                             enc_totp,
                             profile_id,
                             item.remark,
+                            ts,
+                            ts,
+                        ),
+                    )
+                    row_vault_synced = True
+                if sync_vault and item.email_otp_address and item.email_password:
+                    secret_vault._ensure_table(conn)
+                    mail_plat, mail_url = email_oauth.infer_email_vault_meta(item.email_otp_address)
+                    mail_notes = f"备用邮箱：{item.email_recovery_address}" if item.email_recovery_address else ""
+                    conn.execute(
+                        """
+                        INSERT INTO vault_items
+                            (id, title, platform, site_url, username, password_enc, totp_secret_enc,
+                             profile_id, notes, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)
+                        """,
+                        (
+                            f"vt_{uuid.uuid4().hex[:12]}",
+                            f"{mail_plat.capitalize()} · {item.email_otp_address}"[:120],
+                            mail_plat,
+                            mail_url,
+                            item.email_otp_address,
+                            encrypt(item.email_password) or "",
+                            profile_id,
+                            mail_notes,
                             ts,
                             ts,
                         ),
@@ -2439,6 +2634,8 @@ def commit_table(
             reused_proxy_count += 1
         if row_vault_synced:
             vault_synced += 1
+        if item.has_email_oauth:
+            email_oauth_bound += 1
         if item.external_id:
             existing_external_ids[item.external_id] = profile_id
         if row_hw_sig:
@@ -2470,6 +2667,7 @@ def commit_table(
                 "proxy_id": proxy_id,
                 "group_id": group_id,
                 "cookies_applied": cookie_written,
+                "has_email_oauth": item.has_email_oauth,
                 "hardware_signature": row_hw_sig,
             }
         )
@@ -2489,6 +2687,7 @@ def commit_table(
             "proxies_reused": reused_proxy_count,
             "groups_created": len(created_groups),
             "vault_synced": vault_synced,
+            "email_oauth_bound": email_oauth_bound,
             "cookies_imported": cookie_imported_profiles,
             "hardware_collision_pairs": hw_collision_pairs,
             "hardware_existing_collisions": hw_existing_collisions,
@@ -2507,6 +2706,7 @@ def commit_table(
         "proxies_reused": reused_proxy_count,
         "groups_created": len(created_groups),
         "vault_synced": vault_synced,
+        "email_oauth_bound": email_oauth_bound,
         "cookies_imported": cookie_imported_profiles,
         "cookies_backfilled": cookie_backfilled_profiles,
         "cookie_backfilled_rows": cookie_backfilled,

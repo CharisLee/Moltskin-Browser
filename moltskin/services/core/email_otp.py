@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from . import cdp, config, db, memory_governor, social_accounts
+from . import cdp, config, db, email_oauth, memory_governor, social_accounts
 
 _EMAIL_LOCK = threading.Lock()
 
@@ -75,9 +75,20 @@ _BRAND_HINTS_BY_HOST: dict[str, tuple[str, ...]] = {
 
 _OTP_CONTEXT_RE = re.compile(
     r"(验证码|校验码|动态码|安全码|确认码|登录码|授权码|验证代码|認證碼|驗證碼|"
+    r"認証コード|確認コード|セキュリティコード|인증\s*코드|인증\s*번호|보안\s*코드|"
     r"verification|verify|security\s*code|confirmation\s*code|login\s*code|"
     r"auth(?:entication)?\s*code|one[-\s]?time|passcode|\botp\b|sign[-\s]?in\s*code|access\s*code|temporary\s*code|"
-    r"\bcode\s+is\b|\byour\s+[a-z0-9_-]{2,20}\s+code\b)",
+    r"\bcode\s+is\b|\byour\s+[a-z0-9_-]{2,20}\s+code\b|\bis\s+your\b.{0,30}\bcode\b|"
+    r"mã\s+(?:xác\s*(?:minh|nhận|thực)|bảo\s*mật|đăng\s*nhập)|là\s+mã\b|mã\s+[a-z0-9_-]{2,20}\s+của\s+bạn|"
+    r"\bkode\s+(?:verifikasi|keamanan|masuk|otp)\b|\badalah\s+kode\b|\bkod\s+(?:pengesahan|keselamatan)\b|"
+    r"\bcódigo\s+(?:de\s+(?:verificación|seguridad|acceso|inicio|verificação|segurança)|es\b|é\b)|"
+    r"\bes\s+tu\s+código\b|\bé\s+(?:o\s+)?seu\s+código\b|"
+    r"\bcode\s+de\s+(?:vérification|sécurité|connexion|confirmation)\b|"
+    r"\b(?:bestätigungs|sicherheits|verifizierungs)code\b|"
+    r"\bcodice\s+di\s+(?:verifica|sicurezza|accesso)\b|"
+    r"\b(?:doğrulama|güvenlik|giriş)\s+kodu\b|"
+    r"\bкод\s+(?:подтверждения|безопасности|входа|доступа)\b|"
+    r"รหัสยืนยัน|รหัสความปลอดภัย|คือรหัสของคุณ)",
     re.IGNORECASE,
 )
 
@@ -88,6 +99,14 @@ _CUE_BEFORE_CODE_RE = re.compile(
     r"passcode|\botp\b)"
     r"(?:[\s:：为是\-—]|is|below){0,18}"
     r"([0-9]{3}-[0-9]{3}|[0-9]{4,8}|[A-Z0-9]{6})\b",
+    re.IGNORECASE,
+)
+
+_CUE_AFTER_CODE_RE = re.compile(
+    r"\b([0-9]{3}-[0-9]{3}|[0-9]{4,8})\s+"
+    r"(?:is\s+your\s+(?:[a-z0-9_-]{1,20}\s+){0,3}code|"
+    r"là\s+mã\b|adalah\s+kode\b|es\s+tu\s+código\b|é\s+(?:o\s+)?seu\s+código\b|"
+    r"est\s+votre\s+code\b|ist\s+(?:dein|ihr)\s+code\b|คือรหัส)",
     re.IGNORECASE,
 )
 
@@ -145,6 +164,16 @@ _DETECT_OTP_TARGETS_JS = r"""
   const rawInputs = Array.from(
     document.querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="password"])')
   ).filter(isVisible);
+  const openDialogs = Array.from(document.querySelectorAll('dialog[open], [role="dialog"], [aria-modal="true"]')).filter(isVisible);
+  if (openDialogs.length && rawInputs.length > 1) {
+    const rankOf = (el) => {
+      for (let i = openDialogs.length - 1; i >= 0; i--) {
+        if (openDialogs[i].contains(el)) return i;
+      }
+      return -1;
+    };
+    rawInputs.sort((a, b) => rankOf(b) - rankOf(a));
+  }
 
   const hintOf = (el) => [
     el.getAttribute('autocomplete') || '',
@@ -155,10 +184,11 @@ _DETECT_OTP_TARGETS_JS = r"""
     el.getAttribute('data-testid') || '',
   ].join(' ').toLowerCase();
 
-  const bodyText = ((document.body && document.body.innerText) || '').slice(0, 3500);
+  const dialogText = openDialogs.slice().reverse().map((d) => (d.innerText || '').slice(0, 1500)).join('\n');
+  const bodyText = (dialogText ? dialogText + '\n' : '') + ((document.body && document.body.innerText) || '').slice(0, 3500);
   const emailHint = /(邮箱|邮件|email|inbox|sent\s+(?:a\s+|you\s+a\s+)?code|check\s+your\s+mail|check\s+your\s+email)/i.test(bodyText);
   const smsHint = /(手机|短信|电话|sms|text\s+message|phone\s+number|mobile)/i.test(bodyText);
-  const pageHasOtpCopy = /(验证码|校验码|安全码|确认码|动态码|verification\s*code|security\s*code|confirmation\s*code|enter\s+the\s+(?:\d[-\s]?digit\s+)?code|one[-\s]?time\s*code)/i.test(bodyText);
+  const pageHasOtpCopy = /(验证码|校验码|安全码|确认码|动态码|verification\s*code|security\s*code|confirmation\s*code|enter\s+(?:the\s+)?(?:\d[-\s]?digit\s+)?code|\d[-\s]?digit\s*code|one[-\s]?time\s*code|mã\s*xác|kode\s*verifikasi|código)/i.test(bodyText);
 
   // 1. Check for segmented 4..8 single-digit OTP boxes (e.g. 6 adjacent maxlength=1 boxes)
   const singleCharInputs = rawInputs.filter((el) => {
@@ -214,7 +244,7 @@ _DETECT_OTP_TARGETS_JS = r"""
     const h = hintOf(el);
     if (/search|搜索/.test(h) || (el.getAttribute('role') || '') === 'searchbox') return false;
     const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
-    return ac === 'one-time-code' || /\b(otp|totp|2fa|mfa|two.?factor|verification.?code|verify.?code|auth.?code|security.?code|confirmation.?code|login.?code|passcode)\b|(验证码|校验码|动态码|安全码|确认码)/.test(h);
+    return ac === 'one-time-code' || /\b(otp|totp|2fa|mfa|two.?factor|verification.?code|verify.?code|auth.?code|security.?code|confirmation.?code|login.?code|passcode|\d[-\s]?digit\s*code|enter\s+(?:the\s+)?code|one.?time.?code|pin\s*code)\b|(验证码|校验码|动态码|安全码|确认码|请输入\d位|mã\s*xác|kode\s*verifikasi|código)/.test(h);
   }) || null;
 
   if (!otpEl && pageHasOtpCopy && rawInputs.length >= 1 && rawInputs.length <= 3) {
@@ -230,7 +260,11 @@ _DETECT_OTP_TARGETS_JS = r"""
   if (!otpEl) {
     return { found: false, url: location.href, email_hint: emailHint, sms_hint: smsHint };
   }
-  const ml = (otpEl.maxLength >= 4 && otpEl.maxLength <= 8) ? otpEl.maxLength : 0;
+  let ml = (otpEl.maxLength >= 4 && otpEl.maxLength <= 8) ? otpEl.maxLength : 0;
+  if (!ml) {
+    const dm = hintOf(otpEl).match(/\b([4-8])[-\s]?digit\b/);
+    if (dm) ml = Number(dm[1]) || 0;
+  }
   const val = String(otpEl.value || '').trim();
   return {
     found: true,
@@ -405,6 +439,11 @@ def extract_otp_from_mail_items(
                 continue
             candidates.append((tok, True))
 
+        for m in _CUE_AFTER_CODE_RE.finditer(combined):
+            tok = _normalize_code_token(m.group(1))
+            if 4 <= len(tok) <= 8 and not _looks_like_noise_number(tok):
+                candidates.append((tok, True))
+
         for m in _STANDALONE_DIGITS_RE.finditer(combined):
             tok = _normalize_code_token(m.group(1))
             if not (4 <= len(tok) <= 8) or _looks_like_noise_number(tok):
@@ -432,7 +471,8 @@ def extract_otp_from_mail_items(
                 best = {
                     "code": code,
                     "subject": subj[:140],
-                    "sender": str(item.get("sender") or "")[:80],
+                    "sender": str(item.get("sender") or item.get("from") or "")[:80],
+                    "received_at": str(item.get("received_at") or "")[:40],
                     "matched_domain": matched_domain,
                     "score": score,
                 }
@@ -603,6 +643,97 @@ def _read_otp_once_from_running_email_dir(
     return None
 
 
+def _autofill_via_oauth(
+    profile_id: str,
+    oauth_cfg: dict[str, str],
+    *,
+    target_id: str,
+    target_running: bool,
+    target_dir: str,
+    detected: dict[str, Any],
+    hints: tuple[str, ...],
+    expected_len: int,
+    submit: bool,
+    timeout_sec: float,
+    fill_if_possible: bool,
+    max_age_sec: float | None,
+) -> dict[str, Any]:
+    label = oauth_cfg.get("email") or "OAuth2 邮箱"
+    req_timeout = max(5.0, min(float(timeout_sec or 12.0), 15.0))
+    with email_oauth.profile_lock(profile_id):
+        fresh_cfg = email_oauth.load_profile_oauth(profile_id) or oauth_cfg
+        access_token, rotated_token = email_oauth.exchange_refresh_token(
+            fresh_cfg["client_id"],
+            fresh_cfg["refresh_token"],
+            tenant=fresh_cfg.get("tenant") or "consumers",
+            timeout=req_timeout,
+        )
+        rotated = email_oauth.persist_rotated_token(profile_id, fresh_cfg, rotated_token)
+
+    deadline = time.time() + max(0.0, min(float(timeout_sec if timeout_sec is not None else 12.0), 30.0))
+    cutoff_ts = (time.time() - float(max_age_sec)) if (max_age_sec and max_age_sec > 0) else None
+    found_otp: dict[str, Any] | None = None
+    while True:
+        items = email_oauth.fetch_recent_messages(access_token, top=15, timeout=req_timeout)
+        if cutoff_ts is not None:
+            items = [
+                it for it in items
+                if it.get("received_ts") is None or float(it["received_ts"]) >= cutoff_ts
+            ]
+        found_otp = extract_otp_from_mail_items(items, domain_hints=hints, expected_len=expected_len)
+        if found_otp is not None or time.time() >= deadline:
+            break
+        remaining = deadline - time.time()
+        if remaining <= 0.2:
+            break
+        time.sleep(min(2.5, remaining))
+
+    if found_otp is None:
+        raise LookupError(f"在 OAuth2 邮箱「{label}」收件箱中暂未找到匹配的验证码邮件（请确认邮件已送达）")
+
+    filled = False
+    if fill_if_possible and target_running:
+        if not detected.get("found"):
+            try:
+                detected = detect_target_otp_field(target_dir, target_id=target_id)
+            except Exception:  # noqa: BLE001
+                pass
+        if detected.get("found"):
+            try:
+                filled = fill_otp_into_target(target_dir, detected, found_otp["code"], submit=submit)
+            except Exception:  # noqa: BLE001
+                filled = False
+
+    db.log(
+        "profile.email_otp",
+        profile_id,
+        {
+            "source": "oauth2",
+            "provider": oauth_cfg.get("provider") or email_oauth.PROVIDER_MICROSOFT_GRAPH,
+            "email_address": oauth_cfg.get("email") or "",
+            "filled": filled,
+            "mode": detected.get("mode") if filled else "",
+            "woke_email_window": False,
+            "rotated_token": rotated,
+        },
+    )
+    return {
+        "profile_id": profile_id,
+        "source": "oauth2",
+        "email_profile_id": "",
+        "email_profile_name": label,
+        "email_address": oauth_cfg.get("email") or "",
+        "code": found_otp["code"],
+        "subject": found_otp["subject"],
+        "received_at": found_otp.get("received_at") or "",
+        "matched_domain": found_otp["matched_domain"],
+        "filled": filled,
+        "input_mode": str(detected.get("mode") or "") if filled else "",
+        "woke_email_window": False,
+        "rotated_token": rotated,
+    }
+
+
 def autofill_email_otp_for_profile(
     profile_id: str,
     *,
@@ -610,8 +741,9 @@ def autofill_email_otp_for_profile(
     submit: bool = False,
     timeout_sec: float = 12.0,
     fill_if_possible: bool = True,
+    max_age_sec: float | None = None,
 ) -> dict[str, Any]:
-    """Read the latest verification code from `profile_id`'s bound email window and fill it."""
+    """Read the latest verification code via bound OAuth2 mailbox or email window and fill it."""
     from . import launcher
 
     with db.session() as conn:
@@ -619,11 +751,18 @@ def autofill_email_otp_for_profile(
         if prof is None:
             raise KeyError("窗口不存在")
         email_pid = (prof["email_profile_id"] if "email_profile_id" in prof.keys() else None) or ""
-        if not email_pid:
-            raise ValueError("该窗口尚未绑定接码邮箱窗口，请先在「社媒与账号」或窗口更多菜单中绑定邮箱窗口")
-        email_prof = conn.execute("SELECT * FROM profiles WHERE id=?", (email_pid,)).fetchone()
-        if email_prof is None:
-            raise ValueError("绑定的接码邮箱窗口已被删除，请重新绑定")
+        oauth_enc = (prof["email_oauth_enc"] if "email_oauth_enc" in prof.keys() else "") or ""
+        oauth_addr = (prof["email_otp_address"] if "email_otp_address" in prof.keys() else "") or ""
+        oauth_cfg = email_oauth.decrypt_config(oauth_enc) if oauth_enc else None
+        if oauth_cfg and not oauth_cfg["email"] and oauth_addr:
+            oauth_cfg["email"] = str(oauth_addr).strip()
+        if not oauth_cfg and not email_pid:
+            raise ValueError("该窗口尚未绑定接码邮箱，请先在窗口更多菜单中配置 OAuth2 邮箱直连或绑定邮箱窗口")
+        email_prof = None
+        if not oauth_cfg:
+            email_prof = conn.execute("SELECT * FROM profiles WHERE id=?", (email_pid,)).fetchone()
+            if email_prof is None:
+                raise ValueError("绑定的接码邮箱窗口已被删除，请重新绑定")
         target_sess = conn.execute(
             "SELECT id FROM sessions WHERE profile_id=? AND state IN ('starting','running') LIMIT 1",
             (profile_id,),
@@ -640,6 +779,22 @@ def autofill_email_otp_for_profile(
 
     hints = tuple(detected.get("domain_hints") or domain_hints_for_url("", prof["social_platform"] or ""))
     expected_len = int(detected.get("expected_len") or 0)
+
+    if oauth_cfg is not None:
+        return _autofill_via_oauth(
+            profile_id,
+            oauth_cfg,
+            target_id=target_id,
+            target_running=target_running,
+            target_dir=str(target_dir),
+            detected=detected,
+            hints=hints,
+            expected_len=expected_len,
+            submit=submit,
+            timeout_sec=timeout_sec,
+            fill_if_possible=fill_if_possible,
+            max_age_sec=max_age_sec,
+        )
 
     woke_email = False
     email_dir = config.stored_profile_directory(email_pid, email_prof["user_data_dir"])
@@ -714,6 +869,7 @@ def autofill_email_otp_for_profile(
     )
     return {
         "profile_id": profile_id,
+        "source": "email_window",
         "email_profile_id": email_pid,
         "email_profile_name": email_prof["name"],
         "code": found_otp["code"],

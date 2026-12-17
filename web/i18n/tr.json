@@ -5368,7 +5368,24 @@
     "批量导入本地目录（Chromium / AdsPower / 比特等）": "Batch Import Local Directories (Chromium / AdsPower / BitBrowser, etc.)",
     "按外部编号批量导入密码 CSV": "Batch Import Password CSV by External ID",
     "清空待注入 Cookie": "Clear Pending Cookies",
-    "补写缺失 Cookie": "Backfilled Missing Cookies"
+    "补写缺失 Cookie": "Backfilled Missing Cookies",
+    "OAuth2 直连（免开窗）": "OAuth2 Doğrudan (Penceresiz)",
+    "邮箱浏览器窗口": "E-posta Tarayıcı Penceresi",
+    "绑定接码邮箱": "OTP E-postasını Bağla",
+    "快捷粘贴账号/邮箱串（可选）": "Hesap/e-posta satırını hızlı yapıştır (isteğe bağlı)",
+    "账号|密码|邮箱|邮箱密码|refresh_token|client_id|备用邮箱": "user|password|email|email_password|refresh_token|client_id|recovery_email",
+    "解析填充": "Ayrıştır ve Doldur",
+    "支持 Outlook / Hotmail 微软 OAuth2（Microsoft Graph）直连收码，无需额外打开邮箱浏览器窗口。": "Ayrı bir e-posta penceresi açmadan Microsoft OAuth2 (Microsoft Graph) üzerinden Outlook / Hotmail OTP kodlarını doğrudan okur.",
+    "接码邮箱地址": "OTP E-posta Adresi",
+    "粘贴微软 Refresh Token": "Microsoft Refresh Token yapıştırın",
+    "邮箱密码（可选）": "E-posta Parolası (isteğe bağlı)",
+    "仅本地加密保存": "Yalnızca yerelde şifreli saklanır",
+    "备用邮箱（可选）": "Kurtarma E-postası (isteğe bağlı)",
+    "测试连接": "Bağlantıyı Test Et",
+    "解绑直连": "Doğrudan Bağlantıyı Kaldır",
+    "默认平台": "Varsayılan Platform",
+    "或直接粘贴 Excel / WPS 表格、竖线账号串（|）、BitBrowser / AdsPower JSON 或导出文本（可选）": "Veya Excel / WPS satırlarını, dik çizgi (|) ile ayrılmış hesap satırlarını ya da BitBrowser / AdsPower JSON / metnini yapıştırın (isteğe bağlı)",
+    "支持框选表格粘贴、竖线分隔账号串（如 账号|密码|邮箱|邮箱密码|token|client_id|备用邮箱），或比特浏览器 / AdsPower 导出的 JSON / .txt": "Yapıştırılan tabloları, | ile ayrılmış satırları (örn. user|pass|email|email_pass|token|client_id|recovery) veya BitBrowser / AdsPower JSON / .txt destekler"
   },
   "tpl": [
     [

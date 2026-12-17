@@ -201,6 +201,12 @@ def serialize_profile(
         "email_profile_name": (row["email_profile_name"] if "email_profile_name" in row.keys() else None) or "",
         "email_profile_platform": (row["email_profile_platform"] if "email_profile_platform" in row.keys() else None) or "",
         "email_profile_account": (row["email_profile_account"] if "email_profile_account" in row.keys() else None) or "",
+        "email_otp_address": (row["email_otp_address"] if "email_otp_address" in row.keys() else "") or "",
+        "has_email_oauth": bool(row["email_oauth_enc"]) if "email_oauth_enc" in row.keys() else False,
+        "has_email_otp": bool(
+            (row["email_profile_id"] if "email_profile_id" in row.keys() else None)
+            or (row["email_oauth_enc"] if "email_oauth_enc" in row.keys() else "")
+        ),
         "sms_phone": (row["sms_phone"] if "sms_phone" in row.keys() else None) or "",
         "badge_text": (row["badge_text"] if "badge_text" in row.keys() else None) or "",
         "badge_color": (row["badge_color"] if "badge_color" in row.keys() else None) or "",

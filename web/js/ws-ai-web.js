@@ -193,8 +193,8 @@
 
         const fullProf = (state.profiles || []).find((x) => x.id === w.profile_id);
         const extraBadges = [];
-        if (fullProf?.email_profile_id && typeof formatBoundEmailBadgeLabel === "function") {
-          extraBadges.push(`<span class="ops-badge" title="已绑定接码邮箱窗">${esc(formatBoundEmailBadgeLabel(fullProf))}</span>`);
+        if ((fullProf?.has_email_oauth || fullProf?.email_profile_id) && typeof formatBoundEmailBadgeLabel === "function") {
+          extraBadges.push(`<span class="ops-badge" title="${esc(fullProf.has_email_oauth ? "已绑定 OAuth2 直连接码邮箱" : "已绑定接码邮箱窗")}">${esc(formatBoundEmailBadgeLabel(fullProf))}</span>`);
         }
         if (fullProf?.sms_phone && typeof formatBoundSmsBadgeLabel === "function") {
           extraBadges.push(`<span class="ops-badge" title="${esc(`已绑定手机 ${fullProf.sms_phone}`)}">${esc(formatBoundSmsBadgeLabel(fullProf))}</span>`);

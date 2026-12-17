@@ -71,6 +71,24 @@
     if (prev && mods.some((m) => m.key === prev)) sel.value = prev;
   }
 
+  function _populatePlatformSelect() {
+    const sel = $("tiDefaultPlatform");
+    if (!sel) return;
+    const prev = sel.value;
+    const meta = typeof SOCIAL_META === "object" && SOCIAL_META ? SOCIAL_META : null;
+    const entries = meta
+      ? Object.entries(meta).map(([k, v]) => [k, v?.label || k])
+      : [
+          ["tiktok", "TikTok"], ["instagram", "Instagram"], ["youtube", "YouTube"],
+          ["facebook", "Facebook"], ["x", "X (Twitter)"], ["linkedin", "LinkedIn"],
+          ["reddit", "Reddit"], ["amazon", "Amazon"], ["shopify", "Shopify"],
+          ["outlook", "Outlook"], ["gmail", "Gmail"],
+        ];
+    sel.innerHTML = `<option value="">不指定（按表格列）</option>` +
+      entries.map(([k, label]) => `<option value="${esc(k)}">${esc(label)}</option>`).join("");
+    if (prev && entries.some(([k]) => k === prev)) sel.value = prev;
+  }
+
   function _populateGroupSelect() {
     const sel = $("tiDefaultGroup");
     if (!sel) return;
@@ -141,6 +159,8 @@
     fd.append("reuse_proxy", $("tiReuseProxy")?.checked ? "true" : "false");
     fd.append("sync_vault", $("tiSyncVault")?.checked ? "true" : "false");
     fd.append("randomize_fingerprint", $("tiRandFp")?.checked ? "true" : "false");
+    const plat = $("tiDefaultPlatform")?.value || "";
+    if (plat) fd.append("default_platform", plat);
     const mod = $("tiDefaultModule")?.value || "";
     if (mod) fd.append("default_modules", JSON.stringify([mod]));
     const gid = $("tiDefaultGroup")?.value || "";
@@ -183,6 +203,7 @@
       if (s.proxies_to_create) pills.push(`<span class="ti-pill">新建代理 ${s.proxies_to_create}</span>`);
       if (s.proxies_to_reuse) pills.push(`<span class="ti-pill">复用代理 ${s.proxies_to_reuse}</span>`);
       if (s.cookies_rows) pills.push(`<span class="ti-pill ok">含 Cookie ${s.cookies_rows} 行</span>`);
+      if (s.email_oauth_rows) pills.push(`<span class="ti-pill ok">OAuth2 邮箱 ${s.email_oauth_rows} 行</span>`);
       if (s.groups_to_create) pills.push(`<span class="ti-pill">自动建组 ${s.groups_to_create}</span>`);
       $("tiSummaryBar").innerHTML = pills.join("");
     }
@@ -214,6 +235,76 @@
     const mappedCount = Object.values(mapping).filter((v) => v !== null && v !== undefined).length;
     if ($("tiMapperTitle")) {
       $("tiMapperTitle").textContent = `列映射设置（已自动匹配 ${mappedCount} / ${cols.length} 列）`;
+    }
+    if ($("tiPresetBar")) {
+      const bar = $("tiPresetBar");
+      const presets = [];
+      if (cols.length >= 7) {
+        presets.push({
+          id: "social_oauth_7",
+          label: "7段：社媒 + Outlook OAuth2",
+          map: {
+            account_username: 0, account_password: 1, email_otp_address: 2,
+            email_password: 3, email_oauth_refresh_token: 4, email_oauth_client_id: 5,
+            email_recovery_address: 6,
+          },
+        });
+      }
+      if (cols.length >= 6) {
+        presets.push({
+          id: "social_oauth_6",
+          label: "6段：社媒 + Outlook OAuth2",
+          map: {
+            account_username: 0, account_password: 1, email_otp_address: 2,
+            email_password: 3, email_oauth_refresh_token: 4, email_oauth_client_id: 5,
+          },
+        });
+      }
+      if (cols.length >= 4) {
+        presets.push({
+          id: "mail_oauth_4",
+          label: "4段：Outlook OAuth2",
+          map: {
+            email_otp_address: 0, email_password: 1,
+            email_oauth_refresh_token: 2, email_oauth_client_id: 3,
+          },
+        });
+        presets.push({
+          id: "social_mail_4",
+          label: "4段：账号|密码|邮箱|邮箱密码",
+          map: {
+            account_username: 0, account_password: 1,
+            email_otp_address: 2, email_password: 3,
+          },
+        });
+      }
+      if (presets.length) {
+        bar.hidden = false;
+        bar.innerHTML = `<span class="ti-preset-label">快捷映射：</span>` +
+          presets.map((pr) => `<button type="button" class="ti-preset-btn" data-ti-preset="${esc(pr.id)}">${esc(pr.label)}</button>`).join("") +
+          `<button type="button" class="ti-preset-btn" data-ti-preset="auto">恢复自动识别</button>`;
+        bar.querySelectorAll("[data-ti-preset]").forEach((btn) => {
+          btn.onclick = () => {
+            const pid = btn.dataset.tiPreset;
+            tiState.excluded.clear();
+            if (pid === "auto") {
+              tiState.mapping = null;
+              _runPreview(false);
+              return;
+            }
+            const picked = presets.find((x) => x.id === pid);
+            if (!picked) return;
+            const nextMap = {};
+            fields.forEach((f) => { nextMap[f.key] = null; });
+            Object.assign(nextMap, picked.map);
+            tiState.mapping = nextMap;
+            _runPreview(true);
+          };
+        });
+      } else {
+        bar.hidden = true;
+        bar.innerHTML = "";
+      }
     }
     if ($("tiMapperGrid")) {
       const colOpts = `<option value="">— 不导入 —</option>` + cols.map((c) => {
@@ -272,6 +363,12 @@
         if (r.social_platform) credBadges.push(`<span class="ti-badge neutral">${esc(r.social_platform)}</span>`);
         if (r.has_password) credBadges.push(`<span class="ti-badge neutral">密码 ••••</span>`);
         if (r.has_totp) credBadges.push(`<span class="ti-badge neutral">2FA</span>`);
+        if (r.has_email_oauth) {
+          const tip = r.email_otp_address ? `OAuth2 直连接码 · ${r.email_otp_address}` : "OAuth2 直连接码";
+          credBadges.push(`<span class="ti-badge ok" title="${esc(tip)}">OAuth2 邮箱</span>`);
+        } else if (r.email_otp_address) {
+          credBadges.push(`<span class="ti-badge neutral" title="${esc(r.email_otp_address)}">邮箱</span>`);
+        }
         if (r.cookie_count) credBadges.push(`<span class="ti-badge neutral">Cookie ${r.cookie_count}</span>`);
 
         let proxyHtml = `<span class="muted">直连</span>`;
@@ -395,6 +492,7 @@
       { label: "复用已有代理", val: res.proxies_reused || 0, cls: "" },
       { label: "自动新建分组", val: res.groups_created || 0, cls: "" },
       { label: "同步密码保险箱", val: res.vault_synced || 0, cls: "" },
+      ...(res.email_oauth_bound ? [{ label: "绑定 OAuth2 邮箱", val: res.email_oauth_bound, cls: "ok" }] : []),
       { label: "写入 Cookie 窗口", val: res.cookies_imported || 0, cls: "" },
       ...(res.cookies_backfilled ? [{ label: "补写缺失 Cookie", val: res.cookies_backfilled, cls: "ok" }] : []),
       ...(typeof res.hardware_collision_pairs === "number"
@@ -675,6 +773,8 @@
     if ($("tiReuseProxy")) $("tiReuseProxy").checked = true;
     if ($("tiSyncVault")) $("tiSyncVault").checked = true;
     if ($("tiRandFp")) $("tiRandFp").checked = true;
+    _populatePlatformSelect();
+    if ($("tiDefaultPlatform")) $("tiDefaultPlatform").value = "";
     _populateModuleSelect();
     if ($("tiDefaultModule")) {
       const defMod = typeof defaultNewWindowModule === "function" ? defaultNewWindowModule() : "";

@@ -116,6 +116,8 @@ CREATE TABLE IF NOT EXISTS profiles (
   account_password TEXT NOT NULL DEFAULT '',
   totp_secret      TEXT NOT NULL DEFAULT '',
   email_profile_id TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+  email_otp_address TEXT NOT NULL DEFAULT '',
+  email_oauth_enc  TEXT NOT NULL DEFAULT '',
   sms_phone        TEXT NOT NULL DEFAULT '',
   badge_text       TEXT NOT NULL DEFAULT '',
   badge_color      TEXT NOT NULL DEFAULT '',
@@ -706,7 +708,7 @@ class DatabaseCorruptionError(RuntimeError):
 
 
 _log = logging.getLogger(__name__)
-_MIGRATION_REVISION = "2026-12-16-p0-5-cal-version"
+_MIGRATION_REVISION = "2026-12-17-email-oauth-otp"
 _SCHEMA_SIGNATURE_KEY = "_db_schema_signature"
 
 
@@ -839,7 +841,7 @@ def _inspect_db_state(db_path: Path) -> str:
         for row in conn.execute("SELECT password FROM proxies WHERE password IS NOT NULL AND password != ''"):
             if not is_encrypted(row["password"]):
                 return "needs_migration"
-        for col in ("account_password", "totp_secret"):
+        for col in ("account_password", "totp_secret", "email_oauth_enc"):
             for row in conn.execute(f"SELECT {col} AS val FROM profiles WHERE {col} IS NOT NULL AND {col} != ''"):
                 if not is_encrypted(row["val"]):
                     return "needs_migration"
@@ -1104,7 +1106,7 @@ def init_db() -> None:
                 if not is_encrypted(row["password"]):
                     conn.execute("UPDATE proxies SET password=? WHERE id=?",
                                  (encrypt(row["password"]), row["id"]))
-            for col in ("account_password", "totp_secret"):
+            for col in ("account_password", "totp_secret", "email_oauth_enc"):
                 for row in conn.execute(
                     f"SELECT id, {col} AS val FROM profiles WHERE {col} IS NOT NULL AND {col} != ''"
                 ):
@@ -2139,6 +2141,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
         "external_id": "TEXT NOT NULL DEFAULT ''",
         "sort_order": "INTEGER NOT NULL DEFAULT 0",
         "email_profile_id": "TEXT REFERENCES profiles(id) ON DELETE SET NULL",
+        "email_otp_address": "TEXT NOT NULL DEFAULT ''",
+        "email_oauth_enc": "TEXT NOT NULL DEFAULT ''",
         "sms_phone": "TEXT NOT NULL DEFAULT ''",
         "badge_text": "TEXT NOT NULL DEFAULT ''",
         "badge_color": "TEXT NOT NULL DEFAULT ''",
@@ -2218,6 +2222,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
                   account_password TEXT NOT NULL DEFAULT '',
                   totp_secret      TEXT NOT NULL DEFAULT '',
                   email_profile_id TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+                  email_otp_address TEXT NOT NULL DEFAULT '',
+                  email_oauth_enc  TEXT NOT NULL DEFAULT '',
                   sms_phone        TEXT NOT NULL DEFAULT '',
                   badge_text       TEXT NOT NULL DEFAULT '',
                   badge_color      TEXT NOT NULL DEFAULT '',

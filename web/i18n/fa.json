@@ -5368,7 +5368,24 @@
     "批量导入本地目录（Chromium / AdsPower / 比特等）": "Batch Import Local Directories (Chromium / AdsPower / BitBrowser, etc.)",
     "按外部编号批量导入密码 CSV": "Batch Import Password CSV by External ID",
     "清空待注入 Cookie": "Clear Pending Cookies",
-    "补写缺失 Cookie": "Backfilled Missing Cookies"
+    "补写缺失 Cookie": "Backfilled Missing Cookies",
+    "OAuth2 直连（免开窗）": "اتصال مستقیم OAuth2 (بدون پنجره)",
+    "邮箱浏览器窗口": "پنجره مرورگر ایمیل",
+    "绑定接码邮箱": "اتصال ایمیل دریافت کد OTP",
+    "快捷粘贴账号/邮箱串（可选）": "جای‌گذاری سریع رشته حساب/ایمیل (اختیاری)",
+    "账号|密码|邮箱|邮箱密码|refresh_token|client_id|备用邮箱": "user|password|email|email_password|refresh_token|client_id|recovery_email",
+    "解析填充": "تجزیه و پر کردن",
+    "支持 Outlook / Hotmail 微软 OAuth2（Microsoft Graph）直连收码，无需额外打开邮箱浏览器窗口。": "کدهای OTP را مستقیماً از Outlook / Hotmail از طریق Microsoft OAuth2 (Microsoft Graph) می‌خواند، بدون نیاز به باز کردن پنجره ایمیل جداگانه.",
+    "接码邮箱地址": "نشانی ایمیل OTP",
+    "粘贴微软 Refresh Token": "Microsoft Refresh Token را جای‌گذاری کنید",
+    "邮箱密码（可选）": "رمز عبور ایمیل (اختیاری)",
+    "仅本地加密保存": "فقط به‌صورت رمزنگاری‌شده روی دستگاه ذخیره می‌شود",
+    "备用邮箱（可选）": "ایمیل پشتیبان (اختیاری)",
+    "测试连接": "آزمایش اتصال",
+    "解绑直连": "لغو اتصال مستقیم",
+    "默认平台": "پلتفرم پیش‌فرض",
+    "或直接粘贴 Excel / WPS 表格、竖线账号串（|）、BitBrowser / AdsPower JSON 或导出文本（可选）": "یا ردیف‌های Excel / WPS، خطوط حساب جداشده با |، یا JSON / متن BitBrowser / AdsPower را جای‌گذاری کنید (اختیاری)",
+    "支持框选表格粘贴、竖线分隔账号串（如 账号|密码|邮箱|邮箱密码|token|client_id|备用邮箱），或比特浏览器 / AdsPower 导出的 JSON / .txt": "از جدول‌های جای‌گذاری‌شده، خطوط جداشده با | (مثل user|pass|email|email_pass|token|client_id|recovery)، یا JSON / .txt BitBrowser / AdsPower پشتیبانی می‌کند"
   },
   "tpl": [
     [

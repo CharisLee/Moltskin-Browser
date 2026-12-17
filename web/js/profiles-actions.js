@@ -22,14 +22,17 @@ async function handleProfileAction(e) {
   if (action === "copy-totp") return copyProfileTotp(id);
   if (action === "bound-email-menu") {
     const p = state.profiles.find((x) => x.id === id);
-    if (!p || !p.email_profile_id) return window.openQuickEmailBindModal(id);
-    const ep = state.profiles.find((x) => x.id === p.email_profile_id);
-    const epTitle = ep ? `${ep.name}${ep.account_username ? " · " + ep.account_username : ""}` : (p.email_profile_name || "绑定的邮箱窗口");
+    const hasEmail = Boolean(p && (p.has_email_oauth || p.email_profile_id));
+    if (!hasEmail) return window.openQuickEmailBindModal(id);
+    const ep = p.email_profile_id ? state.profiles.find((x) => x.id === p.email_profile_id) : null;
+    const epTitle = p.has_email_oauth
+      ? `OAuth2 直连邮箱${p.email_otp_address ? " · " + p.email_otp_address : ""}`
+      : (ep ? `${ep.name}${ep.account_username ? " · " + ep.account_username : ""}` : (p.email_profile_name || "绑定的邮箱窗口"));
     openPop(el, `
       <div class="pop-title">${esc(epTitle)}</div>
       <button data-cmd="autofill-email-otp" data-id="${esc(id)}">${icon("at")}读取最新邮件验证码并填入</button>
-      ${ep ? `<button data-cmd="start" data-id="${esc(ep.id)}">${icon("play")}打开该邮箱窗口</button>` : ""}
-      <button data-cmd="quick-bind-email" data-id="${esc(id)}">${icon("edit")}更换 / 解绑接码邮箱窗</button>
+      ${!p.has_email_oauth && ep ? `<button data-cmd="start" data-id="${esc(ep.id)}">${icon("play")}打开该邮箱窗口</button>` : ""}
+      <button data-cmd="quick-bind-email" data-id="${esc(id)}">${icon("edit")}更换 / 解绑接码邮箱</button>
     `);
     return;
   }
@@ -79,8 +82,8 @@ function openRowMenu(anchor, id) {
     <button data-cmd="detail" data-id="${id}">${icon("finger")}查看详情</button>
     ${hasCreds ? `<button data-cmd="autofill" data-id="${id}" ${running ? "" : "disabled"}>${icon("shield")}一键仿真填入账密/2FA</button>` : ""}
     ${p.has_totp ? `<button data-cmd="copy-totp" data-id="${id}">${icon("copy")}复制 2FA 动态码</button>` : ""}
-    ${p.email_profile_id ? `<button data-cmd="autofill-email-otp" data-id="${id}">${icon("at")}读取邮箱验证码并填入</button>` : ""}
-    <button data-cmd="quick-bind-email" data-id="${id}">${icon("at")}${p.email_profile_id ? "更换/解绑接码邮箱窗" : "绑定接码邮箱窗口"}</button>
+    ${(p.has_email_oauth || p.email_profile_id) ? `<button data-cmd="autofill-email-otp" data-id="${id}">${icon("at")}读取邮箱验证码并填入</button>` : ""}
+    <button data-cmd="quick-bind-email" data-id="${id}">${icon("at")}${(p.has_email_oauth || p.email_profile_id) ? "更换/解绑接码邮箱" : "绑定接码邮箱"}</button>
     ${p.sms_phone ? `<button data-cmd="autofill-sms-otp" data-id="${id}">${icon("bolt")}读取短信验证码并填入</button>` : ""}
     <button data-cmd="quick-bind-sms" data-id="${id}">${icon("sliders")}${p.sms_phone ? "更换手机号 / 短信网关" : "绑定手机号 / 短信网关"}</button>
     <button data-cmd="paste-human" data-id="${id}" ${running ? "" : "disabled"}>${icon("bolt")}仿真人工输入文本</button>

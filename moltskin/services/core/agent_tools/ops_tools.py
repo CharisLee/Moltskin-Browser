@@ -158,7 +158,7 @@ def _tool_manage_calendar_post(args: dict[str, Any]) -> dict[str, Any]:
 
 
 def _tool_read_verification_code(args: dict[str, Any]) -> dict[str, Any]:
-    from .. import email_otp, sms_otp
+    from .. import email_oauth, email_otp, sms_otp
 
     pid = str(args.get("profile_id") or "").strip()
     if not pid:
@@ -166,18 +166,27 @@ def _tool_read_verification_code(args: dict[str, Any]) -> dict[str, Any]:
     channel = str(args.get("channel") or "auto").strip().lower()
     auto_fill = bool(args.get("auto_fill", True))
     with db.session() as conn:
-        prof_row = conn.execute("SELECT id, name, email_profile_id, sms_phone FROM profiles WHERE id=?", (pid,)).fetchone()
+        prof_row = conn.execute(
+            "SELECT id, name, email_profile_id, email_oauth_enc, sms_phone FROM profiles WHERE id=?",
+            (pid,),
+        ).fetchone()
     if prof_row is None:
         raise AgentError("目标浏览器窗口不存在")
 
     tried: list[str] = []
-    if channel == "email" or (channel == "auto" and prof_row["email_profile_id"]):
+    has_email = bool(prof_row["email_profile_id"] or prof_row["email_oauth_enc"])
+    if channel == "email" or (channel == "auto" and has_email):
         tried.append("email")
-        res = email_otp.autofill_email_otp_for_profile(pid, wait_sec=8.0, fill_target=auto_fill)
-        if res.get("ok") or channel == "email":
-            code = res.get("code") or ""
-            msg = f"已从绑定邮箱读取验证码：{code}" if code else str(res.get("message") or "未在绑定邮箱中找到最新验证码")
-            return {"result": res, "summary": msg, "preview_image": None, "card": None}
+        try:
+            res = email_otp.autofill_email_otp_for_profile(pid, timeout_sec=8.0, fill_if_possible=auto_fill)
+        except (ValueError, LookupError, email_oauth.EmailOAuthError) as exc:
+            if channel == "email" or not prof_row["sms_phone"]:
+                raise AgentError(str(exc)) from exc
+        else:
+            if res.get("code") or channel == "email":
+                code = res.get("code") or ""
+                msg = f"已从绑定邮箱读取验证码：{code}" if code else str(res.get("message") or "未在绑定邮箱中找到最新验证码")
+                return {"result": res, "summary": msg, "preview_image": None, "card": None}
     if channel == "sms" or (channel == "auto" and prof_row["sms_phone"]):
         tried.append("sms")
         res = sms_otp.autofill_sms_otp_for_profile(pid, wait_sec=8.0, fill_target=auto_fill)

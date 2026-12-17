@@ -752,8 +752,8 @@
         </div>
 
         <div class="ti-paste-box">
-          <label for="tiPasteArea" class="ti-label">或直接粘贴 Excel / WPS 表格、BitBrowser / AdsPower JSON 或 AdsPower 导出文本（可选）</label>
-          <textarea class="input" id="tiPasteArea" rows="4" spellcheck="false" placeholder="在 Excel / WPS 中框选账号、代理与 Cookie 列按 Ctrl+C 复制，或直接粘贴比特浏览器 / AdsPower 导出的 JSON 或 .txt（key=value 与星号分隔）"></textarea>
+          <label for="tiPasteArea" class="ti-label">或直接粘贴 Excel / WPS 表格、竖线账号串（|）、BitBrowser / AdsPower JSON 或导出文本（可选）</label>
+          <textarea class="input" id="tiPasteArea" rows="4" spellcheck="false" placeholder="支持框选表格粘贴、竖线分隔账号串（如 账号|密码|邮箱|邮箱密码|token|client_id|备用邮箱），或比特浏览器 / AdsPower 导出的 JSON / .txt"></textarea>
         </div>
 
         <div class="ti-options-grid">
@@ -761,6 +761,12 @@
           <label class="ti-check"><input type="checkbox" id="tiSyncVault" checked><span>账密与 2FA 同步到密码保险箱</span></label>
           <label class="ti-check"><input type="checkbox" id="tiRandFp" checked><span>每行自动生成独立指纹</span></label>
           <div class="ti-opt-selects">
+            <label class="ti-select-item">
+              <span>默认平台</span>
+              <select class="select" id="tiDefaultPlatform">
+                <option value="">不指定（按表格列）</option>
+              </select>
+            </label>
             <label class="ti-select-item">
               <span>默认所属模块</span>
               <select class="select" id="tiDefaultModule">
@@ -809,6 +815,7 @@
             <strong id="tiMapperTitle">列映射设置</strong>
             <span class="hint">系统已自动识别列名；如果原表表头不同，可在此手动调整对应关系</span>
           </summary>
+          <div class="ti-preset-bar" id="tiPresetBar" hidden></div>
           <div class="ti-mapper-grid" id="tiMapperGrid"></div>
         </details>
 
@@ -1715,26 +1722,71 @@
   </div>
 </dialog>
 
-<!-- 快捷绑定接码邮箱窗口弹窗 -->
+<!-- 快捷绑定接码邮箱弹窗 -->
 <dialog class="mask" id="quickEmailBindMask" aria-labelledby="quickEmailBindTitle">
-  <form class="modal" id="quickEmailBindForm" style="max-width:480px">
+  <form class="modal" id="quickEmailBindForm" style="width:min(540px, 95vw)">
     <div class="head">
-      <span id="quickEmailBindTitle">绑定接码邮箱窗口</span>
+      <span id="quickEmailBindTitle">绑定接码邮箱</span>
       <button type="button" class="x" data-close="quickEmailBindMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
     </div>
     <div class="body single" style="display:flex;flex-direction:column;gap:12px">
       <input type="hidden" id="qebTargetProfileId" value="">
       <div class="muted" id="qebTargetLabel" style="font-size:12.5px"></div>
-      <div class="field">
-        <label for="qebEmailProfile">选择已登录的邮箱浏览器窗口</label>
-        <select class="select" id="qebEmailProfile"></select>
-        <span class="hint">支持 Gmail、Outlook、Proton、Yahoo 及企业邮箱窗口；收到邮件验证码时自动读取并填入当前窗口（休眠中的邮箱窗将静默唤醒读码后恢复休眠）。</span>
+      <div class="qeb-mode-tabs" id="qebModeTabs" role="tablist">
+        <button type="button" class="qeb-mode-btn active" data-qeb-mode="oauth" role="tab" aria-selected="true">OAuth2 直连（免开窗）</button>
+        <button type="button" class="qeb-mode-btn" data-qeb-mode="window" role="tab" aria-selected="false">邮箱浏览器窗口</button>
+      </div>
+      <div id="qebPaneOauth" style="display:flex;flex-direction:column;gap:10px">
+        <div class="field">
+          <label for="qebRawLine">快捷粘贴账号/邮箱串（可选）</label>
+          <div class="field-row" style="gap:6px">
+            <input class="input mono" id="qebRawLine" type="text" dir="ltr" spellcheck="false" autocomplete="off" style="flex:1;font-size:12px" placeholder="账号|密码|邮箱|邮箱密码|refresh_token|client_id|备用邮箱">
+            <button type="button" class="btn small" id="qebParseLineBtn">解析填充</button>
+          </div>
+          <span class="hint">支持 Outlook / Hotmail 微软 OAuth2（Microsoft Graph）直连收码，无需额外打开邮箱浏览器窗口。</span>
+        </div>
+        <div class="qeb-grid">
+          <div class="field">
+            <label for="qebOauthEmail">接码邮箱地址</label>
+            <input class="input mono" id="qebOauthEmail" type="email" dir="ltr" spellcheck="false" autocomplete="off" placeholder="name@hotmail.com">
+          </div>
+          <div class="field">
+            <label for="qebOauthClientId">OAuth2 Client ID</label>
+            <input class="input mono" id="qebOauthClientId" type="text" dir="ltr" spellcheck="false" autocomplete="off" placeholder="UUID">
+          </div>
+        </div>
+        <div class="field">
+          <label for="qebOauthToken">OAuth2 Refresh Token</label>
+          <input class="input mono" id="qebOauthToken" type="password" dir="ltr" spellcheck="false" autocomplete="new-password" placeholder="粘贴微软 Refresh Token">
+        </div>
+        <div class="qeb-grid">
+          <div class="field">
+            <label for="qebOauthPassword">邮箱密码（可选）</label>
+            <input class="input" id="qebOauthPassword" type="password" autocomplete="new-password" placeholder="仅本地加密保存">
+          </div>
+          <div class="field">
+            <label for="qebOauthRecovery">备用邮箱（可选）</label>
+            <input class="input mono" id="qebOauthRecovery" type="email" dir="ltr" spellcheck="false" autocomplete="off" placeholder="backup@example.com">
+          </div>
+        </div>
+        <div class="qeb-status" id="qebOauthStatus" hidden></div>
+      </div>
+      <div id="qebPaneWindow" hidden>
+        <div class="field">
+          <label for="qebEmailProfile">选择已登录的邮箱浏览器窗口</label>
+          <select class="select" id="qebEmailProfile"></select>
+          <span class="hint">支持 Gmail、Outlook、Proton、Yahoo 及企业邮箱窗口；收到邮件验证码时自动读取并填入当前窗口（休眠中的邮箱窗将静默唤醒读码后恢复休眠）。</span>
+        </div>
       </div>
     </div>
     <div class="foot">
-      <button type="button" class="btn" id="qebNewEmailWinBtn" style="margin-right:auto">+ 新建邮箱窗口</button>
+      <button type="button" class="btn" id="qebNewEmailWinBtn" style="margin-right:auto" hidden>+ 新建邮箱窗口</button>
+      <div id="qebOauthFootLeft" style="display:flex;gap:6px;margin-right:auto">
+        <button type="button" class="btn" id="qebTestOauthBtn">测试连接</button>
+        <button type="button" class="btn danger ghost" id="qebClearOauthBtn" hidden>解绑直连</button>
+      </div>
       <button type="button" class="btn" data-close="quickEmailBindMask">取消</button>
-      <button type="submit" class="btn primary">保存绑定</button>
+      <button type="submit" class="btn primary" id="qebSaveBtn">保存绑定</button>
     </div>
   </form>
 </dialog>

@@ -5368,7 +5368,24 @@
     "批量导入本地目录（Chromium / AdsPower / 比特等）": "批次匯入本機目錄（Chromium / AdsPower / 比特等）",
     "按外部编号批量导入密码 CSV": "依外部編號批次匯入密碼 CSV",
     "清空待注入 Cookie": "清空待注入 Cookie",
-    "补写缺失 Cookie": "補寫缺失 Cookie"
+    "补写缺失 Cookie": "補寫缺失 Cookie",
+    "OAuth2 直连（免开窗）": "OAuth2 直連（免開窗）",
+    "邮箱浏览器窗口": "信箱瀏覽器視窗",
+    "绑定接码邮箱": "繫結接碼信箱",
+    "快捷粘贴账号/邮箱串（可选）": "快速貼上帳號/信箱字串（可選）",
+    "账号|密码|邮箱|邮箱密码|refresh_token|client_id|备用邮箱": "帳號|密碼|信箱|信箱密碼|refresh_token|client_id|備用信箱",
+    "解析填充": "解析填入",
+    "支持 Outlook / Hotmail 微软 OAuth2（Microsoft Graph）直连收码，无需额外打开邮箱浏览器窗口。": "支援 Outlook / Hotmail 微軟 OAuth2（Microsoft Graph）直連收碼，無需額外開啟信箱瀏覽器視窗。",
+    "接码邮箱地址": "接碼信箱位址",
+    "粘贴微软 Refresh Token": "貼上微軟 Refresh Token",
+    "邮箱密码（可选）": "信箱密碼（可選）",
+    "仅本地加密保存": "僅本機加密儲存",
+    "备用邮箱（可选）": "備用信箱（可選）",
+    "测试连接": "測試連線",
+    "解绑直连": "解除直連",
+    "默认平台": "預設平台",
+    "或直接粘贴 Excel / WPS 表格、竖线账号串（|）、BitBrowser / AdsPower JSON 或导出文本（可选）": "或直接貼上 Excel / WPS 表格、豎線帳號字串（|）、BitBrowser / AdsPower JSON 或匯出文字（可選）",
+    "支持框选表格粘贴、竖线分隔账号串（如 账号|密码|邮箱|邮箱密码|token|client_id|备用邮箱），或比特浏览器 / AdsPower 导出的 JSON / .txt": "支援框選表格貼上、豎線分隔帳號字串（如 帳號|密碼|信箱|信箱密碼|token|client_id|備用信箱），或比特瀏覽器 / AdsPower 匯出的 JSON / .txt"
   },
   "tpl": [
     [

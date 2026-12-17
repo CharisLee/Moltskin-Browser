@@ -174,7 +174,7 @@ def autofill_profile_login(profile_id: str, payload: dict[str, Any] | None = Non
 
 @router.post("/api/v1/profiles/{profile_id}/autofill-email-otp")
 def autofill_profile_email_otp(profile_id: str, payload: dict[str, Any] | None = None):
-    from ..core import email_otp
+    from ..core import email_oauth, email_otp
 
     get_profile_row(profile_id)
     body = payload or {}
@@ -185,6 +185,7 @@ def autofill_profile_email_otp(profile_id: str, payload: dict[str, Any] | None =
             submit=bool(body.get("submit", False)),
             timeout_sec=float(body.get("timeout_sec") or 12.0),
             fill_if_possible=bool(body.get("fill", True)),
+            max_age_sec=float(body["max_age_sec"]) if body.get("max_age_sec") else None,
         )
     except KeyError as exc:
         raise HTTPException(404, detail={"code": "PROFILE_NOT_FOUND", "message": str(exc)}) from exc
@@ -192,9 +193,107 @@ def autofill_profile_email_otp(profile_id: str, payload: dict[str, Any] | None =
         raise HTTPException(422, detail={"code": "EMAIL_NOT_BOUND", "message": str(exc)}) from exc
     except LookupError as exc:
         raise HTTPException(404, detail={"code": "EMAIL_OTP_NOT_FOUND", "message": str(exc)}) from exc
+    except email_oauth.EmailOAuthError as exc:
+        raise HTTPException(502, detail={"code": "EMAIL_OAUTH_ERROR", "message": str(exc)}) from exc
     except cdp.CDPError as exc:
         _raise_cdp_error(exc)
     return {"data": res}
+
+
+@router.get("/api/v1/profiles/{profile_id}/email-oauth")
+def get_profile_email_oauth(profile_id: str):
+    from ..core import email_oauth
+
+    get_profile_row(profile_id)
+    cfg = email_oauth.load_profile_oauth(profile_id)
+    return {"data": email_oauth.mask_config(cfg)}
+
+
+@router.put("/api/v1/profiles/{profile_id}/email-oauth")
+def save_profile_email_oauth(profile_id: str, payload: dict[str, Any]):
+    from ..core import email_oauth
+
+    get_profile_row(profile_id)
+    if not isinstance(payload, dict):
+        raise HTTPException(422, detail={"code": "INVALID_BODY", "message": "请求体必须为 JSON 对象"})
+    existing = email_oauth.load_profile_oauth(profile_id)
+    try:
+        cfg = email_oauth.normalize_config(payload, existing=existing)
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_EMAIL_OAUTH", "message": str(exc)}) from exc
+    email_oauth.save_profile_oauth(profile_id, cfg)
+    db.log(
+        "profile.email_oauth.save",
+        profile_id,
+        {
+            "provider": cfg["provider"],
+            "tenant": cfg["tenant"],
+            "email": cfg["email"],
+            "has_email_password": bool(cfg["email_password"]),
+            "has_recovery_email": bool(cfg["recovery_email"]),
+        },
+    )
+    return {"data": profile_helpers.serialize_profile(get_profile_row(profile_id))}
+
+
+@router.delete("/api/v1/profiles/{profile_id}/email-oauth")
+def delete_profile_email_oauth(profile_id: str):
+    from ..core import email_oauth
+
+    get_profile_row(profile_id)
+    email_oauth.clear_profile_oauth(profile_id)
+    db.log("profile.email_oauth.clear", profile_id, {})
+    return {"data": profile_helpers.serialize_profile(get_profile_row(profile_id))}
+
+
+@router.post("/api/v1/profiles/{profile_id}/email-oauth/test")
+def test_profile_email_oauth(profile_id: str, payload: dict[str, Any] | None = None):
+    from ..core import email_oauth
+
+    get_profile_row(profile_id)
+    body = payload if isinstance(payload, dict) else {}
+    saved_cfg = email_oauth.load_profile_oauth(profile_id)
+    has_override = any(
+        str(body.get(k) or "").strip()
+        for k in ("raw_line", "refresh_token", "client_id", "email", "tenant", "provider")
+    )
+    try:
+        if has_override:
+            cfg = email_oauth.normalize_config(body, existing=saved_cfg)
+        elif saved_cfg:
+            cfg = saved_cfg
+        else:
+            raise ValueError("该窗口尚未绑定 OAuth2 邮箱，请先填写或粘贴凭证")
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_EMAIL_OAUTH", "message": str(exc)}) from exc
+
+    try:
+        access_token, rotated_token = email_oauth.exchange_refresh_token(
+            cfg["client_id"],
+            cfg["refresh_token"],
+            tenant=cfg.get("tenant") or "consumers",
+            timeout=10.0,
+        )
+        msgs = email_oauth.fetch_recent_messages(access_token, top=3, timeout=10.0)
+    except email_oauth.EmailOAuthError as exc:
+        raise HTTPException(502, detail={"code": "EMAIL_OAUTH_ERROR", "message": str(exc)}) from exc
+
+    rotated = False
+    if saved_cfg and not has_override and rotated_token:
+        rotated = email_oauth.persist_rotated_token(profile_id, saved_cfg, rotated_token)
+    latest = msgs[0] if msgs else {}
+    return {
+        "data": {
+            "ok": True,
+            "provider": cfg["provider"],
+            "tenant": cfg["tenant"],
+            "email": cfg.get("email") or "",
+            "checked_messages": len(msgs),
+            "latest_subject": str(latest.get("subject") or "")[:120],
+            "latest_received_at": str(latest.get("received_at") or ""),
+            "rotated_token": rotated,
+        }
+    }
 
 
 @router.post("/api/v1/profiles/{profile_id}/autofill-sms-otp")

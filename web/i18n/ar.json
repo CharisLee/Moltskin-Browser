@@ -5368,7 +5368,24 @@
     "批量导入本地目录（Chromium / AdsPower / 比特等）": "Batch Import Local Directories (Chromium / AdsPower / BitBrowser, etc.)",
     "按外部编号批量导入密码 CSV": "Batch Import Password CSV by External ID",
     "清空待注入 Cookie": "Clear Pending Cookies",
-    "补写缺失 Cookie": "Backfilled Missing Cookies"
+    "补写缺失 Cookie": "Backfilled Missing Cookies",
+    "OAuth2 直连（免开窗）": "اتصال OAuth2 مباشر (بدون نافذة)",
+    "邮箱浏览器窗口": "نافذة متصفح البريد",
+    "绑定接码邮箱": "ربط بريد رمز التحقق OTP",
+    "快捷粘贴账号/邮箱串（可选）": "لصق سريع لسطر الحساب/البريد (اختياري)",
+    "账号|密码|邮箱|邮箱密码|refresh_token|client_id|备用邮箱": "user|password|email|email_password|refresh_token|client_id|recovery_email",
+    "解析填充": "تحليل وتعبئة",
+    "支持 Outlook / Hotmail 微软 OAuth2（Microsoft Graph）直连收码，无需额外打开邮箱浏览器窗口。": "يقرأ رموز OTP مباشرةً من Outlook / Hotmail عبر Microsoft OAuth2 (Microsoft Graph) دون فتح نافذة بريد منفصلة.",
+    "接码邮箱地址": "عنوان بريد OTP",
+    "粘贴微软 Refresh Token": "الصق Microsoft Refresh Token",
+    "邮箱密码（可选）": "كلمة مرور البريد (اختياري)",
+    "仅本地加密保存": "يُحفظ مشفرًا محليًا فقط",
+    "备用邮箱（可选）": "البريد الاحتياطي (اختياري)",
+    "测试连接": "اختبار الاتصال",
+    "解绑直连": "إلغاء الربط المباشر",
+    "默认平台": "المنصة الافتراضية",
+    "或直接粘贴 Excel / WPS 表格、竖线账号串（|）、BitBrowser / AdsPower JSON 或导出文本（可选）": "أو الصق صفوف Excel / WPS، أو أسطر الحسابات المفصولة بـ (|)، أو JSON / نص BitBrowser / AdsPower (اختياري)",
+    "支持框选表格粘贴、竖线分隔账号串（如 账号|密码|邮箱|邮箱密码|token|client_id|备用邮箱），或比特浏览器 / AdsPower 导出的 JSON / .txt": "يدعم الجداول الملصقة، والأسطر المفصولة بـ | (مثل user|pass|email|email_pass|token|client_id|recovery)، أو JSON / .txt من BitBrowser / AdsPower"
   },
   "tpl": [
     [
