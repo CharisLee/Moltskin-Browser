@@ -7,7 +7,6 @@
 ### 面向多账号与 AI Agent 的开源指纹浏览器
 
 <p>
-  <a href="https://pypi.org/project/moltskin/"><img src="https://img.shields.io/pypi/v/moltskin?style=flat-square&color=16a34a&label=PyPI" alt="PyPI moltskin"></a>
   <a href="https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.14"><img src="https://img.shields.io/badge/版本-v1.0.14-2563eb?style=flat-square" alt="v1.0.14"></a>
   <img src="https://img.shields.io/badge/内核-Chromium_159.0.8154.59_(10_Orthogonal_C%2B%2B_Patches)-0f172a?style=flat-square" alt="Chromium 159.0.8154.59">
   <img src="https://img.shields.io/badge/运行平台-macOS_arm64_%7C_Windows_x64_%7C_Linux_x86__64-475569?style=flat-square" alt="运行平台">
@@ -19,10 +18,10 @@
 </p>
 
 <p>
-  <a href="#为什么选择-moltskinv1013-核心能力一览">核心亮点</a> ·
+  <a href="#为什么选择-moltskinv1014-核心能力一览">核心亮点</a> ·
   <a href="#与闭源指纹浏览器及原生自动化的差异">横向对比</a> ·
-  <a href="#ai-agent-与开发者接入mcp-与-cdp">MCP / CDP（<code>pip install</code>）</a> ·
-  <a href="#下载中心v1013">桌面端下载</a> ·
+  <a href="#下载中心v1014">桌面端下载</a> ·
+  <a href="#ai-agent-与开发者接入mcp-与-cdp">MCP / CDP（源码安装）</a> ·
   <a href="#离线测试与可复核原生验收">1 分钟自验脚本</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="../BENCHMARKS.md">实测跑分</a> ·
@@ -47,12 +46,19 @@
 
 | 核心维度 | 开箱即得的能力 |
 | :--- | :--- |
-| **真 C++ Chromium `159` 内核（`38/38`）** | 10 组正交 C++ 子系统补丁（`0001`–`0010`，`101` 个上游文件，`+5,887/-79` 行 diff）——BrowserScan `100%`、CreepJS `0% Headless / 0% Stealth`、`rebrowser-bot-detector 16/16` 与 `20/20` 多表面一致性验证。 |
+| **真 C++ Chromium `159` 内核（`38/38`）** | 10 组正交 C++ 子系统补丁（`0001`–`0010`，`103` 个上游文件，`+5,976/-80` 行 diff）——BrowserScan `100%`、CreepJS `0% Headless / 0% Stealth`、`rebrowser-bot-detector 16/16` 与 `20/20` 多表面一致性验证。 |
 | **300+ 系统出厂字体 + 每窗独立差异化** | 彻底告别“极简 50 字体异常”与“用户私装字体泄漏”两端困境（`macOS 300+129`、`Windows 92+210`、`Linux 34+21`）——BrowserScan 实测 `313–331` 个真实系统字体，且每个窗口字体哈希互不雷同。 |
 | **11,474 套双系统硬件池（无放回零撞车）** | `5,964` 套 macOS Apple Silicon（`M1`–`M5 Max`、15 个系统版本、17 档屏幕）+ `5,510` 套 Windows x64（`14` 款 Intel/NVIDIA/AMD 显卡、5 档 Chrome Client Hints 版本），按真实市占权重**无放回抽取**（实测 567 macOS 与 1,000 Windows 环境均 `0` 撞车）。 |
 | **全局随机硬件模板 + 2,000 行幂等迁移** | 一次配好“整套真机随机硬件 + 固定防关联配方”，单窗新建、批量创建与表格导入（Excel / CSV / JSON / AdsPower / BitBrowser）三路统一生效，并支持 `external_id` 幂等续传与逐行独立事务。 |
 | **快慢双模 AI 操控（`auto` · `fast` / `human`）** | 普通表单与文档自动 `fast` 极速（`119–152 ms`），社媒与高风控页自动切 `human` 费茨/贝塞尔生物特征轨迹；内置零 `Runtime.enable` MCP（`63` 工具）、`moltskin-browser` CLI，及 3 行直连 Playwright / `browser-use` / Stagehand。 |
 | **本地优先安全与瞬时原生体验** | macOS Keychain / Windows DPAPI 主密钥采用 **Fail-Closed** 策略（绝不静默降级明文文件）；直连 IP 探测竞速与缓存非阻塞启动（`122–249 ms`，支持设置页一键关闭）；macOS 关闭最后窗口原生秒退（`105–206 ms`）。 |
+
+### `v1.0.14` 更新亮点
+
+- **竖线分隔批量导入与微软 OAuth2 邮箱接码**：支持无引号 `|` 竖线批量导入（`QUOTE_NONE`）及 4–8 列 OAuth2 账号包自动映射；新增单窗口加密 OAuth2 邮箱存储（`email_otp_address` / `email_oauth_enc`）、微软 Graph `Mail.Read` 直连接码（含刷新锁与令牌轮换持久化）及 20 语言 UI。
+- **CDP 快照提速与弹窗优先**：引入隔离世界受限 `snap-ref` DOM 引用（零主世界污染）、默认 `viewport` 视口快照、2-rAF 稳定等待、多匹配定位优先顶层可见弹窗控件，以及 `run_browser_steps` 单窗口 `persist_refs`。
+- **回收站、保险箱与外部编号修复（`#48–#50`）**：`recycle.restore()` 补齐 `_directory_id` 校验（`409 PROFILE_CHANGED`）、运行进程归属校验（`409 PROFILE_RUNNING`）与占位保护（并在 `backup.restore()` 回滚块同步刷新）；保险箱编辑弹窗支持按需查看密码（`POST /api/v1/vault/{id}/reveal`）、关闭清理明文与按修改提交；`external_id` 支持编辑、详情展示与导出（`409 EXTERNAL_ID_CONFLICT`）。
+- **指纹预设与 UA-CH 加固（`#47`）**：Python 侧 Win11 宿主机（`build >= 22000`）预设排除 `windows:10.*` 与省略冗余 `--user-agent=`（恢复高熵 `fullVersionList` / `platformVersion`）**已在 `v1.0.14` 生效**；源码中已更新的 `0001` / `0003` / `0004` / `0008` C++ 补丁（Canvas 矩形路径、`OfflineAudioContext`、`1/64 px` inline/text ClientRects 与 UA-CH）将随下一次 macOS / Windows 内核重编发布。
 
 ### 与闭源指纹浏览器及原生自动化的差异
 
@@ -69,18 +75,25 @@
 
 ## AI Agent 与开发者接入（MCP 与 CDP）
 
-除了下方桌面客户端外，开发者也可以直接从 [PyPI](https://pypi.org/project/moltskin/) 安装，把 Moltskin 当作**带环境隔离的隐身 Chromium 底座**接入 Coding Agent 或自动化脚本（首次运行自动拉取并做 SHA-256 校验，CDP 模式无需桌面端或后台服务）：
+> **`v1.0.14` 推荐安装方式**：优先下载[下方桌面客户端安装包](#下载中心v1014)，或按[方式四从源码安装](#方式四从源码运行macos--windows--linux)。*（独立 PyPI 包目前暂停在 `1.0.4`。）*
+
+开发者也可以从本地源码安装，把 Moltskin 当作**带环境隔离的隐身 Chromium 底座**接入 Coding Agent 或自动化脚本（首次运行自动拉取并做 SHA-256 校验，CDP 模式无需桌面端或后台服务）：
 
 - **快慢双模自适应 AI 操控（`--mode auto` · `fast` / `human`）**：内置右侧 AI 与外部 Agent（`moltskin-browser` CLI / MCP / SDK）共用同一套底层引擎——常规网页、文档与表单自动走 **`fast` 极速模式**（25 轮实测中位数：无头表单 `119 ms` / 可视窗口 `152 ms`，含 `140 ms` 异步等待全程 `284 ms` / `328 ms` vs `ego-browser 0.6.4.33` `~455 ms`；4 窗口并发快照 `12 ms`），遇到社媒与高风控电商/支付/登录页自动切换 **`human` 生物特征轨迹与拟人击键**；随时可用 `--fast` / `--human` 显式覆盖。详见[可复现表单对比实测](#外部-ai-agent-操控对比实测moltskin-browser-vs-ego-lite可一键复现)。
+- **从源码安装（同时注册 `moltskin`、`moltskin-browser` 与 `moltskin-mcp` 命令）**：
+  ```bash
+  git clone https://github.com/yushui2022/Moltskin-Browser.git
+  cd Moltskin-Browser
+  uv venv .venv --python 3.12
+  uv pip install --python .venv/bin/python -r requirements.txt
+  uv pip install --python .venv/bin/python -e . --no-deps
+  ```
 - **给 Claude Code / Codex / Cursor 接入隐身 MCP 浏览器** *(独立 Cookie、专属代理与零 `Runtime.enable` 隔离世界操控)*：
   ```bash
-  claude mcp add moltskin -- uvx --from moltskin moltskin-mcp
-  # Codex (~/.codex/config.toml) 与 Cursor (mcp.json) 同样直接填写 `uvx --from moltskin moltskin-mcp`
+  claude mcp add moltskin -- "$(pwd)/.venv/bin/moltskin-mcp"
+  # Codex (~/.codex/config.toml) 与 Cursor (mcp.json) 同样填写 `/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp`
   ```
 - **3 行 CDP 直连 Playwright / `browser-use` / Stagehand** *(免桌面、免 daemon)*：
-  ```bash
-  pip install moltskin
-  ```
   ```python
   from moltskin import launch_browser
 
@@ -304,11 +317,11 @@ Moltskin 同时支持**外部 AI Coding Agent 直接驱动隔离浏览器**，�
 
 ### 2. MCP 服务（`moltskin-mcp`）
 
-通过标准 MCP 协议将 **Google Antigravity、Claude Code、OpenAI Codex（GPT）、Cursor、Claude Desktop** 一行接入已发布的 PyPI 包（`uvx --from moltskin moltskin-mcp`）或本地 [`mcp_server.py`](../../moltskin/services/core/mcp_server.py)：
+通过标准 MCP 协议将 **Google Antigravity、Claude Code、OpenAI Codex（GPT）、Cursor、Claude Desktop** 接入本地源码安装的 `.venv/bin/moltskin-mcp`（执行 `uv pip install -e . --no-deps` 后生成）或本地 [`mcp_server.py`](../../moltskin/services/core/mcp_server.py)：
 
 ```bash
 # Claude Code 一行接入（自动读取本地运行端口与 api.token）
-claude mcp add moltskin -- uvx --from moltskin moltskin-mcp
+claude mcp add moltskin -- /path/to/Moltskin-Browser/.venv/bin/moltskin-mcp
 ```
 
 <details>
@@ -317,8 +330,7 @@ claude mcp add moltskin -- uvx --from moltskin moltskin-mcp
 #### OpenAI Codex CLI（`~/.codex/config.toml`）
 ```toml
 [mcp_servers.moltskin]
-command = "uvx"
-args = ["--from", "moltskin", "moltskin-mcp"]
+command = "/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp"
 ```
 
 #### Cursor / Claude Desktop（`mcp.json`）
@@ -326,8 +338,7 @@ args = ["--from", "moltskin", "moltskin-mcp"]
 {
   "mcpServers": {
     "moltskin": {
-      "command": "uvx",
-      "args": ["--from", "moltskin", "moltskin-mcp"]
+      "command": "/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp"
     }
   }
 }
@@ -420,6 +431,8 @@ cd Moltskin-Browser
 
 uv venv .venv --python 3.12
 uv pip install --python .venv/bin/python -r requirements.txt
+# 可选：注册 `moltskin`、`moltskin-browser` 与 `moltskin-mcp` CLI 命令：
+uv pip install --python .venv/bin/python -e . --no-deps
 
 # 指向你编译好的 Moltskin Chromium（编译指南见 chromium/README.md）：
 export MOLTSKIN_CHROMIUM_BINARY="/path/to/Moltskin Browser.app"
@@ -520,9 +533,9 @@ uv run python chromium/run_native_acceptance.py \
 ```text
 Moltskin/
 ├── chromium/                 # Chromium 159.0.8154.59 构建、上游 Rebase、SLA 与原生验收脚本
-│   └── patches/              # 0001..0010 共 10 组正交 C++ 子系统补丁（101 个 Chromium 文件，+5,887/-79 行 diff）
+│   └── patches/              # 0001..0010 共 10 组正交 C++ 子系统补丁（103 个 Chromium 文件，+5,976/-80 行 diff）
 ├── moltskin/
-│   ├── _chromium/            # 打包随 PyPI 分发的命名空间化内核目录与校验工具
+│   ├── _chromium/            # 打包随 Python 安装包分发的命名空间化内核目录与校验工具
 │   ├── _platforms/           # 跨平台进程、窗口与目录锁适配层（macOS / Windows / Linux）
 │   ├── services/core/        # FastAPI 核心服务、ProxyBridge、Fernet/系统密钥库、Sans-I/O cdp_ops、Python CDP 与 MCP（63 工具）
 │   ├── services/routers/     # 26 个模块化业务域 FastAPI APIRouter

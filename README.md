@@ -7,7 +7,6 @@
 ### Open-Source Anti-Detect Fingerprint Browser for Multi-Account & AI Agents
 
 <p>
-  <a href="https://pypi.org/project/moltskin/"><img src="https://img.shields.io/pypi/v/moltskin?style=flat-square&color=16a34a&label=PyPI" alt="PyPI moltskin"></a>
   <a href="https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.14"><img src="https://img.shields.io/badge/Release-v1.0.14-2563eb?style=flat-square" alt="Release v1.0.14"></a>
   <img src="https://img.shields.io/badge/Chromium-159.0.8154.59_(10_Orthogonal_C%2B%2B_Patches)-0f172a?style=flat-square" alt="Chromium 159.0.8154.59">
   <img src="https://img.shields.io/badge/OS-macOS_arm64_%7C_Windows_x64_%7C_Linux_x86__64-475569?style=flat-square" alt="OS">
@@ -19,10 +18,10 @@
 </p>
 
 <p>
-  <a href="#why-moltskin--v1013-highlights">Highlights</a> ·
+  <a href="#why-moltskin--v1014-highlights">Highlights</a> ·
   <a href="#how-moltskin-compares">Comparison</a> ·
-  <a href="#mcp--cdp-for-ai-agents--developers-pip-install-moltskin">MCP / CDP (<code>pip install</code>)</a> ·
-  <a href="#downloads-v1013">Desktop Downloads</a> ·
+  <a href="#downloads-v1014">Desktop Downloads</a> ·
+  <a href="#mcp--cdp-for-ai-agents--developers">MCP / CDP (Source)</a> ·
   <a href="#verification--reproducible-acceptance">Self-Verify (1 min)</a> ·
   <a href="#quick-start">Quick Start</a> ·
   <a href="docs/BENCHMARKS.md">Benchmarks</a> ·
@@ -47,12 +46,19 @@
 
 | Pillar | What Ships Out of the Box |
 | :--- | :--- |
-| **Patched Chromium `159` Kernel (`38/38`)** | 10 orthogonal C++ patches (`0001`–`0010`, `101` upstream files, `+5,887/-79` diff lines) — BrowserScan `100%`, CreepJS `0% Headless / 0% Stealth`, `rebrowser-bot-detector 16/16`, and `20/20` multi-surface parity. |
+| **Patched Chromium `159` Kernel (`38/38`)** | 10 orthogonal C++ patches (`0001`–`0010`, `103` upstream files, `+5,976/-80` diff lines) — BrowserScan `100%`, CreepJS `0% Headless / 0% Stealth`, `rebrowser-bot-detector 16/16`, and `20/20` multi-surface parity. |
 | **300+ OS Factory Fonts + Per-Window Variation** | Blocks host user-font leaks *without* collapsing into suspicious ~50-font minimal buckets (`macOS 300+129`, `Windows 92+210`, `Linux 34+21`) — real-world BrowserScan reports `313–331` authentic macOS fonts with unique per-profile hashes. |
 | **11,474 Coherent Hardware Pool (`0` Collisions)** | `5,964` macOS Apple Silicon (`M1`–`M5 Max`, 15 OS builds, 17 displays) + `5,510` Windows x64 (`14` Intel/NVIDIA/AMD GPUs, 5 Chrome Client Hint versions) using market-share weights & **sampling without replacement** (`0` collisions across 567 macOS & 1,000 Windows profiles). |
 | **Global Template + 2,000-Row Safe Migration** | Configure coherent random hardware + fixed anti-detect recipe once across Single Create, Batch Create, and Table Import (Excel / CSV / JSON / AdsPower / BitBrowser) with `external_id` idempotent retries and per-row transactions. |
 | **Dual-Mode AI Control (`auto` · `fast` / `human`)** | `119–152 ms` fast form pipeline on normal pages, automatic Fitts/Bézier biometric telemetry on social & high-risk sites; native zero-`Runtime.enable` MCP (`63` tools), `moltskin-browser` CLI, and 3-line CDP drop-in for Playwright / `browser-use` / Stagehand. |
 | **Local-First Security & Instant Native UX** | Fail-closed macOS Keychain / Windows DPAPI master keys (never silently downgrades to plaintext), `122–249 ms` non-blocking direct-IP startup (`direct_ip_probe_enabled` toggle), and native macOS instant quit on last window close (`105–206 ms`). |
+
+### What's New in `v1.0.14`
+
+- **Pipe-Delimited Import & Microsoft OAuth2 OTP**: Quote-free `|` batch import (`QUOTE_NONE`) for 4–8 column account bundles, per-profile encrypted OAuth2 email storage (`email_otp_address` / `email_oauth_enc`), direct Microsoft Graph `Mail.Read` verification-code lookup (with refresh lock and token-rotation persistence), and 20-language UI.
+- **CDP Snapshot Speedups & Dialog Priority**: Isolated-world `snap-ref` DOM references (zero main-world pollution), viewport-scoped default snapshots, 2-rAF settle waits, top-layer visible dialog prioritization for multi-match selectors, and per-profile `persist_refs` in `run_browser_steps`.
+- **Recycle Bin, Vault & `external_id` Fixes (`#48–#50`)**: `recycle.restore()` verifies `_directory_id` (`409 PROFILE_CHANGED`), running-process ownership (`409 PROFILE_RUNNING`), and profile reservation (synced inside `backup.restore()` rollback); the Vault edit modal adds lazy on-demand password reveal (`POST /api/v1/vault/{id}/reveal`) with plaintext cleanup and dirty-tracked saves; `external_id` is now editable, visible in profile details, and exported (`409 EXTERNAL_ID_CONFLICT`).
+- **Fingerprint & UA-CH Guards (`#47`)**: Python-side Win11 preset filtering (excludes `windows:10.*` on `build >= 22000`) and redundant `--user-agent=` omission (preserving high-entropy `fullVersionList` / `platformVersion`) are **live in `v1.0.14`**; updated C++ patches (`0001` / `0003` / `0004` / `0008` for Canvas rect paths, `OfflineAudioContext`, `1/64 px` inline/text ClientRects, and UA-CH) are merged in source and will ship in the next macOS / Windows kernel rebuild.
 
 ### How Moltskin Compares
 
@@ -67,27 +73,34 @@
 
 > **Project Stage, Intended Use & Built-In Safeguards (`Beta`)**: Moltskin is designed for **authorized multi-region brand/store management, agency client workspace isolation, localization QA, privacy isolation, and sandboxed AI agent workflows**. It ships with **default human-approval gates** before publish/submit actions, **zero built-in CAPTCHA solving or bypasses**, **optional** local credential storage (you can keep using 1Password / hardware keys), and **zero cloud telemetry**. Users are responsible for complying with local laws and target platform Terms of Service. Moltskin has not yet undergone an independent third-party security audit; see [chromium/fingerprint-coverage.md](chromium/fingerprint-coverage.md), [chromium/UPSTREAM_SLA.md](chromium/UPSTREAM_SLA.md), and [SECURITY.md](SECURITY.md).
 
-## MCP & CDP for AI Agents & Developers (`pip install moltskin`)
+## MCP & CDP for AI Agents & Developers
 
-Use Moltskin directly as a **profile-isolated stealth Chromium backend** for coding agents and browser automation — install from [PyPI](https://pypi.org/project/moltskin/) (first run auto-downloads & SHA-256 verifies the prebuilt Chromium `159` kernel; no desktop UI required for CDP):
+> **Recommended install for `v1.0.14`**: Use the [Desktop App installers below](#downloads-v1014) or [install from source](#option-4-run-from-source-macos--windows--linux). *(The standalone PyPI package is currently paused at `1.0.4`.)*
+
+Use Moltskin directly as a **profile-isolated stealth Chromium backend** for coding agents and browser automation from a local source checkout (first run auto-downloads & SHA-256 verifies the prebuilt Chromium `159` kernel; no desktop UI required for CDP):
 
 - **Auto Dual-Mode Agent Control (`--mode auto` · `fast` / `human`)**: Shared across both the built-in Side Agent and external Agents (`moltskin-browser` CLI / MCP / SDK) — runs normal tasks & forms in **`fast` mode** (`119 ms` headless / `152 ms` headed 25-round form median; `284 ms` / `328 ms` with `140 ms` async wait vs `~455 ms` on `ego-browser 0.6.4.33`; 4-window parallel snapshot `12 ms`) while automatically engaging **`human` biometric trajectories & keystroke cadence** on social media and high-risk commerce/payment/login pages. See the [reproducible benchmark](#reproducible-external-ai-agent-control-benchmark-moltskin-browser-vs-ego-lite).
+- **Install from Source (registers `moltskin`, `moltskin-browser` & `moltskin-mcp`)**:
+  ```bash
+  git clone https://github.com/yushui2022/Moltskin-Browser.git
+  cd Moltskin-Browser
+  uv venv .venv --python 3.12
+  uv pip install --python .venv/bin/python -r requirements.txt
+  uv pip install --python .venv/bin/python -e . --no-deps
+  ```
 - **Claude Code / Codex / Cursor via MCP** *(isolated cookies, per-profile proxy & zero-`Runtime.enable` page control)*:
   ```bash
-  claude mcp add moltskin -- uvx --from moltskin moltskin-mcp
-  # Or point Codex (~/.codex/config.toml) / Cursor (mcp.json) at `uvx --from moltskin moltskin-mcp`
+  claude mcp add moltskin -- "$(pwd)/.venv/bin/moltskin-mcp"
+  # Or point Codex (~/.codex/config.toml) / Cursor (mcp.json) at `/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp`
   ```
 - **Playwright / `browser-use` / Stagehand via CDP** *(3 lines, zero daemon required)*:
-  ```bash
-  pip install moltskin
-  ```
   ```python
   from moltskin import launch_browser
 
   with launch_browser(profile="us-demo-1", proxy="socks5://user:pass@host:port") as browser:
       print(browser.cdp_url)   # Plug straight into Playwright, browser-use, Stagehand, or CDP
   ```
-  > **Stealth Note**: Patch `0010` includes Blink/V8 Inspector `Runtime.enable` stealth (suppressing `Error.prepareStackTrace` side-effect leaks during `Runtime.enable` console replay, `console.*(new Error())`, and exception serialization) for stock Playwright / Puppeteer / `browser-use` clients on freshly built `159` kernels. For zero-`Runtime.enable` automation even without attaching a V8 debugger session, use Moltskin's own [`moltskin-browser` CLI](#1-token-efficient-cli--skill-moltskin-browser-recommended-for-long-sessions) or [`moltskin-mcp`](#2-mcp-server-moltskin-mcp), which operate via `Page.createIsolatedWorld`.
+  > **Stealth Note**: Patch `0010` includes Blink/V8 Inspector `Runtime.enable` stealth (suppressing `Error.prepareStackTrace` side-effect leaks during `Runtime.enable` console replay, `console.*(new Error())`, and exception serialization) for stock Playwright / Puppeteer / `browser-use` clients on freshly built `159` kernels. For zero-`Runtime.enable` automation even without attaching a V8 debugger session, use Moltskin's own [`moltskin-browser` CLI](#1-one-click-skill--batch-cli-moltskin-browser--recommended) or [`moltskin-mcp`](#2-mcp-server-moltskin-mcp), which operate via `Page.createIsolatedWorld`.
 
 > Looking for the visual multi-account desktop workspace, proxy pool, and built-in AI Control Center? Download the desktop app right below.
 
@@ -305,23 +318,22 @@ Drive isolated Moltskin profiles directly from **Google Antigravity**, **Claude 
 
 ### 2. MCP Server (`moltskin-mcp`)
 
-Connect **Google Antigravity**, **Claude Code**, **OpenAI Codex (GPT)**, **Cursor**, or **Claude Desktop** directly via the published PyPI package (`uvx --from moltskin moltskin-mcp`) or local [`mcp_server.py`](moltskin/services/core/mcp_server.py):
+Connect **Google Antigravity**, **Claude Code**, **OpenAI Codex (GPT)**, **Cursor**, or **Claude Desktop** directly via your local source install (`.venv/bin/moltskin-mcp`, after `uv pip install -e . --no-deps`) or [`mcp_server.py`](moltskin/services/core/mcp_server.py):
 
 ```bash
 # Claude Code (auto-discovers running Moltskin port & api.token)
-claude mcp add moltskin -- uvx --from moltskin moltskin-mcp
+claude mcp add moltskin -- /path/to/Moltskin-Browser/.venv/bin/moltskin-mcp
 ```
 
 <details>
 <summary><strong>Codex / Cursor / Claude Desktop Configuration &amp; Built-In MCP Tools (63)</strong></summary>
 
-> **Token-Budget Tip**: `moltskin-mcp` registers all 63 structured tools for plug-and-play MCP clients. For long multi-step coding-agent sessions where context window budget matters, prefer the [`moltskin-browser` CLI](#1-token-efficient-cli--skill-moltskin-browser-recommended-for-long-sessions) (heredoc batch scripts + compact `@N` snapshots, zero upfront MCP tool-schema overhead).
+> **Token-Budget Tip**: `moltskin-mcp` registers all 63 structured tools for plug-and-play MCP clients. For long multi-step coding-agent sessions where context window budget matters, prefer the [`moltskin-browser` CLI](#1-one-click-skill--batch-cli-moltskin-browser--recommended) (heredoc batch scripts + compact `@N` snapshots, zero upfront MCP tool-schema overhead).
 
 #### OpenAI Codex (`~/.codex/config.toml`)
 ```toml
 [mcp_servers.moltskin]
-command = "uvx"
-args = ["--from", "moltskin", "moltskin-mcp"]
+command = "/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp"
 ```
 
 #### Cursor / Claude Desktop (`mcp.json`)
@@ -329,8 +341,7 @@ args = ["--from", "moltskin", "moltskin-mcp"]
 {
   "mcpServers": {
     "moltskin": {
-      "command": "uvx",
-      "args": ["--from", "moltskin", "moltskin-mcp"]
+      "command": "/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp"
     }
   }
 }
@@ -423,6 +434,8 @@ cd Moltskin-Browser
 
 uv venv .venv --python 3.12
 uv pip install --python .venv/bin/python -r requirements.txt
+# Optional: register `moltskin`, `moltskin-browser`, and `moltskin-mcp` CLI entry points:
+uv pip install --python .venv/bin/python -e . --no-deps
 
 # Point to your compiled Moltskin Chromium binary (see chromium/README.md):
 export MOLTSKIN_CHROMIUM_BINARY="/path/to/Moltskin Browser.app"
@@ -525,9 +538,9 @@ uv run python chromium/run_native_acceptance.py \
 ```text
 Moltskin/
 ├── chromium/                 # Pinned Chromium 159.0.8154.59 build, rebase, SLA & native acceptance scripts
-│   └── patches/              # 0001..0010 (10 orthogonal C++ subsystem patches, 101 Chromium files, +5,887/-79 diff lines)
+│   └── patches/              # 0001..0010 (10 orthogonal C++ subsystem patches, 103 Chromium files, +5,976/-80 diff lines)
 ├── moltskin/
-│   ├── _chromium/            # Namespaced standalone kernel catalog & helpers shipped inside PyPI wheels
+│   ├── _chromium/            # Namespaced standalone kernel catalog & helpers shipped inside Python packages
 │   ├── _platforms/           # Host OS process, window & directory-lock adapters (macOS / Windows / Linux)
 │   ├── services/core/        # FastAPI core, ProxyBridge, Fernet/OS secret store, Sans-I/O cdp_ops, Python CDP & MCP server (63 tools)
 │   ├── services/routers/     # 26 modular FastAPI domain APIRouters
