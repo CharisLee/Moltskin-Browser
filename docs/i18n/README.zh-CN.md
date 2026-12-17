@@ -29,7 +29,7 @@
   <a href="#核心二本地优先环境管理与自动化控制">本地控制与 MCP</a> ·
   <a href="../../SECURITY.md">安全说明</a> ·
   <a href="../API.md">API 文档</a> ·
-  <a href="#用户交流群与社区共建">用户交流群与社区共建</a>
+  <a href="#社区共建">社区共建</a>
 </p>
 
 </div>
@@ -546,15 +546,11 @@ Moltskin/
 └── tests/                    # 离线单元/API/安全边界测试与原生 Chromium 回归测试
 ```
 
-## 用户交流群与社区共建
+## 社区共建
 
-本项目热烈欢迎大家通过 Pull Request 和 Issue 共同协作开发，后续也将逐步转向**由社区共同开发与维护**。
+本项目热烈欢迎大家通过 [GitHub Issues](https://github.com/yushui2022/Moltskin-Browser/issues) 和 Pull Request 共同协作开发，后续也将逐步转向**由社区共同开发与维护**。
 
-欢迎扫码加入 **Moltskin 浏览器交流群**，交流指纹配置、多账号防关联经验、AI Agent 自动化玩法及反馈建议（如二维码过期，可在 [GitHub Issues](https://github.com/yushui2022/Moltskin-Browser/issues) 留言获取最新入群二维码）：
-
-<p align="center">
-  <img src="../wechat-group-qr.png" width="240" alt="Moltskin 浏览器微信交流群二维码">
-</p>
+感谢 [LINUX DO](https://linux.do) 社区的开源分享精神与讨论反馈。
 
 ---
 

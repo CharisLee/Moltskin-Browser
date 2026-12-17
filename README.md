@@ -29,7 +29,7 @@
   <a href="#core-2-local-first-control-plane--automation">Local Control &amp; MCP</a> ·
   <a href="SECURITY.md">Security</a> ·
   <a href="docs/API.md">API Reference</a> ·
-  <a href="#community--user-group">User Community</a>
+  <a href="#community">Community</a>
 </p>
 
 </div>
@@ -551,15 +551,11 @@ Moltskin/
 └── tests/                    # Offline unit/API/security tests & native Chromium regression tests
 ```
 
-## Community & User Group
+## Community
 
-Moltskin warmly welcomes contributors and collaborative development via Pull Requests and Issues — the project is gradually transitioning toward **community-driven development and maintenance**.
+Moltskin warmly welcomes contributors and collaborative development via [GitHub Issues](https://github.com/yushui2022/Moltskin-Browser/issues) and Pull Requests — the project is gradually transitioning toward **community-driven development and maintenance**.
 
-Welcome to join the **Moltskin Browser WeChat User Group** to share fingerprint configurations, multi-account / AI agent workflows, and feature feedback (if the QR code has expired, please open a [GitHub Issue](https://github.com/yushui2022/Moltskin-Browser/issues) for the latest invite):
-
-<p align="center">
-  <img src="docs/wechat-group-qr.png" width="240" alt="Moltskin Browser WeChat User Group QR Code">
-</p>
+Thanks to the [LINUX DO](https://linux.do) community for open-source discussion and feedback.
 
 ---
 
