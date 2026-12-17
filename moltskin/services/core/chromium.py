@@ -322,7 +322,14 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
         # Always synthesize Windows speech voices on cross-OS profiles even when
         # browser_language is unset, so macOS/Linux host voices never leak.
         args.append(f"--{SPEECH_VOICES_CAPABILITY}={browser_language or 'en-US'}")
-    if chromium_user_agent:
+    skip_redundant_ua = bool(
+        chromium_user_agent
+        and not chromium_platform
+        and brand_versions
+        and BRAND_CAPABILITY in capabilities
+        and chromium_user_agent == _default_host_reduced_ua(brand_versions[0])
+    )
+    if chromium_user_agent and not skip_redundant_ua:
         args.append(f"--user-agent={chromium_user_agent}")
     if browser_window_size:
         args.append("--window-size=" + browser_window_size.replace("x", ","))
@@ -408,6 +415,23 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
 def workbench_url(session_id: str) -> str:
     signature = workbench_signature(session_id)
     return f"http://127.0.0.1:{config.PORT}/workbench/{session_id}/{signature}"
+
+
+def _default_host_reduced_ua(reduced_version: str) -> str | None:
+    """Return Chrome's default reduced UA for the current host OS and version."""
+    family = _host_platform_family()
+    if family == "macos":
+        os_token = "Macintosh; Intel Mac OS X 10_15_7"
+    elif family == "windows":
+        os_token = "Windows NT 10.0; Win64; x64"
+    elif family == "linux":
+        os_token = "X11; Linux x86_64"
+    else:
+        return None
+    return (
+        f"Mozilla/5.0 ({os_token}) AppleWebKit/537.36 "
+        f"(KHTML, like Gecko) Chrome/{reduced_version} Safari/537.36"
+    )
 
 
 def _brand_versions(user_agent: str, fallback: str) -> tuple[str, str] | None:

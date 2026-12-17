@@ -245,10 +245,10 @@ index 0000000000..adf5706165
 +#endif  // THIRD_PARTY_BLINK_PUBLIC_COMMON_MOLTSKIN_BRAND_H_
 diff --git a/third_party/blink/public/common/moltskin_client_rects.h b/third_party/blink/public/common/moltskin_client_rects.h
 new file mode 100644
-index 0000000000..a0424babdb
+index 0000000000..242ad4e073
 --- /dev/null
 +++ b/third_party/blink/public/common/moltskin_client_rects.h
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,147 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -294,8 +294,40 @@ index 0000000000..a0424babdb
 +  }
 +  const uint32_t h =
 +      MoltskinHardwareMix(seed ^ std::bit_cast<uint32_t>(value) ^ salt);
-+  const int steps = 1 + static_cast<int>(h % 6U);
 +  const bool prefer_up = ((h >> 8) & 1U) != 0;
++
++  // Preserve Blink's exact 1/64 px LayoutUnit grid whenever the input is
++  // already aligned to it so `(value * 64) % 1 === 0` holds like clean Blink.
++  constexpr float kLayoutUnitDenom = 64.0f;
++  const float scaled = value * kLayoutUnitDenom;
++  if (std::isfinite(scaled) && std::floor(scaled) == scaled &&
++      scaled < 8388608.0f) {
++    const int step_mag = 1 + static_cast<int>(h % 4U);  // 1..4 / 64 px
++    auto try_dir = [&](int dir) -> float {
++      for (int m = step_mag; m >= 1; --m) {
++        const float next_scaled = scaled + static_cast<float>(dir * m);
++        if (next_scaled <= 0.0f) {
++          continue;
++        }
++        const float candidate = next_scaled / kLayoutUnitDenom;
++        if (std::isfinite(candidate) && candidate > 0.0f &&
++            std::floor(candidate) != candidate) {
++          return candidate;
++        }
++      }
++      return 0.0f;
++    };
++    const int first_dir = prefer_up ? 1 : -1;
++    float candidate = try_dir(first_dir);
++    if (candidate == 0.0f) {
++      candidate = try_dir(-first_dir);
++    }
++    return candidate > 0.0f ? candidate : value;
++  }
++
++  // Non-LayoutUnit values (e.g. CSS transform / fractional page zoom):
++  // perturb in native float32 ULP space while staying strictly fractional.
++  const int steps = 1 + static_cast<int>(h % 6U);
 +
 +  auto step_toward = [&](bool up) -> float {
 +    const float target =

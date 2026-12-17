@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping
 import os
 import random
+import sys
 from typing import Any
 
 from moltskin._chromium import native as chromium_native
@@ -822,10 +823,27 @@ def _reduced_user_agent(os_family: str, major: str, platform_spec: str = "") -> 
     )
 
 
+def _host_is_windows_11() -> bool:
+    if host_platform.family != "windows":
+        return False
+    get_win_ver = getattr(sys, "getwindowsversion", None)
+    if callable(get_win_ver):
+        try:
+            ver = get_win_ver()
+            return int(getattr(ver, "build", 0) or 0) >= 22000
+        except OSError:
+            return False
+    return False
+
+
 def _pick_weighted_platform(rng: random.Random, template: dict[str, Any]) -> str:
     choices = template.get("platform_choices")
     if not choices:
         return str(template["chromium_platform"])
+    if _host_is_windows_11():
+        win11 = [(plat, weight) for plat, weight in choices if not str(plat).startswith("windows:10.")]
+        if win11:
+            choices = win11
     platforms = [plat for plat, _ in choices]
     weights = [weight for _, weight in choices]
     return rng.choices(platforms, weights=weights, k=1)[0]
@@ -949,6 +967,12 @@ def generate_chromium_preset(
     rng = random.Random(seed if seed is not None else int.from_bytes(os.urandom(8), "big"))
 
     candidates = enumerate_hardware_candidates(target_os)
+    if target_os == "windows" and _host_is_windows_11():
+        win11_only = [
+            item for item in candidates if not str(item[0].get("chromium_platform", "")).startswith("windows:10.")
+        ]
+        if win11_only:
+            candidates = win11_only
     pool_size = len(candidates)
     used_counts: dict[str, int] = {}
     if isinstance(exclude_signatures, Mapping):

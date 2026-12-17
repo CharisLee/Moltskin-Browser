@@ -6,7 +6,7 @@ Subject: [PATCH] Canvas 2D/Offscreen/Blob noise & DOM ClientRects/TextMetrics pa
 Rebased to Chromium 159.0.8154.59 (feb46ee808abee961e9321277b70b55697d3f8ad).
 ---
 diff --git a/third_party/blink/renderer/core/dom/element.cc b/third_party/blink/renderer/core/dom/element.cc
-index 04d1cb1356..dc45a0355d 100644
+index 04d1cb1356..3519b2b6bd 100644
 --- a/third_party/blink/renderer/core/dom/element.cc
 +++ b/third_party/blink/renderer/core/dom/element.cc
 @@ -37,6 +37,7 @@
@@ -17,15 +17,37 @@ index 04d1cb1356..dc45a0355d 100644
  #include "third_party/blink/public/mojom/scroll/scroll_enums.mojom-blink.h"
  #include "third_party/blink/public/mojom/scroll/scroll_into_view_params.mojom-blink.h"
  #include "third_party/blink/public/web/web_autofill_state.h"
-@@ -3491,6 +3492,7 @@ DOMRectList* Element::getClientRects() {
+@@ -3481,6 +3482,14 @@ void Element::ClientQuads(Vector<gfx::QuadF>& quads) const {
+   }
+ }
+ 
++static bool MoltskinElementEligibleForClientRectNoise(const LayoutObject* obj) {
++  // Only perturb inline/text-shaping elements; explicit CSS block boxes
++  // (e.g. adjacent 33.33px inline-block probes) are deterministic fixed-point
++  // LayoutUnit math across all GPUs/OSes and must preserve exact seams.
++  return obj && GetMoltskinClientRectsSeed() != 0 &&
++         (obj->IsLayoutInline() || obj->IsText());
++}
++
+ DOMRectList* Element::getClientRects() {
+   Vector<gfx::RectF> rects = GetClientRectsNoAdjustment();
+   if (rects.empty()) {
+@@ -3488,9 +3497,14 @@ DOMRectList* Element::getClientRects() {
+   }
+   LayoutObject* element_layout_object = GetLayoutObject();
+   DCHECK(element_layout_object);
++  const bool apply_noise =
++      MoltskinElementEligibleForClientRectNoise(element_layout_object);
    for (auto& rect : rects) {
      GetDocument().AdjustRectForScrollAndAbsoluteZoom(rect,
                                                       *element_layout_object);
-+    ApplyMoltskinClientRectNoise(&rect);
++    if (apply_noise) {
++      ApplyMoltskinClientRectNoise(&rect);
++    }
    }
    return MakeGarbageCollected<DOMRectList>(rects);
  }
-@@ -3588,6 +3590,25 @@ DOMRect* Element::GetBoundingClientRectForBinding() {
+@@ -3588,6 +3602,29 @@ DOMRect* Element::GetBoundingClientRectForBinding() {
    // TODO(crbug.com/1499981): This should be removed once synchronized scrolling
    // impact is understood.
    SyncScrollAttemptHeuristic::DidAccessScrollOffset();
@@ -36,11 +58,15 @@ index 04d1cb1356..dc45a0355d 100644
 +    }
 +    LayoutObject* element_layout_object = GetLayoutObject();
 +    DCHECK(element_layout_object);
++    const bool apply_noise =
++        MoltskinElementEligibleForClientRectNoise(element_layout_object);
 +    gfx::RectF union_rect;
 +    for (auto& rect : rects) {
 +      GetDocument().AdjustRectForScrollAndAbsoluteZoom(rect,
 +                                                       *element_layout_object);
-+      ApplyMoltskinClientRectNoise(&rect);
++      if (apply_noise) {
++        ApplyMoltskinClientRectNoise(&rect);
++      }
 +      union_rect.Union(rect);
 +    }
 +    if (union_rect.IsEmpty()) {
@@ -497,10 +523,47 @@ index 95fa446219..f9a2a1e388 100644
    }
  
 diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
-index 04f229e36d..308f04d515 100644
+index 04f229e36d..253240bbba 100644
 --- a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
 +++ b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
-@@ -1740,6 +1740,43 @@ void Canvas2DRecorderContext::stroke(Path2D* dom_path) {
+@@ -1601,6 +1601,10 @@ void Canvas2DRecorderContext::beginPath() {
+   Clear();
+ }
+ 
++static bool MoltskinFillRectIsUniform(
++    const CanvasRenderingContext2DState& state,
++    const gfx::RectF& rect);
++
+ void Canvas2DRecorderContext::DrawPathInternal(
+     const CanvasPath& path,
+     CanvasRenderingContext2DState::PaintType paint_type,
+@@ -1678,6 +1682,14 @@ void Canvas2DRecorderContext::DrawPathInternal(
+   SkPath sk_path = path.GetPath().GetSkPath();
+   sk_path.setFillType(fill_type);
+ 
++  SkRect sk_rect;
++  const bool is_uniform_rect =
++      paint_type == CanvasRenderingContext2DState::kFillPaintType &&
++      sk_path.isRect(&sk_rect) &&
++      MoltskinFillRectIsUniform(
++          GetState(), gfx::RectF(sk_rect.x(), sk_rect.y(), sk_rect.width(),
++                                 sk_rect.height()));
++
+   Draw<OverdrawOp::kNone>(
+       /*draw_func=*/
+       [sk_path, use_paint_cache](MemoryManagedPaintCanvas* c,
+@@ -1688,7 +1700,9 @@ void Canvas2DRecorderContext::DrawPathInternal(
+       GetState().HasPattern(paint_type)
+           ? CanvasRenderingContext2DState::kNonOpaqueImage
+           : CanvasRenderingContext2DState::kNoImage,
+-      CanvasPerformanceMonitor::DrawType::kPath, /*resolve_filter=*/true);
++      is_uniform_rect ? CanvasPerformanceMonitor::DrawType::kRectangle
++                      : CanvasPerformanceMonitor::DrawType::kPath,
++      /*resolve_filter=*/true);
+ }
+ 
+ static SkPathFillType CanvasFillRuleToSkiaFillType(
+@@ -1740,6 +1754,43 @@ void Canvas2DRecorderContext::stroke(Path2D* dom_path) {
                     SkPathFillType::kWinding, path2d_use_paint_cache_);
  }
  
@@ -523,7 +586,7 @@ index 04f229e36d..308f04d515 100644
 +      state.FillStyle().GetCanvasPattern() != nullptr) {
 +    return false;
 +  }
-+  if (state.ShadowBlur() > 0 || !state.ShadowOffset().IsZero() ||
++  if (state.HasClip() || state.ShadowBlur() > 0 || !state.ShadowOffset().IsZero() ||
 +      state.IsFilterResolved() || state.IsFilterUnresolved() ||
 +      state.GlobalAlpha() < 1.0 ||
 +      state.GlobalComposite() != SkBlendMode::kSrcOver) {
@@ -544,7 +607,7 @@ index 04f229e36d..308f04d515 100644
  void Canvas2DRecorderContext::fillRect(double x,
                                         double y,
                                         double width,
-@@ -1774,6 +1811,9 @@ void Canvas2DRecorderContext::fillRect(double x,
+@@ -1774,6 +1825,9 @@ void Canvas2DRecorderContext::fillRect(double x,
    CanvasRenderingContext::AdjustRectForCanvas(x, y, width, height);
    gfx::RectF rect(ClampTo<float>(x), ClampTo<float>(y), ClampTo<float>(width),
                    ClampTo<float>(height));
@@ -554,7 +617,7 @@ index 04f229e36d..308f04d515 100644
    Draw<OverdrawOp::kNone>(
        /*draw_func=*/
        [rect](MemoryManagedPaintCanvas* c, const cc::PaintFlags* flags) {
-@@ -1831,6 +1871,7 @@ void Canvas2DRecorderContext::strokeRect(double x,
+@@ -1831,6 +1885,7 @@ void Canvas2DRecorderContext::strokeRect(double x,
      return;
    }
  
@@ -562,7 +625,7 @@ index 04f229e36d..308f04d515 100644
    Draw<OverdrawOp::kNone>(
        /*draw_func=*/
        [rect](MemoryManagedPaintCanvas* c, const cc::PaintFlags* flags) {
-@@ -2279,6 +2320,20 @@ void Canvas2DRecorderContext::drawImage(CanvasImageSource* image_source,
+@@ -2279,6 +2334,20 @@ void Canvas2DRecorderContext::drawImage(CanvasImageSource* image_source,
      return;
    }
  

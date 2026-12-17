@@ -99,6 +99,59 @@ index 2640cbbe2d..7aa7cf5084 100644
    DeferredTaskHandler::GraphAutoLocker locker(GetDeferredTaskHandler());
  
    double factor = GetOutputLatencyQuantizingFactor();
+diff --git a/third_party/blink/renderer/modules/webaudio/audio_node.cc b/third_party/blink/renderer/modules/webaudio/audio_node.cc
+index c3b048e65a..0ba083f0de 100644
+--- a/third_party/blink/renderer/modules/webaudio/audio_node.cc
++++ b/third_party/blink/renderer/modules/webaudio/audio_node.cc
+@@ -101,6 +101,22 @@ void AudioNode::SetHandler(scoped_refptr<AudioHandler> handler) {
+   if (handler_->GetNodeType() != AudioHandler::NodeType::kNodeTypeDestination) {
+     ReportDidCreate();
+   }
++  switch (handler_->GetNodeType()) {
++    case AudioHandler::NodeType::kNodeTypeOscillator:
++    case AudioHandler::NodeType::kNodeTypeDynamicsCompressor:
++    case AudioHandler::NodeType::kNodeTypeBiquadFilter:
++    case AudioHandler::NodeType::kNodeTypeIIRFilter:
++    case AudioHandler::NodeType::kNodeTypeWaveShaper:
++    case AudioHandler::NodeType::kNodeTypeConvolver:
++    case AudioHandler::NodeType::kNodeTypePanner:
++    case AudioHandler::NodeType::kNodeTypeStereoPanner:
++      if (BaseAudioContext* ctx = context()) {
++        ctx->SetMoltskinAudioNoiseEligible();
++      }
++      break;
++    default:
++      break;
++  }
+ 
+ #if DEBUG_AUDIONODE_REFERENCES
+   fprintf(stderr, "[%16p]: %16p: %2d: AudioNode::AudioNode %16p\n", context(),
+diff --git a/third_party/blink/renderer/modules/webaudio/base_audio_context.h b/third_party/blink/renderer/modules/webaudio/base_audio_context.h
+index b77a86c4c9..7b674a3d30 100644
+--- a/third_party/blink/renderer/modules/webaudio/base_audio_context.h
++++ b/third_party/blink/renderer/modules/webaudio/base_audio_context.h
+@@ -281,6 +281,13 @@ class MODULES_EXPORT BaseAudioContext
+ 
+   virtual void StartRendering();
+ 
++  void SetMoltskinAudioNoiseEligible() {
++    moltskin_audio_noise_eligible_ = true;
++  }
++  bool ShouldApplyMoltskinAudioNoise() const {
++    return moltskin_audio_noise_eligible_;
++  }
++
+   void NotifyStateChange();
+ 
+   // A context is considered closed if:
+@@ -432,6 +439,7 @@ class MODULES_EXPORT BaseAudioContext
+   // This cannot be nullptr once it is assigned from AudioWorkletThread until
+   // the BaseAudioContext goes away.
+   raw_ptr<WorkerThread, DanglingUntriaged> audio_worklet_thread_ = nullptr;
++  bool moltskin_audio_noise_eligible_ = false;
+ };
+ 
+ }  // namespace blink
 diff --git a/third_party/blink/renderer/modules/webaudio/moltskin_audio_noise.h b/third_party/blink/renderer/modules/webaudio/moltskin_audio_noise.h
 new file mode 100644
 index 0000000000..5dd5968971
@@ -237,7 +290,7 @@ index 0000000000..5dd5968971
 +
 +#endif  // THIRD_PARTY_BLINK_RENDERER_MODULES_WEBAUDIO_MOLTSKIN_AUDIO_NOISE_H_
 diff --git a/third_party/blink/renderer/modules/webaudio/offline_audio_context.cc b/third_party/blink/renderer/modules/webaudio/offline_audio_context.cc
-index 3200c4522c..0dcaad6d88 100644
+index 3200c4522c..7d2da1fbdf 100644
 --- a/third_party/blink/renderer/modules/webaudio/offline_audio_context.cc
 +++ b/third_party/blink/renderer/modules/webaudio/offline_audio_context.cc
 @@ -38,6 +38,7 @@
@@ -248,11 +301,13 @@ index 3200c4522c..0dcaad6d88 100644
  #include "third_party/blink/renderer/modules/webaudio/audio_listener.h"
  #include "third_party/blink/renderer/modules/webaudio/deferred_task_handler.h"
  #include "third_party/blink/renderer/modules/webaudio/offline_audio_completion_event.h"
-@@ -577,6 +578,7 @@ void OfflineAudioContext::OnChunkRendered() {
+@@ -577,6 +578,9 @@ void OfflineAudioContext::OnChunkRendered() {
    Member<AudioBuffer> rendered_buffer = pending_render_targets_.front();
  
    CHECK(rendered_buffer);
-+  rendered_buffer->ApplyMoltskinAudioNoise();
++  if (ShouldApplyMoltskinAudioNoise()) {
++    rendered_buffer->ApplyMoltskinAudioNoise();
++  }
    // Keep the target queued across `Resolve()` so synchronous thenable getters
    // can enqueue more chunks without starting a duplicate render.
    resolver->Resolve(rendered_buffer.Get());

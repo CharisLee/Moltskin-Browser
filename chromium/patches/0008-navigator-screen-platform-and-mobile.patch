@@ -6,7 +6,7 @@ Subject: [PATCH] Navigator, UA-CH, screen metrics, hardware reporting & mobile e
 Rebased to Chromium 159.0.8154.59 (feb46ee808abee961e9321277b70b55697d3f8ad).
 ---
 diff --git a/components/embedder_support/user_agent_utils.cc b/components/embedder_support/user_agent_utils.cc
-index 833293873f..de2e350d7f 100644
+index 833293873f..495877acb4 100644
 --- a/components/embedder_support/user_agent_utils.cc
 +++ b/components/embedder_support/user_agent_utils.cc
 @@ -29,6 +29,8 @@
@@ -123,7 +123,7 @@ index 833293873f..de2e350d7f 100644
    // blocked by web application firewall software, etc.
    std::optional<std::string> custom_ua = GetUserAgentFromCommandLine();
 -  if (custom_ua.has_value()) {
-+  if (custom_ua.has_value() && !platform_override) {
++  if (custom_ua.has_value() && !platform_override && !moltskin_brand) {
      return base::FeatureList::IsEnabled(blink::features::kUACHOverrideBlank)
                 ? blink::UserAgentMetadata()
                 : metadata;
