@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.0.14 — 2026-12-17
+
+### Pipe-Delimited Import, Microsoft OAuth2 OTP, CDP Dialog/Speed Upgrades & Data-Safety Fixes (`Issues #47–#50`)
+
+> **Community Thanks**: Thank you to **[@jayck88](https://github.com/jayck88)** for detailed reports on **Issues #48–#50**, and **[@lsg1998](https://github.com/lsg1998)** for sharing Fingerprint Pro telemetry on **Issue #47**.
+
+- **Recycle Restore Directory Identity & Backup Sync (`Issue #48`)**:
+  - Updated `recycle.restore()` to verify `profile["_directory_id"]` against `config.profile_directory_identity(path)` (failing closed with `409 PROFILE_CHANGED` when the archived directory is missing, replaced, or occupied while preserving the trash entry and keeping legacy records compatible), plus `chromium_owns_directory` (`409 PROFILE_RUNNING`) and `reserve_profile` guards (placed after `BEGIN IMMEDIATE` + `_record()` to keep concurrent restore `[200, 404]` semantics).
+  - Updated `backup.restore()` to refresh `trashed_profiles._directory_id` inside the transactional rollback block after committing restored directories (and clear stale entries when a config-only backup restores without files), preventing false `PROFILE_CHANGED` errors after cross-directory migration.
+- **Vault Edit Modal Password Reveal (`Issue #49`)**:
+  - Added `vaultEditState` in `web/js/live-view.js` so clicking `#vTogglePwBtn` when editing a stored credential lazily fetches `POST /api/v1/vault/{id}/reveal` (with in-modal caching and request-sequence / modal-open guards against stale responses).
+  - Hiding clears unedited plaintext back to the placeholder, closing the modal wipes DOM and cached values, and form submission sends `password` only when creating a non-empty password or when the user actually edited/generated one.
+- **Editable & Exportable Profile `external_id` (`Issue #50`)**:
+  - Exposed `external_id` on `ProfileCreate` / `ProfileUpdate`, `POST`/`PATCH /api/v1/profiles`, and `GET /api/v1/export/profiles` (sanitized, up to 128 chars, clearable via `""`), returning `409 EXTERNAL_ID_CONFLICT` for both `idx_profiles_external_id` and legacy duplicate guard triggers (`guard_profile_ext_*`) instead of misreporting `PROFILE_NAME_EXISTS`.
+  - Added the `外部编号` field to the profile editor (blank on create/duplicate, inline error focus on conflict), displayed `外部编号 · xxx` in profile detail subtitles when set, updated the import column label to `外部编号 / 幂等键 (user_id / acc_id / serial)` (preserving existing alias precedence), and synced 19-locale translations in `web/i18n/*.json`.
+- **Fingerprint Preset, UA-CH & Noise-Probe Hardening (`Issue #47`)**:
+  - Excluded `windows:10.*` from `generate_chromium_preset()` on Windows 11 hosts (`build >= 22000`) while keeping the full `enumerate_hardware_candidates()` catalog count and macOS/Linux behavior unchanged.
+  - Omitted redundant `--user-agent=` in `chromium.prepare_launch()` when `chromium_platform` is unset and the UA matches the host default reduced Chrome UA with `moltskin-brand` active (fixing truncated high-entropy UA-CH immediately on shipped kernels), and relaxed the `user_agent_utils.cc` early return in C++ patch `0008`.
+  - Tightened C++ patches `0001` / `0003` / `0004` (included in source patches and shipping in the next macOS/Windows kernel rebuild): unclipped axis-aligned integer solid-fill rect paths stay exact (`kRectangle`), `OfflineAudioContext` noise is gated on synthesis/DSP nodes so exact `AudioBufferSourceNode` pass-through stays bit-exact, `ClientRects` perturbations stay on Blink's `1/64 px` `LayoutUnit` grid, and element `ClientRects` noise applies only to inline/text layout objects.
+- **Pipe-Delimited Account Import & Microsoft OAuth2 OTP Binding**:
+  - Added unquoted `|` delimited table import (`QUOTE_NONE` for raw passwords), auto-mapping for 4–8 column OAuth2 account bundles, secret masking, `default_platform`, and companion mailbox vault sync.
+  - Added encrypted per-profile OAuth2 mailbox storage (`email_otp_address`, `email_oauth_enc`) with pre-migration backup detection, recycle-bin preservation, direct Microsoft Graph `Mail.Read` OTP polling, per-profile refresh locking, token rotation persistence, missing-asterisk copy/paste warnings, `GET/PUT/DELETE /api/v1/profiles/{id}/email-oauth` and `/test` endpoints, broader multilingual OTP/input detection, and 20-language UI translations.
+- **CDP Snapshot Performance, Dialog Priority & Ref Persistence**:
+  - Added isolated-world bounded `snap-ref` DOM guards (zero main-world pollution), viewport-scoped `snapshot_page` default, 2-rAF settle replacing fixed sleeps, and skipped redundant synchronous preview screenshots when Live View is connected or in fast mode.
+  - Prioritized topmost visible dialog controls and text in snapshots and multi-match `text=` / CSS targeting (preserving `ELEMENT_OCCLUDED` on single occluded targets), and enabled per-profile `persist_refs` under `DATA_DIR/agent-refs` in `run_browser_steps`.
+- **Windows `v1.0.12` Kernel & Docs Sync**:
+  - Included the `v1.0.12` Windows `159.0.8154.59` `v112` kernel catalog update (Moltskin-branded window icons).
+
 ## 1.0.13 — 2026-12-16
 
 ### Concurrency & Reliability Hardening, Data-Safety Guards & UI Polish (`Issues #42–#46`)
