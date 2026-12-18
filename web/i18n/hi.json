@@ -5387,7 +5387,18 @@
     "或直接粘贴 Excel / WPS 表格、竖线账号串（|）、BitBrowser / AdsPower JSON 或导出文本（可选）": "या Excel / WPS पंक्तियाँ, पाइप (|) से अलग खाता लाइनें, या BitBrowser / AdsPower JSON / टेक्स्ट पेस्ट करें (वैकल्पिक)",
     "支持框选表格粘贴、竖线分隔账号串（如 账号|密码|邮箱|邮箱密码|token|client_id|备用邮箱），或比特浏览器 / AdsPower 导出的 JSON / .txt": "पेस्ट की गई तालिका, पाइप-विभाजित खाता लाइनें (जैसे user|pass|email|email_pass|token|client_id|recovery), या BitBrowser / AdsPower JSON / .txt समर्थित",
     "外部编号": "बाहरी आईडी",
-    "可选，用于去重导入与保险箱密码匹配": "वैकल्पिक, डुप्लिकेट-रहित आयात और वॉल्ट पासवर्ड मिलान के लिए"
+    "可选，用于去重导入与保险箱密码匹配": "वैकल्पिक, डुप्लिकेट-रहित आयात और वॉल्ट पासवर्ड मिलान के लिए",
+    "自动复用本机 Chrome / Edge / Brave 安装目录中的 Widevine CDM（单份共享缓存，不随安装包分发 Google 专有组件）": "स्थानीय Chrome / Edge / Brave से Widevine CDM का स्वतः पुन: उपयोग करें (एकल साझा कैश; कोई Google मालिकाना बाइनरी बंडल नहीं)",
+    "Widevine CDM 加载方式": "Widevine CDM लोडिंग मोड",
+    "自动复用本机（推荐）": "स्थानीय स्वतः उपयोग (अनुशंसित)",
+    "自定义目录": "कस्टम फ़ोल्डर",
+    "自定义 Widevine CDM 目录": "कस्टम Widevine CDM फ़ोल्डर",
+    "指向包含 manifest.json 与 _platform_specific 动态库的 WidevineCdm 目录": "manifest.json और _platform_specific लाइब्रेरी वाले WidevineCdm फ़ोल्डर का पथ",
+    "当前状态：已关闭": "स्थिति: बंद",
+    "当前状态：已就绪": "स्थिति: तैयार",
+    "当前状态：当前内核暂不支持外部 Widevine CDM 加载": "स्थिति: वर्तमान कर्नेल अभी बाहरी Widevine CDM लोडिंग का समर्थन नहीं करता",
+    "当前状态：请填写有效的 WidevineCdm 目录": "स्थिति: एक मान्य WidevineCdm फ़ोल्डर दर्ज करें",
+    "当前状态：未检测到本机 Chrome / Edge / Brave 的 Widevine CDM": "स्थिति: स्थानीय Chrome / Edge / Brave में Widevine CDM नहीं मिला"
   },
   "tpl": [
     [

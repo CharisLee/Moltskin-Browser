@@ -11,3 +11,7 @@ ffmpeg_branding = "Chrome"
 # Ship release builds without Blink's development DCHECKs. Without this,
 # is_debug=false still compiles dcheck_always_on=true in non-official GN.
 dcheck_always_on = false
+
+# Compile Widevine key-system registration & component loader without bundling
+# Google's proprietary CDM binary (bundle_widevine_cdm stays false).
+enable_widevine = true

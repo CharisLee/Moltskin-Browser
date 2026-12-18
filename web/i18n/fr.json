@@ -5387,7 +5387,18 @@
     "或直接粘贴 Excel / WPS 表格、竖线账号串（|）、BitBrowser / AdsPower JSON 或导出文本（可选）": "Ou collez des lignes Excel / WPS, des lignes de compte séparées par (|), ou du JSON / texte BitBrowser / AdsPower (facultatif)",
     "支持框选表格粘贴、竖线分隔账号串（如 账号|密码|邮箱|邮箱密码|token|client_id|备用邮箱），或比特浏览器 / AdsPower 导出的 JSON / .txt": "Prend en charge les tableaux collés, les lignes séparées par | (ex. user|pass|email|email_pass|token|client_id|recovery), ou JSON / .txt BitBrowser / AdsPower",
     "外部编号": "ID externe",
-    "可选，用于去重导入与保险箱密码匹配": "Facultatif, pour l'import sans doublon et la correspondance des mots de passe"
+    "可选，用于去重导入与保险箱密码匹配": "Facultatif, pour l'import sans doublon et la correspondance des mots de passe",
+    "自动复用本机 Chrome / Edge / Brave 安装目录中的 Widevine CDM（单份共享缓存，不随安装包分发 Google 专有组件）": "Réutiliser automatiquement Widevine CDM depuis Chrome / Edge / Brave local (cache partagé unique ; aucun binaire propriétaire Google inclus)",
+    "Widevine CDM 加载方式": "Mode de chargement Widevine CDM",
+    "自动复用本机（推荐）": "Auto local (Recommandé)",
+    "自定义目录": "Dossier personnalisé",
+    "自定义 Widevine CDM 目录": "Dossier Widevine CDM personnalisé",
+    "指向包含 manifest.json 与 _platform_specific 动态库的 WidevineCdm 目录": "Chemin vers un dossier WidevineCdm contenant manifest.json et la bibliothèque _platform_specific",
+    "当前状态：已关闭": "État : Désactivé",
+    "当前状态：已就绪": "État : Prêt",
+    "当前状态：当前内核暂不支持外部 Widevine CDM 加载": "État : Le noyau actuel ne prend pas encore en charge Widevine CDM externe",
+    "当前状态：请填写有效的 WidevineCdm 目录": "État : Indiquez un dossier WidevineCdm valide",
+    "当前状态：未检测到本机 Chrome / Edge / Brave 的 Widevine CDM": "État : Aucun Widevine CDM détecté dans Chrome / Edge / Brave local"
   },
   "tpl": [
     [

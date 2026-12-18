@@ -17,7 +17,7 @@ from moltskin._platforms import current as host_platform
 from moltskin._chromium.native import (
     CANVAS_READBACK_SWITCH, CAPABILITY, DOCK_BADGE_CAPABILITY, GEOLOCATION_CAPABILITY, GEOLOCATION_SPOOF_CAPABILITY,
     MEDIA_CAPTURE_CAPABILITY, PORT_SCAN_PROTECTION_CAPABILITY, PROFILE_BADGE_CAPABILITY,
-    QUIT_ON_LAST_WINDOW_CLOSE_CAPABILITY, VERSION_PATTERN,
+    QUIT_ON_LAST_WINDOW_CLOSE_CAPABILITY, VERSION_PATTERN, WIDEVINE_CDM_PATH_CAPABILITY,
     AUDIO_NOISE_CAPABILITY, CANVAS_NOISE_CAPABILITY, CLIENT_RECTS_NOISE_CAPABILITY, HARDWARE_REPORTING_CAPABILITY, LOCALE_CAPABILITY,
     FONT_FILTER_CAPABILITY, FONT_FILTER_PROFILES_CAPABILITY, PLATFORM_CAPABILITY, SPEECH_VOICES_CAPABILITY,
     SCREEN_METRICS_CAPABILITY, SCREEN_AVAIL_CAPABILITY,
@@ -27,7 +27,7 @@ from moltskin._chromium.native import (
 )
 from moltskin._chromium import macos_bundle
 
-from . import config
+from . import config, widevine
 from .security import workbench_signature
 
 
@@ -126,6 +126,8 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
                    badge_color: str = "",
                    port_scan_protection: bool = True,
                    port_scan_allowlist: str = "",
+                   widevine_cdm_mode: str = "auto",
+                   widevine_cdm_path: str = "",
                    quit_on_last_window_close: bool = True,
                    show_bookmark_bar: bool = True) -> tuple[list[str], str]:
     if not host_platform.supports_chromium:
@@ -243,6 +245,13 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
             args.append(f"--{PORT_SCAN_PROTECTION_CAPABILITY}={','.join(allow_ports)}")
         else:
             args.append(f"--{PORT_SCAN_PROTECTION_CAPABILITY}=1")
+    if WIDEVINE_CDM_PATH_CAPABILITY in capabilities:
+        cdm_dir, _, _ = widevine.resolve_cdm_dir(
+            mode=widevine_cdm_mode,
+            custom_path=widevine_cdm_path,
+        )
+        if cdm_dir is not None:
+            args.append(f"--{WIDEVINE_CDM_PATH_CAPABILITY}={cdm_dir}")
     brand_versions = _brand_versions(chromium_user_agent, version)
     if brand_versions and BRAND_CAPABILITY in capabilities:
         args.append("--moltskin-brand=chrome")

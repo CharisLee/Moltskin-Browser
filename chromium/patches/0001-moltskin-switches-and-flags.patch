@@ -1,8 +1,16 @@
 diff --git a/chrome/app/chrome_main_delegate.cc b/chrome/app/chrome_main_delegate.cc
-index 2a95c14be1..5c5c110a48 100644
+index 2a95c14be1..654d1e31cf 100644
 --- a/chrome/app/chrome_main_delegate.cc
 +++ b/chrome/app/chrome_main_delegate.cc
-@@ -439,6 +439,52 @@ bool HandleVersionSwitches(const base::CommandLine& command_line) {
+@@ -52,6 +52,7 @@
+ #include "chrome/common/chrome_version.h"
+ #include "chrome/common/crash_keys.h"
+ #include "chrome/common/logging_chrome.h"
++#include "chrome/common/media/cdm_registration.h"
+ #include "chrome/common/profiler/chrome_thread_group_profiler_client.h"
+ #include "chrome/common/profiler/chrome_thread_profiler_client.h"
+ #include "chrome/common/profiler/core_unwinders.h"
+@@ -439,6 +440,57 @@ bool HandleVersionSwitches(const base::CommandLine& command_line) {
    } else {
      printf("%s %s %s\n", PRODUCT_FULLNAME_STRING, CHROME_VERSION_STRING,
             chrome::GetChannelName(chrome::WithExtendedStable(true)).c_str());
@@ -51,10 +59,129 @@ index 2a95c14be1..5c5c110a48 100644
 +#if BUILDFLAG(IS_MAC)
 +      puts("moltskin-quit-on-last-window-close");
 +#endif
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
++      if (IsMoltskinWidevineCdmPathSupported()) {
++        puts("moltskin-widevine-cdm-path");
++      }
++#endif
 +    }
    }
    fflush(stdout);
    return true;
+diff --git a/chrome/common/media/cdm_registration.cc b/chrome/common/media/cdm_registration.cc
+index 60a79ace42..610a284ca8 100644
+--- a/chrome/common/media/cdm_registration.cc
++++ b/chrome/common/media/cdm_registration.cc
+@@ -19,6 +19,7 @@
+ #include "build/build_config.h"
+ #include "components/cdm/common/buildflags.h"
+ #include "content/public/common/cdm_info.h"
++#include "content/public/common/moltskin_switches.h"
+ #include "media/base/cdm_capability.h"
+ #include "media/base/media_switches.h"
+ #include "media/cdm/cdm_type.h"
+@@ -33,11 +34,15 @@
+ #if BUILDFLAG(ENABLE_WIDEVINE)
+ #include "components/cdm/common/cdm_manifest.h"
+ #include "third_party/widevine/cdm/widevine_cdm_common.h"  // nogncheck
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(ENABLE_LIBRARY_CDMS) &&                                       \
++    (BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) ||       \
++     BUILDFLAG(IS_CHROMEOS))
+ #include "base/native_library.h"
++#include "media/cdm/cdm_paths.h"  // nogncheck
++#endif
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+ #include "chrome/common/chrome_paths.h"
+ #include "chrome/common/media/component_widevine_cdm_hint_file_linux.h"
+-#include "media/cdm/cdm_paths.h"  // nogncheck
+ #endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+ #endif  // BUILDFLAG(ENABLE_WIDEVINE)
+ 
+@@ -60,9 +65,9 @@ namespace {
+ using Robustness = content::CdmInfo::Robustness;
+ 
+ #if BUILDFLAG(ENABLE_WIDEVINE)
+-#if (BUILDFLAG(BUNDLE_WIDEVINE_CDM) ||            \
+-     BUILDFLAG(ENABLE_WIDEVINE_CDM_COMPONENT)) && \
+-    (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS))
++#if BUILDFLAG(ENABLE_LIBRARY_CDMS) &&                                 \
++    (BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || \
++     BUILDFLAG(IS_CHROMEOS))
+ // Create a CdmInfo for a Widevine CDM, using |version|, |cdm_library_path|, and
+ // |capability|.
+ std::unique_ptr<content::CdmInfo> CreateWidevineCdmInfo(
+@@ -99,9 +104,7 @@ std::unique_ptr<content::CdmInfo> CreateCdmInfoFromWidevineDirectory(
+ 
+   return CreateWidevineCdmInfo(cdm_library_path, std::move(capability));
+ }
+-#endif  // (BUILDFLAG(BUNDLE_WIDEVINE_CDM) ||
+-        // BUILDFLAG(ENABLE_WIDEVINE_CDM_COMPONENT)) && (BUILDFLAG(IS_LINUX) ||
+-        // BUILDFLAG(IS_CHROMEOS))
++#endif  // BUILDFLAG(ENABLE_LIBRARY_CDMS) && desktop OS
+ 
+ #if BUILDFLAG(BUNDLE_WIDEVINE_CDM) && \
+     (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS))
+@@ -161,6 +164,29 @@ std::unique_ptr<content::CdmInfo> GetHintedWidevine() {
+ void AddSoftwareSecureWidevine(std::vector<content::CdmInfo>* cdms) {
+   DVLOG(1) << __func__;
+ 
++#if BUILDFLAG(ENABLE_LIBRARY_CDMS) && \
++    (BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX))
++  if (const auto* cmd = base::CommandLine::ForCurrentProcess()) {
++    const base::FilePath explicit_dir =
++        cmd->GetSwitchValuePath(switches::kMoltskinWidevineCdmPath);
++    if (!explicit_dir.empty()) {
++      base::FilePath resolved = base::MakeAbsoluteFilePath(explicit_dir);
++      if (resolved.empty()) {
++        resolved = explicit_dir;
++      }
++      if (auto explicit_cdm = CreateCdmInfoFromWidevineDirectory(resolved)) {
++        VLOG(1) << "Registering explicit Moltskin Widevine CDM "
++                << explicit_cdm->capability->version << " from "
++                << explicit_cdm->path;
++        cdms->push_back(*explicit_cdm);
++        return;
++      }
++      LOG(WARNING) << "Ignoring invalid --moltskin-widevine-cdm-path: "
++                   << resolved;
++    }
++  }
++#endif
++
+ #if BUILDFLAG(IS_ANDROID)
+   // On Android Widevine is done by MediaDrm, and should be supported on all
+   // devices. Register Widevine without any capabilities so that it will be
+@@ -433,6 +459,15 @@ void RegisterCdmInfo(std::vector<content::CdmInfo>* cdms) {
+   DVLOG(3) << __func__ << " done with " << cdms->size() << " cdms";
+ }
+ 
++bool IsMoltskinWidevineCdmPathSupported() {
++#if BUILDFLAG(ENABLE_WIDEVINE) && BUILDFLAG(ENABLE_LIBRARY_CDMS) && \
++    (BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX))
++  return true;
++#else
++  return false;
++#endif
++}
++
+ #if BUILDFLAG(ENABLE_WIDEVINE) && \
+     (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS))
+ std::vector<content::CdmInfo> GetSoftwareSecureWidevine() {
+diff --git a/chrome/common/media/cdm_registration.h b/chrome/common/media/cdm_registration.h
+index 56891face9..b05435f0d6 100644
+--- a/chrome/common/media/cdm_registration.h
++++ b/chrome/common/media/cdm_registration.h
+@@ -14,6 +14,9 @@
+ // Register CdmInfo for Content Decryption Modules (CDM) supported.
+ void RegisterCdmInfo(std::vector<content::CdmInfo>* cdms);
+ 
++// Returns true when this build supports --moltskin-widevine-cdm-path.
++bool IsMoltskinWidevineCdmPathSupported();
++
+ #if BUILDFLAG(ENABLE_WIDEVINE) && \
+     (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS))
+ // Returns the software secure Widevine CDM, if one exists.
 diff --git a/content/browser/renderer_host/render_process_host_impl.cc b/content/browser/renderer_host/render_process_host_impl.cc
 index 03bdfa57e2..d91ef41da7 100644
 --- a/content/browser/renderer_host/render_process_host_impl.cc
@@ -114,10 +241,10 @@ index 5a468ca5bc..4280cf33e6 100644
      "page_visibility_state.h",
 diff --git a/content/public/common/moltskin_switches.h b/content/public/common/moltskin_switches.h
 new file mode 100644
-index 0000000000..20b8151614
+index 0000000000..a155f6c6ee
 --- /dev/null
 +++ b/content/public/common/moltskin_switches.h
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,26 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -136,6 +263,10 @@ index 0000000000..20b8151614
 +// Denies microphone and camera capture for this Moltskin browser process.
 +inline constexpr char kMoltskinBlockMediaCapture[] =
 +    "moltskin-block-media-capture";
++
++// Loads an external Widevine CDM directory (manifest.json +
++// _platform_specific/<os_arch>/<libwidevinecdm>) at browser startup.
++inline constexpr char kMoltskinWidevineCdmPath[] = "moltskin-widevine-cdm-path";
 +
 +}  // namespace switches
 +

@@ -5387,7 +5387,18 @@
     "或直接粘贴 Excel / WPS 表格、竖线账号串（|）、BitBrowser / AdsPower JSON 或导出文本（可选）": "或直接貼上 Excel / WPS 表格、豎線帳號字串（|）、BitBrowser / AdsPower JSON 或匯出文字（可選）",
     "支持框选表格粘贴、竖线分隔账号串（如 账号|密码|邮箱|邮箱密码|token|client_id|备用邮箱），或比特浏览器 / AdsPower 导出的 JSON / .txt": "支援框選表格貼上、豎線分隔帳號字串（如 帳號|密碼|信箱|信箱密碼|token|client_id|備用信箱），或比特瀏覽器 / AdsPower 匯出的 JSON / .txt",
     "外部编号": "外部編號",
-    "可选，用于去重导入与保险箱密码匹配": "可選，用於去重匯入與保險箱密碼匹配"
+    "可选，用于去重导入与保险箱密码匹配": "可選，用於去重匯入與保險箱密碼匹配",
+    "自动复用本机 Chrome / Edge / Brave 安装目录中的 Widevine CDM（单份共享缓存，不随安装包分发 Google 专有组件）": "自動複用本機 Chrome / Edge / Brave 安裝目錄中的 Widevine CDM（單份共享快取，不隨安裝包分發 Google 專有元件）",
+    "Widevine CDM 加载方式": "Widevine CDM 載入方式",
+    "自动复用本机（推荐）": "自動複用本機（推薦）",
+    "自定义目录": "自訂目錄",
+    "自定义 Widevine CDM 目录": "自訂 Widevine CDM 目錄",
+    "指向包含 manifest.json 与 _platform_specific 动态库的 WidevineCdm 目录": "指向包含 manifest.json 與 _platform_specific 動態庫的 WidevineCdm 目錄",
+    "当前状态：已关闭": "目前狀態：已關閉",
+    "当前状态：已就绪": "目前狀態：已就緒",
+    "当前状态：当前内核暂不支持外部 Widevine CDM 加载": "目前狀態：目前核心暫不支援外部 Widevine CDM 載入",
+    "当前状态：请填写有效的 WidevineCdm 目录": "目前狀態：請填寫有效的 WidevineCdm 目錄",
+    "当前状态：未检测到本机 Chrome / Edge / Brave 的 Widevine CDM": "目前狀態：未偵測到本機 Chrome / Edge / Brave 的 Widevine CDM"
   },
   "tpl": [
     [

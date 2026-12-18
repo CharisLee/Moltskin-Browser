@@ -249,6 +249,9 @@ async function loadSettings() {
     state.directIpProbeEnabled = s.direct_ip_probe_enabled !== false;
     $("sPortScan").value = String(s.port_scan_protection ?? true);
     $("sPortScanAllow").value = s.port_scan_allowlist ?? "";
+    if ($("sWidevineMode")) $("sWidevineMode").value = s.widevine_cdm_mode || "auto";
+    if ($("sWidevinePath")) $("sWidevinePath").value = s.widevine_cdm_path || "";
+    syncWidevineUi(s.widevine_status || null);
     $("dataDir").textContent = s.data_dir || "data/";
     syncSettingSwitches();
     renderEngine(engine);
@@ -791,11 +794,50 @@ $("pdResetBtn")?.addEventListener("click", async () => {
   }
 });
 
+function syncWidevineUi(st) {
+  const modeEl = $("sWidevineMode");
+  const pathRow = $("sWidevinePathRow");
+  const statusEl = $("sWidevineStatus");
+  const mode = (modeEl ? modeEl.value : (st && st.mode)) || "auto";
+  if (pathRow) pathRow.style.display = mode === "custom" ? "" : "none";
+  if (!statusEl) return;
+  statusEl.textContent = "";
+  const setStatus = (label, suffix, color) => {
+    const a = document.createElement("span");
+    a.textContent = label;
+    statusEl.appendChild(a);
+    if (suffix) {
+      const b = document.createElement("span");
+      b.textContent = suffix;
+      statusEl.appendChild(b);
+    }
+    statusEl.style.color = color || "";
+  };
+  if (!st || mode === "off") {
+    if (mode === "off") setStatus("当前状态：已关闭", "", "");
+    return;
+  }
+  const srcVer = st.detected ? `${st.source || "Widevine"} ${st.version || ""}`.trim() : "";
+  if (st.ready) {
+    setStatus("当前状态：已就绪", srcVer ? ` · ${srcVer}` : "", "var(--accent, #0f766e)");
+  } else if (st.reason === "kernel_unsupported") {
+    setStatus("当前状态：当前内核暂不支持外部 Widevine CDM 加载", srcVer ? ` · ${srcVer}` : "", "var(--warn, #b45309)");
+  } else if (st.reason === "invalid_custom_path") {
+    setStatus("当前状态：请填写有效的 WidevineCdm 目录", "", "var(--warn, #b45309)");
+  } else {
+    setStatus("当前状态：未检测到本机 Chrome / Edge / Brave 的 Widevine CDM", "", "");
+  }
+}
+
+if ($("sWidevineMode")) {
+  $("sWidevineMode").addEventListener("change", () => syncWidevineUi(settingsCache?.widevine_status || null));
+}
+
 $("saveSettings").onclick = async () => {
   const btn = $("saveSettings");
   btn.disabled = true;
   try {
-    await api("/settings", { method: "PUT", body: JSON.stringify({
+    const saved = await api("/settings", { method: "PUT", body: JSON.stringify({
       max_concurrent: Number($("sMax").value),
       headless: $("sHeadless").value === "true",
       open_manager_on_launch: $("sManager").value === "true",
@@ -807,8 +849,14 @@ $("saveSettings").onclick = async () => {
       direct_ip_probe_enabled: $("sDirectIpProbe") ? $("sDirectIpProbe").value === "true" : true,
       port_scan_protection: $("sPortScan").value === "true",
       port_scan_allowlist: $("sPortScanAllow").value.trim(),
+      widevine_cdm_mode: $("sWidevineMode") ? $("sWidevineMode").value : "auto",
+      widevine_cdm_path: $("sWidevinePath") ? $("sWidevinePath").value.trim() : "",
       profile_defaults: collectProfileDefaultsForm(),
     })});
+    if (saved && saved.widevine_status) {
+      if (settingsCache) settingsCache.widevine_status = saved.widevine_status;
+      syncWidevineUi(saved.widevine_status);
+    }
     const directProbeOn = $("sDirectIpProbe") ? $("sDirectIpProbe").value === "true" : true;
     state.directIpProbeEnabled = directProbeOn;
     if (!directProbeOn) {

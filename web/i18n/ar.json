@@ -5387,7 +5387,18 @@
     "或直接粘贴 Excel / WPS 表格、竖线账号串（|）、BitBrowser / AdsPower JSON 或导出文本（可选）": "أو الصق صفوف Excel / WPS، أو أسطر الحسابات المفصولة بـ (|)، أو JSON / نص BitBrowser / AdsPower (اختياري)",
     "支持框选表格粘贴、竖线分隔账号串（如 账号|密码|邮箱|邮箱密码|token|client_id|备用邮箱），或比特浏览器 / AdsPower 导出的 JSON / .txt": "يدعم الجداول الملصقة، والأسطر المفصولة بـ | (مثل user|pass|email|email_pass|token|client_id|recovery)، أو JSON / .txt من BitBrowser / AdsPower",
     "外部编号": "المعرّف الخارجي",
-    "可选，用于去重导入与保险箱密码匹配": "اختياري، للاستيراد دون تكرار ومطابقة كلمات مرور الخزنة"
+    "可选，用于去重导入与保险箱密码匹配": "اختياري، للاستيراد دون تكرار ومطابقة كلمات مرور الخزنة",
+    "自动复用本机 Chrome / Edge / Brave 安装目录中的 Widevine CDM（单份共享缓存，不随安装包分发 Google 专有组件）": "إعادة استخدام Widevine CDM تلقائيًا من تثبيت Chrome / Edge / Brave المحلي (ذاكرة تخزين مؤقت مشتركة واحدة؛ لا يتم تضمين ملفات Google الخاصة)",
+    "Widevine CDM 加载方式": "وضع تحميل Widevine CDM",
+    "自动复用本机（推荐）": "إعادة استخدام تلقائية محليًا (موصى به)",
+    "自定义目录": "مجلد مخصص",
+    "自定义 Widevine CDM 目录": "مجلد Widevine CDM مخصص",
+    "指向包含 manifest.json 与 _platform_specific 动态库的 WidevineCdm 目录": "مسار مجلد WidevineCdm الذي يحتوي على manifest.json ومكتبة _platform_specific",
+    "当前状态：已关闭": "الحالة: معطّل",
+    "当前状态：已就绪": "الحالة: جاهز",
+    "当前状态：当前内核暂不支持外部 Widevine CDM 加载": "الحالة: النواة الحالية لا تدعم تحميل Widevine CDM خارجيًا بعد",
+    "当前状态：请填写有效的 WidevineCdm 目录": "الحالة: أدخل مجلد WidevineCdm صالحًا",
+    "当前状态：未检测到本机 Chrome / Edge / Brave 的 Widevine CDM": "الحالة: لم يتم العثور على Widevine CDM في Chrome / Edge / Brave المحلي"
   },
   "tpl": [
     [

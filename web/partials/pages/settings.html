@@ -500,6 +500,29 @@
                     <input id="sPortScanAllow" type="text" spellcheck="false" placeholder="如 3000,8080">
                   </div>
                 </div>
+
+                <div class="st-row">
+                  <div class="st-row-info">
+                    <label class="st-row-label" for="sWidevineMode">Widevine CDM <span class="st-rec-pill">推荐</span></label>
+                    <span class="st-row-desc">自动复用本机 Chrome / Edge / Brave 安装目录中的 Widevine CDM（单份共享缓存，不随安装包分发 Google 专有组件）</span>
+                    <span class="st-row-desc" id="sWidevineStatus" style="margin-top:2px"></span>
+                  </div>
+                  <select class="select" id="sWidevineMode" style="width:210px;min-width:196px" aria-label="Widevine CDM 加载方式">
+                    <option value="auto">自动复用本机（推荐）</option>
+                    <option value="custom">自定义目录</option>
+                    <option value="off">关闭</option>
+                  </select>
+                </div>
+
+                <div class="st-row col" id="sWidevinePathRow" style="display:none">
+                  <div class="st-row-info">
+                    <label class="st-row-label" for="sWidevinePath">自定义 Widevine CDM 目录</label>
+                    <span class="st-row-desc">指向包含 manifest.json 与 _platform_specific 动态库的 WidevineCdm 目录</span>
+                  </div>
+                  <div class="st-input-box">
+                    <input id="sWidevinePath" type="text" spellcheck="false" placeholder="/path/to/WidevineCdm">
+                  </div>
+                </div>
               </div>
             </div>
           </div>

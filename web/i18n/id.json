@@ -5387,7 +5387,18 @@
     "或直接粘贴 Excel / WPS 表格、竖线账号串（|）、BitBrowser / AdsPower JSON 或导出文本（可选）": "Atau tempel baris Excel / WPS, baris akun dipisahkan pipa (|), atau JSON / teks BitBrowser / AdsPower (opsional)",
     "支持框选表格粘贴、竖线分隔账号串（如 账号|密码|邮箱|邮箱密码|token|client_id|备用邮箱），或比特浏览器 / AdsPower 导出的 JSON / .txt": "Mendukung tabel tempel, baris akun dipisahkan | (mis. user|pass|email|email_pass|token|client_id|recovery), atau JSON / .txt BitBrowser / AdsPower",
     "外部编号": "ID Eksternal",
-    "可选，用于去重导入与保险箱密码匹配": "Opsional, untuk impor tanpa duplikat dan pencocokan kata sandi brankas"
+    "可选，用于去重导入与保险箱密码匹配": "Opsional, untuk impor tanpa duplikat dan pencocokan kata sandi brankas",
+    "自动复用本机 Chrome / Edge / Brave 安装目录中的 Widevine CDM（单份共享缓存，不随安装包分发 Google 专有组件）": "Gunakan ulang Widevine CDM secara otomatis dari instalasi lokal Chrome / Edge / Brave (satu cache bersama; tidak menyertakan biner berpemilik Google)",
+    "Widevine CDM 加载方式": "Mode pemuatan Widevine CDM",
+    "自动复用本机（推荐）": "Otomatis lokal (Disarankan)",
+    "自定义目录": "Folder kustom",
+    "自定义 Widevine CDM 目录": "Folder Widevine CDM kustom",
+    "指向包含 manifest.json 与 _platform_specific 动态库的 WidevineCdm 目录": "Jalur ke folder WidevineCdm yang berisi manifest.json dan pustaka _platform_specific",
+    "当前状态：已关闭": "Status: Nonaktif",
+    "当前状态：已就绪": "Status: Siap",
+    "当前状态：当前内核暂不支持外部 Widevine CDM 加载": "Status: Kernel saat ini belum mendukung pemuatan Widevine CDM eksternal",
+    "当前状态：请填写有效的 WidevineCdm 目录": "Status: Masukkan folder WidevineCdm yang valid",
+    "当前状态：未检测到本机 Chrome / Edge / Brave 的 Widevine CDM": "Status: Widevine CDM tidak ditemukan di Chrome / Edge / Brave lokal"
   },
   "tpl": [
     [

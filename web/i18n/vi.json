@@ -5387,7 +5387,18 @@
     "或直接粘贴 Excel / WPS 表格、竖线账号串（|）、BitBrowser / AdsPower JSON 或导出文本（可选）": "Hoặc dán bảng Excel / WPS, chuỗi tài khoản cách nhau bằng dấu gạch đứng (|), hay JSON / văn bản BitBrowser / AdsPower (tùy chọn)",
     "支持框选表格粘贴、竖线分隔账号串（如 账号|密码|邮箱|邮箱密码|token|client_id|备用邮箱），或比特浏览器 / AdsPower 导出的 JSON / .txt": "Hỗ trợ dán ô bảng, chuỗi tài khoản cách nhau bằng | (vd: user|pass|email|email_pass|token|client_id|recovery), hoặc JSON / .txt của BitBrowser / AdsPower",
     "外部编号": "ID bên ngoài",
-    "可选，用于去重导入与保险箱密码匹配": "Tùy chọn, dùng để nhập chống trùng và khớp mật khẩu kho"
+    "可选，用于去重导入与保险箱密码匹配": "Tùy chọn, dùng để nhập chống trùng và khớp mật khẩu kho",
+    "自动复用本机 Chrome / Edge / Brave 安装目录中的 Widevine CDM（单份共享缓存，不随安装包分发 Google 专有组件）": "Tự động dùng lại Widevine CDM từ thư mục cài đặt Chrome / Edge / Brave cục bộ (một bộ nhớ đệm dùng chung; không đóng gói tệp độc quyền của Google)",
+    "Widevine CDM 加载方式": "Chế độ tải Widevine CDM",
+    "自动复用本机（推荐）": "Tự động dùng bản cục bộ (Khuyên dùng)",
+    "自定义目录": "Thư mục tùy chỉnh",
+    "自定义 Widevine CDM 目录": "Thư mục Widevine CDM tùy chỉnh",
+    "指向包含 manifest.json 与 _platform_specific 动态库的 WidevineCdm 目录": "Đường dẫn tới thư mục WidevineCdm chứa manifest.json và thư viện _platform_specific",
+    "当前状态：已关闭": "Trạng thái: Đã tắt",
+    "当前状态：已就绪": "Trạng thái: Sẵn sàng",
+    "当前状态：当前内核暂不支持外部 Widevine CDM 加载": "Trạng thái: Nhân hiện tại chưa hỗ trợ tải Widevine CDM ngoài",
+    "当前状态：请填写有效的 WidevineCdm 目录": "Trạng thái: Vui lòng nhập thư mục WidevineCdm hợp lệ",
+    "当前状态：未检测到本机 Chrome / Edge / Brave 的 Widevine CDM": "Trạng thái: Không tìm thấy Widevine CDM trong Chrome / Edge / Brave cục bộ"
   },
   "tpl": [
     [

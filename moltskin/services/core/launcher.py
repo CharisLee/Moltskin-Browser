@@ -781,6 +781,7 @@ def _launch_impl(
     launch_settings = db.get_settings({
         "headless": False, "open_manager_on_launch": True,
         "port_scan_protection": True, "port_scan_allowlist": "",
+        "widevine_cdm_mode": "auto", "widevine_cdm_path": "",
         "quit_on_last_window_close": True,
     })
     headless = temporary_headless or config.FORCE_HEADLESS or bool(profile["headless"]) or bool(launch_settings["headless"])
@@ -987,6 +988,8 @@ def _launch_impl(
             badge_color=eff_badge_color,
             port_scan_protection=bool(launch_settings["port_scan_protection"]),
             port_scan_allowlist=str(launch_settings["port_scan_allowlist"] or ""),
+            widevine_cdm_mode=str(launch_settings["widevine_cdm_mode"] or "auto"),
+            widevine_cdm_path=str(launch_settings["widevine_cdm_path"] or ""),
             quit_on_last_window_close=bool(launch_settings["quit_on_last_window_close"]),
             show_bookmark_bar=bool(profile_defaults.get_profile_defaults().get("show_bookmark_bar", True)),
         )

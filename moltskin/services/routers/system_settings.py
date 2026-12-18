@@ -25,7 +25,7 @@ from moltskin import __version__
 from moltskin._platforms import current as host_platform
 
 from ..core import agent as side_agent
-from ..core import chromium, chromium_presets, config, db, launcher, profile_defaults, profile_helpers
+from ..core import chromium, chromium_presets, config, db, launcher, profile_defaults, profile_helpers, widevine
 from ..core.profile_helpers import (
     _check_chromium_proxy,
     _check_engine_options,
@@ -542,6 +542,8 @@ def get_settings():
     data.setdefault("background_resident", True)
     data.setdefault("quit_on_last_window_close", True)
     data.setdefault("direct_ip_probe_enabled", True)
+    data.setdefault("widevine_cdm_mode", "auto")
+    data.setdefault("widevine_cdm_path", "")
     data.setdefault("ui_mode", "light")
     data.setdefault("social_notify_desktop", True)
     data.setdefault("social_notify_on_success", False)
@@ -549,6 +551,15 @@ def get_settings():
     data.setdefault("social_missed_grace_minutes", 60)
     data["profile_defaults"] = profile_defaults.get_profile_defaults()
     data["data_dir"] = str(config.DATA_DIR)
+    try:
+        _, _, caps = chromium.resolve_build("")
+    except Exception:  # noqa: BLE001
+        caps = frozenset()
+    data["widevine_status"] = widevine.get_status(
+        mode=str(data["widevine_cdm_mode"] or "auto"),
+        custom_path=str(data["widevine_cdm_path"] or ""),
+        capabilities=caps,
+    )
     return {"data": data}
 
 
@@ -610,6 +621,27 @@ def put_settings(payload: dict[str, Any]):
             payload["profile_defaults"] = defaults
         except ValueError as exc:
             raise HTTPException(422, detail={"code": "INVALID_PROFILE_DEFAULTS", "message": str(exc)}) from exc
+    if "widevine_cdm_mode" in payload:
+        raw_wv_mode = str(payload["widevine_cdm_mode"] or "").strip().lower()
+        if raw_wv_mode not in widevine.VALID_MODES:
+            raise HTTPException(
+                422,
+                detail={"code": "INVALID_WIDEVINE_MODE", "message": "Widevine CDM 模式无效，仅支持 auto / custom / off"},
+            )
+        payload["widevine_cdm_mode"] = raw_wv_mode
+    if "widevine_cdm_path" in payload:
+        payload["widevine_cdm_path"] = widevine.sanitize_custom_path(payload["widevine_cdm_path"])
+    if "widevine_cdm_mode" in payload or "widevine_cdm_path" in payload:
+        eff_wv_mode = payload.get("widevine_cdm_mode", db.get_setting("widevine_cdm_mode", "auto"))
+        eff_wv_path = payload.get("widevine_cdm_path", db.get_setting("widevine_cdm_path", ""))
+        if eff_wv_mode == "custom" and eff_wv_path and widevine.validate_cdm_dir(eff_wv_path) is None:
+            raise HTTPException(
+                422,
+                detail={
+                    "code": "INVALID_WIDEVINE_PATH",
+                    "message": "自定义 Widevine CDM 目录无效（需包含 manifest.json 与当前架构的 _platform_specific 动态库）",
+                },
+            )
     allowed = set(config.DEFAULTS)
     for key, value in payload.items():
         if key in allowed:
