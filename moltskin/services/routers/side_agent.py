@@ -173,7 +173,9 @@ def capture_side_agent_window_preview(profile_id: str):
 @router.post("/api/v1/agent/chat")
 def chat_side_agent_stream(payload: dict[str, Any]):
     message = str(payload.get("message") or "").strip()
-    if not message:
+    raw_media = payload.get("attached_media")
+    attached_media = [x for x in raw_media if isinstance(x, (dict, str))] if isinstance(raw_media, list) else None
+    if not message and not attached_media:
         raise HTTPException(422, detail={"code": "EMPTY_MESSAGE", "message": "请输入对话指令"})
     session_id = str(payload.get("session_id") or "")
     mode = str(payload.get("mode") or "")
@@ -193,6 +195,7 @@ def chat_side_agent_stream(payload: dict[str, Any]):
             model=model,
             pinned_profile_ids=pinned,
             attached_endpoints=attached_endpoints,
+            attached_media=attached_media,
             workspace=workspace,
         ),
         media_type="text/event-stream",

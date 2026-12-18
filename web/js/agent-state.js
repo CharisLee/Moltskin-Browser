@@ -108,9 +108,9 @@ const FALLBACK_AGENT_PROVIDERS = [
   { id: "openai", name: "OpenAI", default_base_url: "https://api.openai.com/v1", base_url: "https://api.openai.com/v1", key_placeholder: "sk-proj-…", has_api_key: false, masked_key: "", selected_model: "gpt-4.1", models: [{ id: "gpt-4.1", label: "GPT-4.1" }, { id: "gpt-4.1-mini", label: "GPT-4.1 Mini" }, { id: "gpt-4o", label: "GPT-4o" }, { id: "o4-mini", label: "o4-mini" }] },
   { id: "anthropic", name: "Anthropic Claude", default_base_url: "https://api.anthropic.com/v1", base_url: "https://api.anthropic.com/v1", key_placeholder: "sk-ant-…", has_api_key: false, masked_key: "", selected_model: "claude-sonnet-4-20250514", models: [{ id: "claude-sonnet-4-20250514", label: "Claude Sonnet 4" }, { id: "claude-3-7-sonnet-latest", label: "Claude 3.7 Sonnet" }, { id: "claude-3-5-haiku-latest", label: "Claude 3.5 Haiku" }] },
   { id: "gemini", name: "Google Gemini", default_base_url: "https://generativelanguage.googleapis.com/v1beta/openai", base_url: "https://generativelanguage.googleapis.com/v1beta/openai", key_placeholder: "AIzaSy…", has_api_key: false, masked_key: "", selected_model: "gemini-2.5-flash", models: [{ id: "gemini-2.5-flash", label: "Gemini 2.5 Flash" }, { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro" }] },
-  { id: "qwen", name: "通义千问 (百炼)", default_base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1", base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1", key_placeholder: "sk-…", has_api_key: false, masked_key: "", selected_model: "qwen-plus", models: [{ id: "qwen-plus", label: "Qwen-Plus" }, { id: "qwen-max", label: "Qwen-Max" }, { id: "qwen3-235b-a22b", label: "Qwen3-235B" }] },
+  { id: "qwen", name: "通义千问 (百炼)", default_base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1", base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1", key_placeholder: "sk-…", has_api_key: false, masked_key: "", selected_model: "qwen-plus", models: [{ id: "qwen-plus", label: "Qwen-Plus" }, { id: "qwen-max", label: "Qwen-Max" }, { id: "qwen-vl-max", label: "Qwen-VL-Max (视觉)" }, { id: "qwen3-235b-a22b", label: "Qwen3-235B" }] },
   { id: "volcengine", name: "火山方舟 (豆包)", default_base_url: "https://ark.cn-beijing.volces.com/api/v3", base_url: "https://ark.cn-beijing.volces.com/api/v3", key_placeholder: "API Key…", has_api_key: false, masked_key: "", selected_model: "doubao-seed-1-6-250615", models: [{ id: "doubao-seed-1-6-250615", label: "Doubao Seed 1.6" }, { id: "doubao-1-5-pro-32k-250115", label: "Doubao 1.5 Pro" }] },
-  { id: "moonshot", name: "Moonshot (Kimi)", default_base_url: "https://api.moonshot.cn/v1", base_url: "https://api.moonshot.cn/v1", key_placeholder: "sk-…", has_api_key: false, masked_key: "", selected_model: "kimi-k2-0711-preview", models: [{ id: "kimi-k2-0711-preview", label: "Kimi K2" }, { id: "moonshot-v1-128k", label: "Moonshot v1 128K" }] },
+  { id: "moonshot", name: "Moonshot (Kimi)", default_base_url: "https://api.moonshot.cn/v1", base_url: "https://api.moonshot.cn/v1", key_placeholder: "sk-…", has_api_key: false, masked_key: "", selected_model: "kimi-k2-0711-preview", models: [{ id: "kimi-k2-0711-preview", label: "Kimi K2" }, { id: "kimi-latest", label: "Kimi Latest (视觉)" }, { id: "moonshot-v1-128k", label: "Moonshot v1 128K" }] },
   { id: "openrouter", name: "OpenRouter", default_base_url: "https://openrouter.ai/api/v1", base_url: "https://openrouter.ai/api/v1", key_placeholder: "sk-or-v1-…", has_api_key: false, masked_key: "", selected_model: "anthropic/claude-sonnet-4", models: [{ id: "anthropic/claude-sonnet-4", label: "Claude Sonnet 4 · OR" }, { id: "openai/gpt-4.1", label: "GPT-4.1 · OR" }, { id: "google/gemini-2.5-pro", label: "Gemini 2.5 Pro · OR" }, { id: "deepseek/deepseek-chat-v3-0324", label: "DeepSeek V3 · OR" }] },
   { id: "custom", name: "自定义兼容接口", default_base_url: "https://api.openai.com/v1", base_url: "https://api.openai.com/v1", key_placeholder: "sk-…（本地 Ollama 可填 local）", has_api_key: false, masked_key: "", selected_model: "gpt-4o-mini", models: [{ id: "gpt-4o-mini", label: "gpt-4o-mini (示例)" }] },
 ];
@@ -129,6 +129,7 @@ const agentState = {
   baseUrl: "https://api.deepseek.com",
   model: "deepseek-chat",
   modelLabel: "DeepSeek V4.1 Flash",
+  supportsVision: "no",
   hasApiKey: false,
   maskedKey: "",
   providers: FALLBACK_AGENT_PROVIDERS.map((p) => ({ ...p, models: p.models.map((m) => ({ ...m })) })),
@@ -250,6 +251,7 @@ function applyAgentConfigPayload(cfg) {
   agentState.maskedKey = cfg.masked_key || "";
   agentState.model = cfg.model || "deepseek-chat";
   agentState.modelLabel = cfg.model_label || agentState.model;
+  agentState.supportsVision = cfg.supports_vision || "unknown";
   agentState.mode = cfg.mode || "confirm_account";
   agentState.inputMode = cfg.input_mode || "auto";
   syncProviderFormScope("quick", agentState.provider, agentState.model);
@@ -344,13 +346,77 @@ function syncAgentModeUI() {
   renderAgentWelcomeState(false);
 }
 
+function agentMediaPreviewUrl(u) {
+  if (!u) return "";
+  const s = String(u);
+  if (s.startsWith("/api/v1/social-ops/media/") || s.startsWith("/api/v1/social-ops/evidence/")) {
+    return `${s}${s.includes("?") ? "&" : "?"}token=${encodeURIComponent(TOKEN)}`;
+  }
+  return "";
+}
+
+function renderAgentUserMediaHtml(mediaList) {
+  const items = Array.isArray(mediaList) ? mediaList : [];
+  if (!items.length) return { thumbsHtml: "", videoPinsHtml: "" };
+  const imgThumbs = [];
+  const videoPins = [];
+  for (const m of items) {
+    if (!m || typeof m !== "object") continue;
+    const fname = m.filename || "media";
+    if (m.kind === "image" && m.url) {
+      const src = agentMediaPreviewUrl(m.url);
+      if (src) {
+        imgThumbs.push(
+          `<a class="agent-user-img-thumb" href="${esc(src)}" target="_blank" rel="noopener noreferrer" title="${esc(fname)}"><img src="${esc(src)}" alt="${esc(fname)}" loading="lazy"></a>`
+        );
+        continue;
+      }
+    }
+    videoPins.push(`<span class="agent-user-pin is-media">${m.kind === "video" ? "🎬" : "🖼"} ${esc(fname)}</span>`);
+  }
+  return {
+    thumbsHtml: imgThumbs.length ? `<div class="agent-user-media">${imgThumbs.join("")}</div>` : "",
+    videoPinsHtml: videoPins.join(""),
+  };
+}
+
+function renderAgentNoticeEl(ev) {
+  const box = document.createElement("div");
+  box.className = "agent-bot-notice" + (ev?.level === "warn" ? " is-warn" : "");
+  const txt = document.createElement("span");
+  txt.textContent = ev?.message || "";
+  box.appendChild(txt);
+  if (ev?.code === "VISION_UNSUPPORTED") {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn small";
+    btn.textContent = "切换视觉模型";
+    btn.onclick = () => {
+      go("settings");
+      setTimeout(() => {
+        const provEl = $("sAgentProvider");
+        if (provEl) {
+          provEl.scrollIntoView({ block: "center", behavior: "smooth" });
+          provEl.focus();
+        }
+      }, 100);
+    };
+    box.appendChild(btn);
+  }
+  return box;
+}
+
 async function uploadAgentMediaFiles(fileList) {
   const files = [...(fileList || [])];
   if (!files.length) return;
   let okCnt = 0;
+  let imgCnt = 0;
   for (const file of files) {
     try {
-      const res = await fetch(`/api/v1/social-ops/media?filename=${encodeURIComponent(file.name)}`, {
+      const safeName = file.name && file.name.includes(".")
+        ? file.name
+        : `pasted-${Date.now()}.${(file.type || "image/png").split("/")[1]?.replace("jpeg", "jpg") || "png"}`;
+      const res = await fetch(`/api/v1/social-ops/media?filename=${encodeURIComponent(safeName)}`, {
         method: "POST",
         headers: {
           Authorization: "Bearer " + TOKEN,
@@ -362,12 +428,15 @@ async function uploadAgentMediaFiles(fileList) {
       if (!res.ok) throw new Error(body?.error?.message || "素材上传失败");
       const asset = body.data;
       if (asset?.url && !agentState.attachedMedia.some((m) => m.url === asset.url)) {
+        const kind = asset.kind || (file.type?.startsWith("video/") ? "video" : "image");
         agentState.attachedMedia.push({
+          id: asset.id || "",
           url: asset.url,
-          filename: asset.filename || file.name,
-          kind: asset.kind || (file.type?.startsWith("video/") ? "video" : "image"),
+          filename: asset.filename || safeName,
+          kind,
         });
         okCnt += 1;
+        if (kind === "image") imgCnt += 1;
       }
     } catch (err) {
       toast(err.message || "素材上传失败", true);
@@ -375,7 +444,13 @@ async function uploadAgentMediaFiles(fileList) {
   }
   if (okCnt) {
     renderPinnedWindowChips();
-    toast(`已添加 ${okCnt} 个素材到 AI 对话，可直接交代排入定时发帖日历`);
+    if (imgCnt > 0 && agentState.supportsVision === "no") {
+      toast(`已添加 ${okCnt} 个附件（当前模型不支持直接看图，可切换视觉模型或仅作发帖素材）`);
+    } else if (imgCnt > 0) {
+      toast(`已添加 ${okCnt} 个附件，可直接让 AI 看图分析或排入发帖`);
+    } else {
+      toast(`已添加 ${okCnt} 个素材到 AI 对话，可直接交代排入定时发帖日历`);
+    }
     $("agentInput")?.focus();
   }
 }
@@ -398,8 +473,11 @@ function renderPinnedWindowChips() {
     return `<span class="agent-pin-chip is-endpoint" title="${esc(ep.title)} (${esc(key)})"><span class="pin-ep-ico" aria-hidden="true">⚡</span><span class="pin-name">${esc(ep.title || key)}</span><button type="button" data-unpin-ep="${esc(key)}" aria-label="移除接口"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></span>`;
   }).join("");
   const mediaChips = agentState.attachedMedia.map((m) => {
-    const ico = m.kind === "video" ? "🎬" : "🖼";
-    return `<span class="agent-pin-chip is-media" title="${esc(m.filename)}"><span class="pin-ep-ico" aria-hidden="true">${ico}</span><span class="pin-name">${esc(m.filename)}</span><button type="button" data-unpin-media="${esc(m.url)}" aria-label="移除素材"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></span>`;
+    const thumb = m.kind === "image" ? agentMediaPreviewUrl(m.url) : "";
+    const lead = thumb
+      ? `<img class="agent-chip-thumb" src="${esc(thumb)}" alt="">`
+      : `<span class="pin-ep-ico" aria-hidden="true">${m.kind === "video" ? "🎬" : "🖼"}</span>`;
+    return `<span class="agent-pin-chip is-media" title="${esc(m.filename)}">${lead}<span class="pin-name">${esc(m.filename)}</span><button type="button" data-unpin-media="${esc(m.url)}" aria-label="移除素材"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></span>`;
   }).join("");
   box.innerHTML = winChips + epChips + mediaChips;
   box.querySelectorAll("[data-unpin]").forEach((btn) => {
@@ -422,6 +500,7 @@ function renderPinnedWindowChips() {
       renderPinnedWindowChips();
     };
   });
+  if (typeof syncAgentComposerInputState === "function") syncAgentComposerInputState();
 }
 
 function openPinWindowPopover(anchor) {

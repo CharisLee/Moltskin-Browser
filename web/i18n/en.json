@@ -5406,7 +5406,10 @@
     "当前状态：已由环境变量 MOLTSKIN_WIDEVINE_CDM_PATH 接管（覆盖设置页）": "Status: Overridden by MOLTSKIN_WIDEVINE_CDM_PATH env var",
     "当前状态：环境变量已配置，但当前内核暂不支持外部 Widevine CDM 加载": "Status: Env var configured, but current kernel lacks external Widevine CDM support",
     "当前状态：环境变量 MOLTSKIN_WIDEVINE_CDM_PATH 指向的目录无效": "Status: MOLTSKIN_WIDEVINE_CDM_PATH points to an invalid WidevineCdm directory",
-    "当前状态：模式已更改，点击保存后刷新检测状态": "Status: Mode changed — click Save to refresh detection"
+    "当前状态：模式已更改，点击保存后刷新检测状态": "Status: Mode changed — click Save to refresh detection",
+    "上传、拖入或粘贴图片/视频：图片支持 AI 看图理解，也可用于社媒发帖": "Upload, drop, or paste images/videos: AI can directly inspect images or use media for scheduled posts",
+    "切换视觉模型": "Switch Vision Model",
+    "请查看并分析附带的图片内容": "Please inspect and analyze the attached image(s)"
   },
   "tpl": [
     [

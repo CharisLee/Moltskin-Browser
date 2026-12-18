@@ -23,14 +23,42 @@ def _ensure_token_usage_table(conn) -> None:
     )
 
 
+def _strip_base64_for_estimate(obj: Any) -> tuple[Any, int]:
+    """Replace raw base64 image payloads with a compact marker and count image tokens separately."""
+    if isinstance(obj, list):
+        out = []
+        img_tokens = 0
+        for item in obj:
+            cleaned, extra = _strip_base64_for_estimate(item)
+            out.append(cleaned)
+            img_tokens += extra
+        return out, img_tokens
+    if isinstance(obj, dict):
+        btype = obj.get("type")
+        if btype == "image_url" and isinstance(obj.get("image_url"), dict):
+            url = str(obj["image_url"].get("url") or "")
+            if url.startswith("data:image/"):
+                return {"type": "image_url", "image_url": {"url": "<image>"}}, 800
+        if btype == "image" and isinstance(obj.get("source"), dict) and obj["source"].get("type") == "base64":
+            return {"type": "image", "source": {"type": "base64", "data": "<image>"}}, 800
+        out_d = {}
+        img_tokens = 0
+        for k, v in obj.items():
+            cleaned, extra = _strip_base64_for_estimate(v)
+            out_d[k] = cleaned
+            img_tokens += extra
+        return out_d, img_tokens
+    return obj, 0
+
+
 def _estimate_tokens(obj: Any) -> int:
+    cleaned, image_tokens = _strip_base64_for_estimate(obj)
     try:
-        raw = obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False)
+        raw = cleaned if isinstance(cleaned, str) else json.dumps(cleaned, ensure_ascii=False)
     except Exception:  # noqa: BLE001
-        raw = str(obj or "")
-    if not raw:
-        return 0
-    return max(1, (len(raw) + 2) // 3)
+        raw = str(cleaned or "")
+    text_tokens = max(1, (len(raw) + 2) // 3) if raw else 0
+    return text_tokens + image_tokens
 
 
 def record_token_usage(provider: str, model: str, input_tokens: int, output_tokens: int) -> None:

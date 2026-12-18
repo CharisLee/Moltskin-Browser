@@ -178,6 +178,9 @@ async function consumeAgentSSE(path, payload, botContainer) {
         } else if (ev.type === "confirm_resolved") {
           agentState.awaitingConfirmPids.clear();
           syncAgentMonitorChrome();
+        } else if (ev.type === "notice") {
+          resetTextSegment();
+          botContainer.appendChild(renderAgentNoticeEl(ev));
         } else if (ev.type === "error") {
           const errBox = document.createElement("div");
           errBox.className = "agent-bot-err";
@@ -228,7 +231,10 @@ function syncAgentComposerInputState() {
   const inp = $("agentInput");
   const box = $("agentComposerBox");
   if (!inp || !box) return;
-  box.classList.toggle("has-text", Boolean(inp.value.trim()));
+  const hasPayload = Boolean(
+    inp.value.trim() || agentState.attachedMedia.length || agentState.attachedEndpoints.length
+  );
+  box.classList.toggle("has-text", hasPayload);
   if (!CSS.supports("field-sizing", "content")) {
     inp.style.height = "auto";
     inp.style.height = Math.min(152, Math.max(46, inp.scrollHeight)) + "px";
@@ -242,7 +248,10 @@ async function sendAgentPrompt(customText) {
   const sentEndpoints = [...agentState.attachedEndpoints];
   const sentMedia = [...agentState.attachedMedia];
   if (!text && sentMedia.length) {
-    text = `请帮我把附带的 ${sentMedia.length} 个素材排入定时发帖日历`;
+    const hasImg = sentMedia.some((m) => m.kind === "image");
+    text = hasImg
+      ? "请查看并分析附带的图片内容"
+      : `请帮我把附带的 ${sentMedia.length} 个素材排入定时发帖日历`;
   } else if (!text && sentEndpoints.length) {
     text = `请帮我调用已拖入的采集接口（${sentEndpoints.map((e) => e.title || e.endpoint).join("、")}）并整理结果`;
   }
@@ -262,7 +271,8 @@ async function sendAgentPrompt(customText) {
   const timeline = $("agentTimeline");
   const uBubble = document.createElement("div");
   uBubble.className = "agent-msg-user";
-  if (agentState.pinnedIds.length || sentEndpoints.length || sentMedia.length) {
+  const mediaParts = renderAgentUserMediaHtml(sentMedia);
+  if (agentState.pinnedIds.length || sentEndpoints.length || mediaParts.videoPinsHtml || mediaParts.thumbsHtml) {
     const winPinsHtml = agentState.pinnedIds.map((pid) => {
       const p = state.profiles.find((x) => x.id === pid);
       return `<span class="agent-user-pin">@ ${esc(p ? `#${profileSeq(pid)} ${p.name}` : pid)}</span>`;
@@ -270,10 +280,8 @@ async function sendAgentPrompt(customText) {
     const epPinsHtml = sentEndpoints.map((ep) =>
       `<span class="agent-user-pin is-endpoint">⚡ ${esc(ep.title || ep.endpoint)}</span>`
     ).join("");
-    const mediaPinsHtml = sentMedia.map((m) =>
-      `<span class="agent-user-pin is-media">${m.kind === "video" ? "🎬" : "🖼"} ${esc(m.filename)}</span>`
-    ).join("");
-    uBubble.innerHTML = `<div class="agent-user-pins">${winPinsHtml}${epPinsHtml}${mediaPinsHtml}</div><div class="agent-msg-user-text">${esc(text)}</div>`;
+    const allPins = `${winPinsHtml}${epPinsHtml}${mediaParts.videoPinsHtml}`;
+    uBubble.innerHTML = `${allPins ? `<div class="agent-user-pins">${allPins}</div>` : ""}${mediaParts.thumbsHtml}<div class="agent-msg-user-text">${esc(text)}</div>`;
   } else {
     const txtDiv = document.createElement("div");
     txtDiv.className = "agent-msg-user-text";
@@ -291,18 +299,15 @@ async function sendAgentPrompt(customText) {
   timeline.appendChild(botBox);
   scrollAgentBottom();
 
-  const payloadMsg = sentMedia.length
-    ? `${text}\n\n[已上传并附带以下视频/图片素材，可直接传入 schedule_calendar_post 的 media_urls：\n${sentMedia.map((m) => `- ${m.filename} (${m.kind}): ${m.url}`).join("\n")}\n]`
-    : text;
-
   await consumeAgentSSE("/agent/chat", {
-    message: payloadMsg,
+    message: text,
     session_id: agentState.sessionId,
     mode: agentState.mode,
     input_mode: agentState.inputMode,
     model: `${agentState.provider}::${agentState.model}`,
     pinned_profile_ids: agentState.pinnedIds,
     attached_endpoints: sentEndpoints,
+    attached_media: sentMedia,
     workspace: localStorage.getItem("moltskin.ws_mode") || "base",
   }, botBox);
 }
@@ -406,6 +411,17 @@ $("agentInput").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
     e.preventDefault();
     sendAgentPrompt();
+  }
+});
+$("agentInput").addEventListener("paste", (e) => {
+  const items = Array.from(e.clipboardData?.items || []);
+  const imgFiles = items
+    .filter((it) => it.kind === "file" && String(it.type || "").startsWith("image/"))
+    .map((it) => it.getAsFile())
+    .filter(Boolean);
+  if (imgFiles.length) {
+    e.preventDefault();
+    uploadAgentMediaFiles(imgFiles);
   }
 });
 if ($("agentWelcomeHero")) {

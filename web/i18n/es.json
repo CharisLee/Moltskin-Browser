@@ -5403,7 +5403,10 @@
     "当前状态：已由环境变量 MOLTSKIN_WIDEVINE_CDM_PATH 接管（覆盖设置页）": "Estado: Anulado por la variable MOLTSKIN_WIDEVINE_CDM_PATH",
     "当前状态：环境变量已配置，但当前内核暂不支持外部 Widevine CDM 加载": "Estado: Variable configurada, pero el núcleo actual no admite Widevine CDM externo",
     "当前状态：环境变量 MOLTSKIN_WIDEVINE_CDM_PATH 指向的目录无效": "Estado: MOLTSKIN_WIDEVINE_CDM_PATH apunta a un directorio no válido",
-    "当前状态：模式已更改，点击保存后刷新检测状态": "Estado: Modo cambiado — haz clic en Guardar para actualizar"
+    "当前状态：模式已更改，点击保存后刷新检测状态": "Estado: Modo cambiado — haz clic en Guardar para actualizar",
+    "上传、拖入或粘贴图片/视频：图片支持 AI 看图理解，也可用于社媒发帖": "Sube, arrastra o pega imágenes/videos: la IA analiza imágenes directamente o las usa para publicaciones",
+    "切换视觉模型": "Cambiar modelo visual",
+    "请查看并分析附带的图片内容": "Por favor revisa y analiza la imagen adjunta"
   },
   "tpl": [
     [

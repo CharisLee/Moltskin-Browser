@@ -403,14 +403,16 @@ async function loadSavedAgentThread(threadId) {
         u.className = "agent-msg-user";
         const pins = Array.isArray(ev.pinned) ? ev.pinned : [];
         const eps = Array.isArray(ev.endpoints) ? ev.endpoints : [];
-        if (pins.length || eps.length) {
+        const media = Array.isArray(ev.media) ? ev.media : [];
+        const mediaParts = renderAgentUserMediaHtml(media);
+        if (pins.length || eps.length || mediaParts.videoPinsHtml || mediaParts.thumbsHtml) {
           const pinsHtml = pins.map((pid) => {
             const p = state.profiles.find((x) => x.id === pid);
             return `<span class="agent-user-pin">@ ${esc(p ? `#${profileSeq(pid)} ${p.name}` : pid)}</span>`;
           }).join("") + eps.map((ep) =>
             `<span class="agent-user-pin is-endpoint">⚡ ${esc(ep.title || ep.endpoint || `${ep.platform}/${ep.action}`)}</span>`
-          ).join("");
-          u.innerHTML = `<div class="agent-user-pins">${pinsHtml}</div><div class="agent-msg-user-text">${esc(ev.text || "")}</div>`;
+          ).join("") + mediaParts.videoPinsHtml;
+          u.innerHTML = `${pinsHtml ? `<div class="agent-user-pins">${pinsHtml}</div>` : ""}${mediaParts.thumbsHtml}<div class="agent-msg-user-text">${esc(ev.text || "")}</div>`;
         } else {
           const td = document.createElement("div");
           td.className = "agent-msg-user-text";
@@ -431,6 +433,8 @@ async function loadSavedAgentThread(threadId) {
             <div class="agent-step-body"><strong>${esc(ev.title || ev.tool)}</strong><small>${esc(agentStepSummary(ev))}</small></div>`;
           curBot.appendChild(s);
           if (ev.card) curBot.appendChild(renderStructuredCard(ev.card));
+        } else if (ev.type === "notice") {
+          curBot.appendChild(renderAgentNoticeEl(ev));
         } else if (ev.type === "bot_text") {
           const t = document.createElement("div");
           t.className = "agent-bot-text";

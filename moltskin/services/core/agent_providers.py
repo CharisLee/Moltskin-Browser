@@ -12,7 +12,7 @@ from . import db
 from .secret_store import decrypt, encrypt
 
 DEEPSEEK_BASE_URL = "https://api.deepseek.com"
-DEEPSEEK_MODELS = ("deepseek-chat", "deepseek-reasoner")
+DEEPSEEK_MODELS = ("deepseek-chat", "deepseek-flash", "deepseek-reasoner", "deepseek-v4-pro")
 AGENT_MODES = ("confirm_account", "confirm_publish", "auto")
 AGENT_INPUT_MODES = ("auto", "fast", "human")
 
@@ -31,8 +31,10 @@ AGENT_PROVIDERS: dict[str, dict[str, Any]] = {
         "default_base_url": "https://api.deepseek.com",
         "key_placeholder": "sk-…",
         "models": [
-            {"id": "deepseek-chat", "label": "DeepSeek V4.1 Flash"},
-            {"id": "deepseek-reasoner", "label": "DeepSeek R1"},
+            {"id": "deepseek-chat", "label": "DeepSeek Chat (V4.1 Flash)"},
+            {"id": "deepseek-flash", "label": "DeepSeek Flash (视觉)"},
+            {"id": "deepseek-reasoner", "label": "DeepSeek Reasoner (思考)"},
+            {"id": "deepseek-v4-pro", "label": "DeepSeek V4 Pro"},
         ],
     },
     "openai": {
@@ -80,6 +82,7 @@ AGENT_PROVIDERS: dict[str, dict[str, Any]] = {
         "models": [
             {"id": "qwen-plus", "label": "Qwen-Plus"},
             {"id": "qwen-max", "label": "Qwen-Max"},
+            {"id": "qwen-vl-max", "label": "Qwen-VL-Max (视觉)"},
             {"id": "qwen3-235b-a22b", "label": "Qwen3-235B"},
         ],
     },
@@ -102,6 +105,7 @@ AGENT_PROVIDERS: dict[str, dict[str, Any]] = {
         "key_placeholder": "sk-…",
         "models": [
             {"id": "kimi-k2-0711-preview", "label": "Kimi K2"},
+            {"id": "kimi-latest", "label": "Kimi Latest (视觉)"},
             {"id": "moonshot-v1-128k", "label": "Moonshot v1 128K"},
         ],
     },
@@ -261,6 +265,10 @@ def _read_agent_config() -> tuple[dict[str, Any], dict[str, str]]:
             saved_m = legacy_m if legacy_m in DEEPSEEK_MODELS else "deepseek-chat"
         sel_m = saved_m or default_m
         merged_models = _provider_models_with_custom(pid, sel_m, fetched_list)
+        from .agent_vision import model_vision_support
+
+        for m_item in merged_models:
+            m_item["supports_vision"] = model_vision_support(pid, m_item["id"])
         providers_out.append(
             {
                 "id": pid,
@@ -284,6 +292,8 @@ def _read_agent_config() -> tuple[dict[str, Any], dict[str, str]]:
         (m["label"] for m in active_entry["models"] if m["id"] == active_model),
         active_model,
     )
+    from .agent_vision import model_vision_support
+
     return {
         "provider": provider_id,
         "provider_name": active_entry["name"],
@@ -296,6 +306,7 @@ def _read_agent_config() -> tuple[dict[str, Any], dict[str, str]]:
         "masked_key": active_entry["masked_key"],
         "model": active_model,
         "model_label": active_label,
+        "supports_vision": model_vision_support(provider_id, active_model),
         "mode": mode,
         "input_mode": input_mode,
         "providers": providers_out,

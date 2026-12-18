@@ -17,6 +17,7 @@ import uuid
 import httpx
 
 from . import (
+    agent_vision,
     cdp,
     db,
     live_view,
@@ -209,6 +210,7 @@ def build_scoped_llm_messages(
             "## 全局能力说明\n"
             "- 你默认掌握 Moltskin 全部业务模块（基础指纹窗口、社媒运营、数据采集 / 211 个采集接口、跨境电商、AI 网页）的能力，无需用户手动切换或拖入模块即可直接调度。\n"
             "- 调用 `run_scrape` 成功后，界面会自动渲染「本次调用 + 表格/JSON 预览 + 一键导出 Excel/CSV/JSON/Markdown」卡片；如果是通过 `run_browser_steps` 手动读取或自行整理的数据，且用户需要表格 / Excel / CSV / JSON 导出，**务必调用 `export_data_table(title, rows)` 生成一键导出卡片**，绝不要回复「无法生成 .xlsx」。\n"
+            "- 当用户在对话中上传图片附件且当前模型支持多模态视觉输入时，图片像素会随用户消息直接送达模型，请直接看图识别文字、界面选项或报错信息并回答；若用户同时希望将该素材用于社媒发帖，仍可直接使用附带的 `/api/v1/social-ops/media/...` 路径。\n"
             "- 当采集返回 0 条或触发风控/验证/地区限制时（界面已自动附上现场截图）：先结合页面标题、URL 与状态分析原因（是否窗口被风控、IP 地区受限、需要登录或验证码），不要盲目用同一窗口重试，而是明确提供 3 个选择让用户决定：① 换一个已有窗口重试；② 由你调用 `create_profile` 生成一个全新独立指纹窗口再试；③ 用户自行打开该窗口处理（如切地区、登录或过验证）后再继续。"
         )
     except Exception:  # noqa: BLE001 - skill catalog must never break chat
@@ -425,6 +427,41 @@ def _trim_messages_preserving_turns(messages: list[dict[str, Any]], limit: int =
 
 
 
+def _to_anthropic_user_blocks(raw_content: Any) -> list[dict[str, Any]]:
+    if isinstance(raw_content, list):
+        blocks: list[dict[str, Any]] = []
+        for item in raw_content:
+            if not isinstance(item, dict):
+                continue
+            itype = item.get("type")
+            if itype == "text":
+                txt = str(item.get("text") or "")
+                if txt:
+                    blocks.append({"type": "text", "text": txt})
+            elif itype == "image" and isinstance(item.get("source"), dict):
+                blocks.append({"type": "image", "source": dict(item["source"])})
+            elif itype == "image_url" and isinstance(item.get("image_url"), dict):
+                url = str(item["image_url"].get("url") or "")
+                if url.startswith("data:") and ";base64," in url:
+                    header, b64_data = url.split(";base64,", 1)
+                    media_type = header[5:].strip() or "image/jpeg"
+                    if b64_data:
+                        blocks.append(
+                            {
+                                "type": "image",
+                                "source": {
+                                    "type": "base64",
+                                    "media_type": media_type,
+                                    "data": b64_data,
+                                },
+                            }
+                        )
+        if blocks:
+            return blocks
+        return [{"type": "text", "text": " "}]
+    return [{"type": "text", "text": str(raw_content or " ")}]
+
+
 def _build_anthropic_request_payload(messages: list[dict[str, Any]], model: str) -> dict[str, Any]:
     sys_parts: list[str] = []
     conv: list[dict[str, Any]] = []
@@ -435,11 +472,11 @@ def _build_anthropic_request_payload(messages: list[dict[str, Any]], model: str)
                 sys_parts.append(str(msg["content"]))
             continue
         if role == "user":
-            block = {"type": "text", "text": str(msg.get("content") or " ")}
+            blocks = _to_anthropic_user_blocks(msg.get("content"))
             if conv and conv[-1]["role"] == "user":
-                conv[-1]["content"].append(block)
+                conv[-1]["content"].extend(blocks)
             else:
-                conv.append({"role": "user", "content": [block]})
+                conv.append({"role": "user", "content": blocks})
             continue
         if role == "assistant":
             blocks: list[dict[str, Any]] = []
@@ -635,9 +672,13 @@ def stream_deepseek_completion(
         )
         return
 
+    clean_messages = [
+        {k: v for k, v in m.items() if k != "attachments"} if isinstance(m, dict) else m
+        for m in messages
+    ]
     payload: dict[str, Any] = {
         "model": eff_model,
-        "messages": messages,
+        "messages": clean_messages,
         "tools": get_active_agent_tools(),
         "stream": True,
     }
@@ -1259,6 +1300,7 @@ class AgentOrchestrator:
         model: str = "",
         pinned_profile_ids: list[str] | None = None,
         attached_endpoints: list[dict[str, Any]] | None = None,
+        attached_media: list[dict[str, Any]] | None = None,
         workspace: str = "",
         completion_fn: Callable[..., Iterator[dict[str, Any]]] | None = None,
     ) -> Iterator[str]:
@@ -1300,7 +1342,15 @@ class AgentOrchestrator:
                 if msg.get("role") == "assistant":
                     msg.pop("reasoning_content", None)
 
+            normalized_media = agent_vision.normalize_attached_media(attached_media, inline_text=user_message)
             clean_prompt = user_message.strip()
+            if not clean_prompt and normalized_media:
+                has_img = any(m["kind"] == "image" for m in normalized_media)
+                clean_prompt = (
+                    "请查看并分析附带的图片内容"
+                    if has_img
+                    else f"请帮我把附带的 {len(normalized_media)} 个素材排入定时发帖日历"
+                )
             if (
                 not sess.title_custom
                 and (sess.title == "新对话" or sess.title.lower() in _GENERIC_GREETINGS)
@@ -1370,13 +1420,29 @@ class AgentOrchestrator:
                         f"用户说的「这个/它/帮我爬一下」即指上述接口，请直接调用 run_scrape 执行，不要说没收到附件或链接]\n"
                         f"{clean_prompt}"
                     )
-            sess.messages.append({"role": "user", "content": llm_user_content})
-            sess.ui_events.append({
+            if normalized_media and not any(m["url"] in llm_user_content for m in normalized_media):
+                media_lines = "\n".join(
+                    f"- {m['filename']} ({m['kind']}): {m['url']}"
+                    for m in normalized_media
+                )
+                llm_user_content = (
+                    f"{llm_user_content}\n\n"
+                    f"[用户附带的本地媒体附件（图片已随多模态输入传入模型；如需排入定时发帖，可将以下 URL 传入 schedule_calendar_post 的 media_urls）：\n"
+                    f"{media_lines}\n]"
+                )
+            user_msg: dict[str, Any] = {"role": "user", "content": llm_user_content}
+            if normalized_media:
+                user_msg["attachments"] = normalized_media
+            sess.messages.append(user_msg)
+            user_ui_ev: dict[str, Any] = {
                 "type": "user",
                 "text": clean_prompt,
                 "pinned": list(sess.pinned_profile_ids),
                 "endpoints": list(sess.attached_endpoints),
-            })
+            }
+            if normalized_media:
+                user_ui_ev["media"] = normalized_media
+            sess.ui_events.append(user_ui_ev)
             yield from self._drive_loop(
                 sess,
                 mode=eff_mode,
@@ -1616,6 +1682,11 @@ class AgentOrchestrator:
     ) -> Iterator[str]:
         ev_flag = cancel_ev or sess.cancel_event
         max_rounds = 14
+        target_info = resolve_model_target(model, fallback_api_key=api_key)
+        vision_support = agent_vision.model_vision_support(target_info["provider"], target_info["model"])
+        vision_model_label = f"{target_info['provider_name']} / {target_info['model']}"
+        vision_fallback_disabled = False
+        vision_notice_sent = False
         try:
             for _ in range(max_rounds):
                 if ev_flag.is_set():
@@ -1629,14 +1700,87 @@ class AgentOrchestrator:
                     attached_endpoints=sess.attached_endpoints,
                 )
 
-                assistant_msg: dict[str, Any] | None = None
-                for ev in completion_fn(
-                    scoped_msgs, model=model, api_key=api_key, cancel_event=ev_flag
+                vision_enabled = (vision_support != "no") and (not vision_fallback_disabled)
+                wire_msgs, vision_meta = agent_vision.hydrate_messages_for_wire(
+                    scoped_msgs,
+                    vision_enabled=vision_enabled,
+                    model_label=vision_model_label,
+                )
+
+                if vision_meta["latest_has_images"] and not vision_enabled and not vision_notice_sent:
+                    notice_ev = {
+                        "type": "notice",
+                        "code": "VISION_UNSUPPORTED",
+                        "level": "warn",
+                        "message": agent_vision.build_vision_unsupported_notice(
+                            target_info["model"], target_info["provider_name"]
+                        ),
+                    }
+                    sess.ui_events.append(notice_ev)
+                    yield _sse(notice_ev)
+                    vision_notice_sent = True
+                elif (
+                    vision_enabled
+                    and vision_meta["latest_has_images"]
+                    and vision_meta["failed_images"] > 0
+                    and vision_meta["hydrated_images"] == 0
+                    and not vision_notice_sent
                 ):
-                    if ev["type"] == "_assistant_done":
-                        assistant_msg = ev["message"]
+                    notice_ev = {
+                        "type": "notice",
+                        "code": "VISION_IMAGE_UNREADABLE",
+                        "level": "warn",
+                        "message": "附带的图片文件无法读取或格式已损坏，本次将以纯文本方式继续对话。",
+                    }
+                    sess.ui_events.append(notice_ev)
+                    yield _sse(notice_ev)
+                    vision_notice_sent = True
+
+                assistant_msg: dict[str, Any] | None = None
+                emitted_any = False
+                try:
+                    for ev in completion_fn(
+                        wire_msgs, model=model, api_key=api_key, cancel_event=ev_flag
+                    ):
+                        if ev["type"] == "_assistant_done":
+                            assistant_msg = ev["message"]
+                        else:
+                            emitted_any = True
+                            yield _sse(ev)
+                except AgentError as exc:
+                    if (
+                        not emitted_any
+                        and vision_enabled
+                        and vision_meta["hydrated_images"] > 0
+                        and agent_vision.is_vision_unsupported_error(str(exc))
+                    ):
+                        vision_fallback_disabled = True
+                        if not vision_notice_sent:
+                            notice_ev = {
+                                "type": "notice",
+                                "code": "VISION_UNSUPPORTED",
+                                "level": "warn",
+                                "message": agent_vision.build_vision_unsupported_notice(
+                                    target_info["model"], target_info["provider_name"]
+                                ),
+                            }
+                            sess.ui_events.append(notice_ev)
+                            yield _sse(notice_ev)
+                            vision_notice_sent = True
+                        fallback_msgs, _ = agent_vision.hydrate_messages_for_wire(
+                            scoped_msgs,
+                            vision_enabled=False,
+                            model_label=vision_model_label,
+                        )
+                        for ev in completion_fn(
+                            fallback_msgs, model=model, api_key=api_key, cancel_event=ev_flag
+                        ):
+                            if ev["type"] == "_assistant_done":
+                                assistant_msg = ev["message"]
+                            else:
+                                yield _sse(ev)
                     else:
-                        yield _sse(ev)
+                        raise
 
                 if assistant_msg is None:
                     break
