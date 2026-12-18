@@ -5398,7 +5398,12 @@
     "当前状态：已就绪": "Статус: готово",
     "当前状态：当前内核暂不支持外部 Widevine CDM 加载": "Статус: поточне ядро ще не підтримує зовнішній Widevine CDM",
     "当前状态：请填写有效的 WidevineCdm 目录": "Статус: вкажіть коректну теку WidevineCdm",
-    "当前状态：未检测到本机 Chrome / Edge / Brave 的 Widevine CDM": "Статус: Widevine CDM не знайдено в локальному Chrome / Edge / Brave"
+    "当前状态：未检测到本机 Chrome / Edge / Brave 的 Widevine CDM": "Статус: Widevine CDM не знайдено в локальному Chrome / Edge / Brave",
+    "当前状态：已由环境变量 MOLTSKIN_WIDEVINE_CDM_PATH 禁用（覆盖设置页）": "Статус: Вимкнено через MOLTSKIN_WIDEVINE_CDM_PATH (перевизначає налаштування)",
+    "当前状态：已由环境变量 MOLTSKIN_WIDEVINE_CDM_PATH 接管（覆盖设置页）": "Статус: Перевизначено змінною MOLTSKIN_WIDEVINE_CDM_PATH",
+    "当前状态：环境变量已配置，但当前内核暂不支持外部 Widevine CDM 加载": "Статус: Змінну задано, але поточне ядро не підтримує зовнішній Widevine CDM",
+    "当前状态：环境变量 MOLTSKIN_WIDEVINE_CDM_PATH 指向的目录无效": "Статус: MOLTSKIN_WIDEVINE_CDM_PATH вказує на недійсний каталог",
+    "当前状态：模式已更改，点击保存后刷新检测状态": "Статус: Режим змінено — натисніть «Зберегти», щоб оновити"
   },
   "tpl": [
     [

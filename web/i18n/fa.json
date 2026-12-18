@@ -5398,7 +5398,12 @@
     "当前状态：已就绪": "وضعیت: آماده",
     "当前状态：当前内核暂不支持外部 Widevine CDM 加载": "وضعیت: هسته فعلی هنوز از بارگذاری خارجی Widevine CDM پشتیبانی نمی‌کند",
     "当前状态：请填写有效的 WidevineCdm 目录": "وضعیت: یک پوشه معتبر WidevineCdm وارد کنید",
-    "当前状态：未检测到本机 Chrome / Edge / Brave 的 Widevine CDM": "وضعیت: Widevine CDM در Chrome / Edge / Brave محلی یافت نشد"
+    "当前状态：未检测到本机 Chrome / Edge / Brave 的 Widevine CDM": "وضعیت: Widevine CDM در Chrome / Edge / Brave محلی یافت نشد",
+    "当前状态：已由环境变量 MOLTSKIN_WIDEVINE_CDM_PATH 禁用（覆盖设置页）": "وضعیت: غیرفعال‌شده با MOLTSKIN_WIDEVINE_CDM_PATH (جایگزین تنظیمات)",
+    "当前状态：已由环境变量 MOLTSKIN_WIDEVINE_CDM_PATH 接管（覆盖设置页）": "وضعیت: جایگزین‌شده با متغیر MOLTSKIN_WIDEVINE_CDM_PATH",
+    "当前状态：环境变量已配置，但当前内核暂不支持外部 Widevine CDM 加载": "وضعیت: متغیر تنظیم شده اما هسته فعلی از Widevine CDM خارجی پشتیبانی نمی‌کند",
+    "当前状态：环境变量 MOLTSKIN_WIDEVINE_CDM_PATH 指向的目录无效": "وضعیت: مسیر MOLTSKIN_WIDEVINE_CDM_PATH نامعتبر است",
+    "当前状态：模式已更改，点击保存后刷新检测状态": "وضعیت: حالت تغییر کرد — برای به‌روزرسانی روی ذخیره کلیک کنید"
   },
   "tpl": [
     [

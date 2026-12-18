@@ -5398,7 +5398,12 @@
     "当前状态：已就绪": "Status: Siap",
     "当前状态：当前内核暂不支持外部 Widevine CDM 加载": "Status: Kernel saat ini belum mendukung pemuatan Widevine CDM eksternal",
     "当前状态：请填写有效的 WidevineCdm 目录": "Status: Masukkan folder WidevineCdm yang valid",
-    "当前状态：未检测到本机 Chrome / Edge / Brave 的 Widevine CDM": "Status: Widevine CDM tidak ditemukan di Chrome / Edge / Brave lokal"
+    "当前状态：未检测到本机 Chrome / Edge / Brave 的 Widevine CDM": "Status: Widevine CDM tidak ditemukan di Chrome / Edge / Brave lokal",
+    "当前状态：已由环境变量 MOLTSKIN_WIDEVINE_CDM_PATH 禁用（覆盖设置页）": "Status: Dinonaktifkan oleh MOLTSKIN_WIDEVINE_CDM_PATH (menimpa Pengaturan)",
+    "当前状态：已由环境变量 MOLTSKIN_WIDEVINE_CDM_PATH 接管（覆盖设置页）": "Status: Ditimpa oleh variabel MOLTSKIN_WIDEVINE_CDM_PATH",
+    "当前状态：环境变量已配置，但当前内核暂不支持外部 Widevine CDM 加载": "Status: Variabel disetel, tetapi kernel saat ini belum mendukung Widevine CDM eksternal",
+    "当前状态：环境变量 MOLTSKIN_WIDEVINE_CDM_PATH 指向的目录无效": "Status: MOLTSKIN_WIDEVINE_CDM_PATH menunjuk ke direktori tidak valid",
+    "当前状态：模式已更改，点击保存后刷新检测状态": "Status: Mode berubah — klik Simpan untuk menyegarkan status"
   },
   "tpl": [
     [

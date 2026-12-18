@@ -216,6 +216,65 @@ def test_settings_api_widevine_roundtrip_and_validation(api, tmp_path, monkeypat
     off = api.put("/api/v1/settings", json={"widevine_cdm_mode": "off"})
     assert off.status_code == 200
     assert off.json()["data"]["widevine_status"]["reason"] == "disabled"
+    assert off.json()["data"]["widevine_status"]["env_override"] is False
+
+
+def test_discover_system_cdm_prefers_stable_chrome_over_canary_and_beta(tmp_path, monkeypatch):
+    stable = _make_fake_cdm_dir(tmp_path / "chrome_stable", version="4.10.3112.0")
+    beta = _make_fake_cdm_dir(tmp_path / "chrome_beta", version="4.10.3180.0")
+    canary = _make_fake_cdm_dir(tmp_path / "chrome_canary", version="4.10.3200.0")
+    edge = _make_fake_cdm_dir(tmp_path / "edge_stable", version="4.10.3150.0")
+
+    monkeypatch.setattr(
+        widevine,
+        "system_cdm_candidates",
+        lambda **_kw: [
+            ("Google Chrome Canary", canary),
+            ("Google Chrome Beta", beta),
+            ("Microsoft Edge", edge),
+            ("Google Chrome", stable),
+        ],
+    )
+    picked = widevine.discover_system_cdm()
+    assert picked is not None
+    assert picked.source == "Google Chrome"
+    assert picked.version == "4.10.3112.0"
+
+    # When only Canary is installed, it still works as a fallback
+    monkeypatch.setattr(widevine, "system_cdm_candidates", lambda **_kw: [("Google Chrome Canary", canary)])
+    fallback = widevine.discover_system_cdm()
+    assert fallback is not None
+    assert fallback.source == "Google Chrome Canary"
+    assert fallback.version == "4.10.3200.0"
+
+
+def test_widevine_status_exposes_env_override_consistent_with_launch(tmp_path, monkeypatch):
+    env_dir = _make_fake_cdm_dir(tmp_path / "env_wv", version="4.10.3112.0")
+    caps = frozenset({native.CAPABILITY, native.WIDEVINE_CDM_PATH_CAPABILITY})
+
+    # Env path active while Settings mode is "off": status must match launch (ready + env_override)
+    monkeypatch.setenv("MOLTSKIN_WIDEVINE_CDM_PATH", str(env_dir))
+    st_active = widevine.get_status(mode="off", capabilities=caps, cache_root=tmp_path / "cache")
+    assert st_active["env_override"] is True
+    assert st_active["effective_mode"] == "env"
+    assert st_active["ready"] is True
+    assert st_active["source"] == "env"
+    assert st_active["reason"] == ""
+
+    # Env set to "off" while Settings mode is "auto": status must report disabled via env override
+    monkeypatch.setenv("MOLTSKIN_WIDEVINE_CDM_PATH", "off")
+    st_off = widevine.get_status(mode="auto", capabilities=caps, cache_root=tmp_path / "cache")
+    assert st_off["env_override"] is True
+    assert st_off["effective_mode"] == "env_off"
+    assert st_off["ready"] is False
+    assert st_off["reason"] == "disabled"
+
+    # Invalid env path while Settings mode is "off": reports invalid_custom_path via env override
+    monkeypatch.setenv("MOLTSKIN_WIDEVINE_CDM_PATH", str(tmp_path / "missing"))
+    st_bad = widevine.get_status(mode="off", capabilities=caps, cache_root=tmp_path / "cache")
+    assert st_bad["env_override"] is True
+    assert st_bad["ready"] is False
+    assert st_bad["reason"] == "invalid_custom_path"
 
 
 @pytest.mark.skipif(

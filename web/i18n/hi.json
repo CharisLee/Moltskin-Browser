@@ -5398,7 +5398,12 @@
     "当前状态：已就绪": "स्थिति: तैयार",
     "当前状态：当前内核暂不支持外部 Widevine CDM 加载": "स्थिति: वर्तमान कर्नेल अभी बाहरी Widevine CDM लोडिंग का समर्थन नहीं करता",
     "当前状态：请填写有效的 WidevineCdm 目录": "स्थिति: एक मान्य WidevineCdm फ़ोल्डर दर्ज करें",
-    "当前状态：未检测到本机 Chrome / Edge / Brave 的 Widevine CDM": "स्थिति: स्थानीय Chrome / Edge / Brave में Widevine CDM नहीं मिला"
+    "当前状态：未检测到本机 Chrome / Edge / Brave 的 Widevine CDM": "स्थिति: स्थानीय Chrome / Edge / Brave में Widevine CDM नहीं मिला",
+    "当前状态：已由环境变量 MOLTSKIN_WIDEVINE_CDM_PATH 禁用（覆盖设置页）": "स्थिति: MOLTSKIN_WIDEVINE_CDM_PATH द्वारा अक्षम (सेटिंग्स को ओवरराइड करता है)",
+    "当前状态：已由环境变量 MOLTSKIN_WIDEVINE_CDM_PATH 接管（覆盖设置页）": "स्थिति: MOLTSKIN_WIDEVINE_CDM_PATH पर्यावरण चर द्वारा ओवरराइड",
+    "当前状态：环境变量已配置，但当前内核暂不支持外部 Widevine CDM 加载": "स्थिति: पर्यावरण चर सेट है, लेकिन वर्तमान कर्नेल बाहरी Widevine CDM का समर्थन नहीं करता",
+    "当前状态：环境变量 MOLTSKIN_WIDEVINE_CDM_PATH 指向的目录无效": "स्थिति: MOLTSKIN_WIDEVINE_CDM_PATH अमान्य निर्देशिका की ओर इशारा करता है",
+    "当前状态：模式已更改，点击保存后刷新检测状态": "स्थिति: मोड बदला गया — स्थिति ताज़ा करने के लिए सहेजें पर क्लिक करें"
   },
   "tpl": [
     [

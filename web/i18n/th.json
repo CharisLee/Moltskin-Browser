@@ -5398,7 +5398,12 @@
     "当前状态：已就绪": "สถานะ: พร้อมใช้งาน",
     "当前状态：当前内核暂不支持外部 Widevine CDM 加载": "สถานะ: เคอร์เนลปัจจุบันยังไม่รองรับการโหลด Widevine CDM ภายนอก",
     "当前状态：请填写有效的 WidevineCdm 目录": "สถานะ: โปรดระบุโฟลเดอร์ WidevineCdm ที่ถูกต้อง",
-    "当前状态：未检测到本机 Chrome / Edge / Brave 的 Widevine CDM": "สถานะ: ไม่พบ Widevine CDM ใน Chrome / Edge / Brave บนเครื่อง"
+    "当前状态：未检测到本机 Chrome / Edge / Brave 的 Widevine CDM": "สถานะ: ไม่พบ Widevine CDM ใน Chrome / Edge / Brave บนเครื่อง",
+    "当前状态：已由环境变量 MOLTSKIN_WIDEVINE_CDM_PATH 禁用（覆盖设置页）": "สถานะ: ปิดใช้งานโดย MOLTSKIN_WIDEVINE_CDM_PATH (แทนที่การตั้งค่า)",
+    "当前状态：已由环境变量 MOLTSKIN_WIDEVINE_CDM_PATH 接管（覆盖设置页）": "สถานะ: ถูกแทนที่โดยตัวแปร MOLTSKIN_WIDEVINE_CDM_PATH",
+    "当前状态：环境变量已配置，但当前内核暂不支持外部 Widevine CDM 加载": "สถานะ: ตั้งค่าตัวแปรแล้ว แต่เคอร์เนลปัจจุบันยังไม่รองรับ Widevine CDM ภายนอก",
+    "当前状态：环境变量 MOLTSKIN_WIDEVINE_CDM_PATH 指向的目录无效": "สถานะ: MOLTSKIN_WIDEVINE_CDM_PATH ชี้ไปยังโฟลเดอร์ที่ไม่ถูกต้อง",
+    "当前状态：模式已更改，点击保存后刷新检测状态": "สถานะ: เปลี่ยนโหมดแล้ว — กดบันทึกเพื่ออัปเดตสถานะ"
   },
   "tpl": [
     [

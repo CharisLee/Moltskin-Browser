@@ -218,6 +218,20 @@ def _windows_app_candidates(rel_app_dir: str) -> list[Path]:
     return out
 
 
+_SOURCE_PRIORITY: dict[str, int] = {
+    "Google Chrome": 50,
+    "Microsoft Edge": 40,
+    "Brave Browser": 30,
+    "Chromium": 25,
+    "Google Chrome Beta": 20,
+    "Google Chrome Canary": 10,
+}
+
+
+def _source_priority(label: str) -> int:
+    return _SOURCE_PRIORITY.get(label, 0)
+
+
 def system_cdm_candidates(*, sys_platform: str | None = None) -> list[tuple[str, Path]]:
     """Return ``(browser_label, widevine_dir)`` candidates in application install directories only."""
     plat = (sys_platform or sys.platform).lower()
@@ -225,10 +239,10 @@ def system_cdm_candidates(*, sys_platform: str | None = None) -> list[tuple[str,
     if plat == "darwin":
         apps = (
             ("Google Chrome", "Google Chrome.app", "Google Chrome Framework.framework"),
-            ("Google Chrome Beta", "Google Chrome Beta.app", "Google Chrome Framework.framework"),
-            ("Google Chrome Canary", "Google Chrome Canary.app", "Google Chrome Framework.framework"),
             ("Microsoft Edge", "Microsoft Edge.app", "Microsoft Edge Framework.framework"),
             ("Brave Browser", "Brave Browser.app", "Brave Browser Framework.framework"),
+            ("Google Chrome Beta", "Google Chrome Beta.app", "Google Chrome Framework.framework"),
+            ("Google Chrome Canary", "Google Chrome Canary.app", "Google Chrome Framework.framework"),
         )
         for label, app_name, fw_name in apps:
             for path in _macos_app_candidates(app_name, fw_name):
@@ -236,9 +250,9 @@ def system_cdm_candidates(*, sys_platform: str | None = None) -> list[tuple[str,
     elif plat == "win32":
         apps = (
             ("Google Chrome", r"Google\Chrome\Application"),
-            ("Google Chrome Beta", r"Google\Chrome Beta\Application"),
             ("Microsoft Edge", r"Microsoft\Edge\Application"),
             ("Brave Browser", r"BraveSoftware\Brave-Browser\Application"),
+            ("Google Chrome Beta", r"Google\Chrome Beta\Application"),
         )
         for label, rel in apps:
             for path in _windows_app_candidates(rel):
@@ -246,12 +260,12 @@ def system_cdm_candidates(*, sys_platform: str | None = None) -> list[tuple[str,
     elif plat.startswith("linux"):
         linux_paths = (
             ("Google Chrome", Path("/opt/google/chrome/WidevineCdm")),
-            ("Google Chrome Beta", Path("/opt/google/chrome-beta/WidevineCdm")),
             ("Microsoft Edge", Path("/opt/microsoft/msedge/WidevineCdm")),
             ("Brave Browser", Path("/opt/brave.com/brave/WidevineCdm")),
             ("Chromium", Path("/usr/lib/chromium/WidevineCdm")),
             ("Chromium", Path("/usr/lib64/chromium/WidevineCdm")),
             ("Chromium", Path("/usr/lib/chromium-browser/WidevineCdm")),
+            ("Google Chrome Beta", Path("/opt/google/chrome-beta/WidevineCdm")),
         )
         candidates.extend(linux_paths)
     return candidates
@@ -262,19 +276,27 @@ def discover_system_cdm(
     sys_platform: str | None = None,
     target: tuple[str, str] | None = None,
 ) -> WidevineInfo | None:
-    """Find the newest valid WidevineCdm installed by a local desktop browser."""
+    """Find the best valid WidevineCdm installed by a local desktop browser.
+
+    Prefers stable browser channels (Google Chrome > Edge > Brave > Chromium)
+    over Beta/Canary channels so profiles match mainstream stable Widevine
+    versions, picking the newest version within the highest available channel.
+    """
     effective_target = target or host_cdm_target(sys_platform=sys_platform)
     if effective_target is None:
         return None
     best: WidevineInfo | None = None
+    best_rank: tuple[int, tuple[int, ...]] | None = None
     seen: set[Path] = set()
     for label, cand in system_cdm_candidates(sys_platform=sys_platform):
         info = _validate_single_dir(cand, source=label, target=effective_target)
         if info is None or info.path in seen:
             continue
         seen.add(info.path)
-        if best is None or _version_key(info.version) > _version_key(best.version):
+        rank = (_source_priority(info.source), _version_key(info.version))
+        if best is None or best_rank is None or rank > best_rank:
             best = info
+            best_rank = rank
     return best
 
 
@@ -420,6 +442,7 @@ def get_status(
     norm_mode = normalize_mode(mode)
     clean_custom = sanitize_custom_path(custom_path)
     kernel_supported = bool(capabilities and WIDEVINE_CDM_PATH_CAPABILITY in capabilities)
+    env_override = bool(os.environ.get("MOLTSKIN_WIDEVINE_CDM_PATH", "").strip())
 
     resolved_dir, info, reason = resolve_cdm_dir(
         mode=norm_mode,
@@ -431,17 +454,29 @@ def get_status(
     cached_dir = (root / info.version) if info is not None else None
     has_cache = bool(cached_dir and info is not None and _cache_matches(cached_dir, info))
 
-    if norm_mode == "off":
-        effective_reason = "disabled"
-    elif reason:
-        effective_reason = reason
-    elif not kernel_supported:
-        effective_reason = "kernel_unsupported"
+    if env_override:
+        effective_mode = "env_off" if reason == "disabled" else "env"
+        if reason:
+            effective_reason = reason
+        elif not kernel_supported:
+            effective_reason = "kernel_unsupported"
+        else:
+            effective_reason = ""
     else:
-        effective_reason = ""
+        effective_mode = norm_mode
+        if norm_mode == "off":
+            effective_reason = "disabled"
+        elif reason:
+            effective_reason = reason
+        elif not kernel_supported:
+            effective_reason = "kernel_unsupported"
+        else:
+            effective_reason = ""
 
     return {
         "mode": norm_mode,
+        "effective_mode": effective_mode,
+        "env_override": env_override,
         "custom_path": clean_custom,
         "kernel_supported": kernel_supported,
         "ready": bool(kernel_supported and resolved_dir is not None and effective_reason == ""),

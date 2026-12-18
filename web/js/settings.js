@@ -813,8 +813,25 @@ function syncWidevineUi(st) {
     }
     statusEl.style.color = color || "";
   };
+  if (st && st.env_override) {
+    const ver = st.detected && st.version ? ` · ${st.version}` : "";
+    if (st.reason === "disabled") {
+      setStatus("当前状态：已由环境变量 MOLTSKIN_WIDEVINE_CDM_PATH 禁用（覆盖设置页）", "", "var(--warn, #b45309)");
+    } else if (st.ready) {
+      setStatus("当前状态：已由环境变量 MOLTSKIN_WIDEVINE_CDM_PATH 接管（覆盖设置页）", ver, "var(--accent, #0f766e)");
+    } else if (st.reason === "kernel_unsupported") {
+      setStatus("当前状态：环境变量已配置，但当前内核暂不支持外部 Widevine CDM 加载", ver, "var(--warn, #b45309)");
+    } else {
+      setStatus("当前状态：环境变量 MOLTSKIN_WIDEVINE_CDM_PATH 指向的目录无效", "", "var(--warn, #b45309)");
+    }
+    return;
+  }
   if (!st || mode === "off") {
     if (mode === "off") setStatus("当前状态：已关闭", "", "");
+    return;
+  }
+  if (st.mode && mode !== st.mode) {
+    setStatus("当前状态：模式已更改，点击保存后刷新检测状态", "", "");
     return;
   }
   const srcVer = st.detected ? `${st.source || "Widevine"} ${st.version || ""}`.trim() : "";
@@ -853,9 +870,9 @@ $("saveSettings").onclick = async () => {
       widevine_cdm_path: $("sWidevinePath") ? $("sWidevinePath").value.trim() : "",
       profile_defaults: collectProfileDefaultsForm(),
     })});
-    if (saved && saved.widevine_status) {
-      if (settingsCache) settingsCache.widevine_status = saved.widevine_status;
-      syncWidevineUi(saved.widevine_status);
+    if (saved) {
+      settingsCache = saved;
+      if (saved.widevine_status) syncWidevineUi(saved.widevine_status);
     }
     const directProbeOn = $("sDirectIpProbe") ? $("sDirectIpProbe").value === "true" : true;
     state.directIpProbeEnabled = directProbeOn;
@@ -3002,12 +3019,52 @@ let dashboardPoll = null;
 let dashboardLastFull = 0;
 const dashboardReconcileMs = 90000;
 
+const DASHBOARD_PROFILE_PAGE_CAP = 500;
+
 async function loadDashboardProfiles(statusOnly = false) {
-  const pageSize = Math.max(200, state.profiles.length);
-  const read = size => api("/profiles?page_size=" + size + (statusOnly ? "&status_only=true" : ""));
-  const result = await read(pageSize);
-  if (!statusOnly && result.total > pageSize) return read(result.total);
-  return result;
+  const initialSize = Math.min(DASHBOARD_PROFILE_PAGE_CAP, Math.max(200, state.profiles.length));
+  const readPage = (page, size) => api(
+    "/profiles?page=" + page + "&page_size=" + size + (statusOnly ? "&status_only=true" : "")
+  );
+  const first = await readPage(1, initialSize);
+  const firstItems = Array.isArray(first?.items) ? first.items : [];
+  let total = Number(first?.total || 0);
+  if (total <= firstItems.length || firstItems.length === 0) return first;
+
+  const pageSize = Math.max(1, Math.min(DASHBOARD_PROFILE_PAGE_CAP, Number(first?.page_size || initialSize)));
+  const seen = new Set();
+  const merged = [];
+  const activeIds = new Set(Array.isArray(first?.automation_active_ids) ? first.automation_active_ids : []);
+  for (const item of firstItems) {
+    if (item && !seen.has(item.id)) {
+      seen.add(item.id);
+      merged.push(item);
+    }
+  }
+  const maxPages = Math.min(100, Math.ceil(total / pageSize));
+  for (let page = 2; page <= maxPages; page++) {
+    const chunk = await readPage(page, pageSize);
+    const rows = Array.isArray(chunk?.items) ? chunk.items : [];
+    if (chunk?.total != null) total = Number(chunk.total);
+    if (Array.isArray(chunk?.automation_active_ids)) {
+      for (const id of chunk.automation_active_ids) activeIds.add(id);
+    }
+    for (const item of rows) {
+      if (item && !seen.has(item.id)) {
+        seen.add(item.id);
+        merged.push(item);
+      }
+    }
+    if (rows.length < pageSize || merged.length >= total) break;
+  }
+  return {
+    ...first,
+    items: merged,
+    total,
+    page: 1,
+    page_size: merged.length,
+    ...(statusOnly ? { automation_active_ids: Array.from(activeIds).sort() } : {}),
+  };
 }
 
 function pollDashboard() {
