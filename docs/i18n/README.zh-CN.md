@@ -7,7 +7,7 @@
 ### 面向多账号与 AI Agent 的开源指纹浏览器
 
 <p>
-  <a href="https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.14"><img src="https://img.shields.io/badge/版本-v1.0.14-2563eb?style=flat-square" alt="v1.0.14"></a>
+  <a href="https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.15"><img src="https://img.shields.io/badge/版本-v1.0.15-2563eb?style=flat-square" alt="v1.0.15"></a>
   <img src="https://img.shields.io/badge/内核-Chromium_159.0.8154.59_(10_Orthogonal_C%2B%2B_Patches)-0f172a?style=flat-square" alt="Chromium 159.0.8154.59">
   <img src="https://img.shields.io/badge/运行平台-macOS_arm64_%7C_Windows_x64_%7C_Linux_x86__64-475569?style=flat-square" alt="运行平台">
   <a href="../../LICENSE"><img src="https://img.shields.io/badge/开源协议-MIT-16a34a?style=flat-square" alt="MIT"></a>
@@ -18,9 +18,9 @@
 </p>
 
 <p>
-  <a href="#为什么选择-moltskinv1014-核心能力一览">核心亮点</a> ·
+  <a href="#为什么选择-moltskinv1015-核心能力一览">核心亮点</a> ·
   <a href="#与闭源指纹浏览器及原生自动化的差异">横向对比</a> ·
-  <a href="#下载中心v1014">桌面端下载</a> ·
+  <a href="#下载中心v1015">桌面端下载</a> ·
   <a href="#ai-agent-与开发者接入mcp-与-cdp">MCP / CDP（源码安装）</a> ·
   <a href="#离线测试与可复核原生验收">1 分钟自验脚本</a> ·
   <a href="#快速开始">快速开始</a> ·
@@ -42,30 +42,30 @@
   <img src="../screenshots/product-showcase.png" width="100%" alt="Moltskin 桌面控制台与多环境浏览器工作台">
 </p>
 
-## 为什么选择 Moltskin？（`v1.0.14` 核心能力一览）
+## 为什么选择 Moltskin？（`v1.0.15` 核心能力一览）
 
 | 核心维度 | 开箱即得的能力 |
 | :--- | :--- |
-| **真 C++ Chromium `159` 内核（`38/38`）** | 10 组正交 C++ 子系统补丁（`0001`–`0010`，`103` 个上游文件，`+5,976/-80` 行 diff）——BrowserScan `100%`、CreepJS `0% Headless / 0% Stealth`、`rebrowser-bot-detector 16/16` 与 `20/20` 多表面一致性验证。 |
+| **真 C++ Chromium `159` 内核（`39/39`）** | 10 组正交 C++ 子系统补丁（`0001`–`0010`，`105` 个上游文件，`+6,032/-88` 行 diff）——BrowserScan `100%`、CreepJS `0% Headless / 0% Stealth`、`rebrowser-bot-detector 16/16`、`20/20` 多表面一致性，以及合规外部 Widevine CDM 加载（已随 macOS `v1.0.15` DMG 与 `v115` 内核实装 `39/39`）。 |
 | **300+ 系统出厂字体 + 每窗独立差异化** | 彻底告别“极简 50 字体异常”与“用户私装字体泄漏”两端困境（`macOS 300+129`、`Windows 92+210`、`Linux 34+21`）——BrowserScan 实测 `313–331` 个真实系统字体，且每个窗口字体哈希互不雷同。 |
 | **11,474 套双系统硬件池（无放回零撞车）** | `5,964` 套 macOS Apple Silicon（`M1`–`M5 Max`、15 个系统版本、17 档屏幕）+ `5,510` 套 Windows x64（`14` 款 Intel/NVIDIA/AMD 显卡、5 档 Chrome Client Hints 版本），按真实市占权重**无放回抽取**（实测 567 macOS 与 1,000 Windows 环境均 `0` 撞车）。 |
 | **全局随机硬件模板 + 2,000 行幂等迁移** | 一次配好“整套真机随机硬件 + 固定防关联配方”，单窗新建、批量创建与表格导入（Excel / CSV / JSON / AdsPower / BitBrowser）三路统一生效，并支持 `external_id` 幂等续传与逐行独立事务。 |
 | **快慢双模 AI 操控（`auto` · `fast` / `human`）** | 普通表单与文档自动 `fast` 极速（`119–152 ms`），社媒与高风控页自动切 `human` 费茨/贝塞尔生物特征轨迹；内置零 `Runtime.enable` MCP（`63` 工具）、`moltskin-browser` CLI，及 3 行直连 Playwright / `browser-use` / Stagehand。 |
 | **本地优先安全与瞬时原生体验** | macOS Keychain / Windows DPAPI 主密钥采用 **Fail-Closed** 策略（绝不静默降级明文文件）；直连 IP 探测竞速与缓存非阻塞启动（`122–249 ms`，支持设置页一键关闭）；macOS 关闭最后窗口原生秒退（`105–206 ms`）。 |
 
-### `v1.0.14` 更新亮点
+### `v1.0.15` 更新亮点
 
-- **竖线分隔批量导入与微软 OAuth2 邮箱接码**：支持无引号 `|` 竖线批量导入（`QUOTE_NONE`）及 4–8 列 OAuth2 账号包自动映射；新增单窗口加密 OAuth2 邮箱存储（`email_otp_address` / `email_oauth_enc`）、微软 Graph `Mail.Read` 直连接码（含刷新锁与令牌轮换持久化）及 20 语言 UI。
-- **CDP 快照提速与弹窗优先**：引入隔离世界受限 `snap-ref` DOM 引用（零主世界污染）、默认 `viewport` 视口快照、2-rAF 稳定等待、多匹配定位优先顶层可见弹窗控件，以及 `run_browser_steps` 单窗口 `persist_refs`。
-- **回收站、保险箱与外部编号修复（`#48–#50`）**：`recycle.restore()` 补齐 `_directory_id` 校验（`409 PROFILE_CHANGED`）、运行进程归属校验（`409 PROFILE_RUNNING`）与占位保护（并在 `backup.restore()` 回滚块同步刷新）；保险箱编辑弹窗支持按需查看密码（`POST /api/v1/vault/{id}/reveal`）、关闭清理明文与按修改提交；`external_id` 支持编辑、详情展示与导出（`409 EXTERNAL_ID_CONFLICT`）。
-- **指纹预设与 UA-CH 加固（`#47`）**：Python 侧 Win11 宿主机（`build >= 22000`）预设排除 `windows:10.*` 与省略冗余 `--user-agent=`（恢复高熵 `fullVersionList` / `platformVersion`）**已在 `v1.0.14` 生效**；源码中已更新的 `0001` / `0003` / `0004` / `0008` C++ 补丁（Canvas 矩形路径、`OfflineAudioContext`、`1/64 px` inline/text ClientRects 与 UA-CH）将随下一次 macOS / Windows 内核重编发布。
+- **合规外部 Widevine CDM 加载（`39/39`，`#47`）**：内核开启 `enable_widevine = true`（`bundle_widevine_cdm = false`，**零 Google 闭源二进制随包分发**）并新增 `--moltskin-widevine-cdm-path`；默认 `auto` 自动复用本机已安装的 Chrome / Edge / Brave 安装目录中的 Widevine CDM 至 `DATA_DIR/widevine/<version>/` 单份共享缓存（macOS 不触碰 `Application Support`、零权限弹窗），配套设置页模式切换（自动 / 自定义 / 关闭）、实时状态提示与 20 语言文案；已在 Developer ID + Hardened Runtime 正式签名环境下实测通过 `requestMediaKeySystemAccess`（AVC1/VP8/VP9/AV1）与 `createMediaKeys()` + `generateRequest()` 生成真实 `license-request`。
+- **macOS `arm64` Chromium `159` 内核重编（`v115`）全量实装 C++ 防篡改补丁（`#47`）**：此前合入源码的 `0001` / `0003` / `0004` / `0008` C++ 补丁已随本次 macOS `arm64` 重编正式生效——无裁剪整数实心 Canvas 矩形路径保持精确、合成/DSP 门控 `OfflineAudioContext` 噪声（纯 `AudioBufferSourceNode` 透传零比特偏差）、`ClientRects` 贴合 Blink `1/64 px` `LayoutUnit` 网格且限定 inline/text 元素、以及 C++ 侧 UA-CH 高熵版本保护。
+- **邮箱 OTP 时间戳 Fail-Closed 安全加固（`#53`，感谢 `@musaaak` 提交 PR `#56`）**：IMAP 与微软 Graph 读码遇到缺失或无法解析的邮件时间戳时严格拒绝，不再绕过 `not_before` 新鲜度窗口，并补充丢弃告警日志与回归测试。
+- **延续 `v1.0.14` 能力**：无引号 `|` 竖线批量导入与微软 OAuth2 `Mail.Read` 接码、隔离世界 `snap-ref` CDP 提速与顶层弹窗优先、回收站 `_directory_id` 校验 / 保险箱按需明文查看 / 外部编号 `external_id` 编辑与导出（`#48–#50`）。
 
 ### 与闭源指纹浏览器及原生自动化的差异
 
 | 对比维度 | **Moltskin（`MIT` 开源）** | 常见闭源商业指纹浏览器 | 原生 Playwright / Puppeteer / Chrome |
 | :--- | :---: | :---: | :---: |
 | **源码可审计与本地隐私** | 全量 MIT 源码 + 本地 SQLite WAL + 系统 Keychain/DPAPI | 闭源客户端；多依赖云端账号与同步服务 | 自动化库开源，缺少多环境隔离/凭证库/代理池 |
-| **内核级防关联能力** | Chromium `159` 10 组正交 C++ 补丁（`38/38` 项探针可自验） | 闭源魔改内核或 JS 注入（外部无法审计） | 原生 Chrome（存在 `webdriver`、`Runtime.enable`、字体/WebGL 暴露） |
+| **内核级防关联能力** | Chromium `159` 10 组正交 C++ 补丁（`39/39` 项探针可自验） | 闭源魔改内核或 JS 注入（外部无法审计） | 原生 Chrome（存在 `webdriver`、`Runtime.enable`、字体/WebGL 暴露） |
 | **硬件池多样性与字体差异** | `11,474` 套双系统自洽硬件池（无放回）+ `300+` 出厂字体差异化 | 随厂商而异，常见预设重复或字体集偏少 | 多标签共用同一宿主机真实硬件与字体指纹 |
 | **AI Agent 与 MCP 原生集成** | 内置 `63` 个 MCP 工具、`moltskin-browser` CLI 与 `auto` 快慢双模 | 以传统 RPA / REST 为主，缺少零 `Runtime.enable` MCP 底座 | 需自行拼装隐身插件与拟人输入算法 |
 | **批量迁移与安全重试** | 单批最高 `2,000` 行、`external_id` 幂等防重、全局随机模板继承 | 大规模导入/团队功能常需付费套餐解锁 | 需自行编写脚本管理数据与状态 |
@@ -75,7 +75,7 @@
 
 ## AI Agent 与开发者接入（MCP 与 CDP）
 
-> **`v1.0.14` 推荐安装方式**：优先下载[下方桌面客户端安装包](#下载中心v1014)，或按[方式四从源码安装](#方式四从源码运行macos--windows--linux)。*（独立 PyPI 包目前暂停在 `1.0.4`。）*
+> **`v1.0.15` 推荐安装方式**：优先下载[下方桌面客户端安装包](#下载中心v1015)，或按[方式四从源码安装](#方式四从源码运行macos--windows--linux)。*（独立 PyPI 包目前暂停在 `1.0.4`。）*
 
 开发者也可以从本地源码安装，把 Moltskin 当作**带环境隔离的隐身 Chromium 底座**接入 Coding Agent 或自动化脚本（首次运行自动拉取并做 SHA-256 校验，CDP 模式无需桌面端或后台服务）：
 
@@ -103,19 +103,19 @@
 
 > 如果需要可视化多账号管理、代理池与内置 AI 中控，请直接下载下方桌面安装包。
 
-## 下载中心（`v1.0.14`）
+## 下载中心（`v1.0.15`）
 
-桌面安装包默认内置 Chromium `159.0.8154.59` 内核，开箱即用；**macOS Apple Silicon (`arm64`)** 已升级至 [`v1.0.14`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.14)（纯净开源版 · `38/38` 项原生 C++ 能力 · `|` 竖线导入与微软 OAuth2 接码、CDP 提速与弹窗优先、回收站/保险箱/外部编号与指纹加固），**Windows (`x64`)** 已升级至 [`v1.0.12`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.12)（`37/37` 项原生 C++ 能力 · 含 `tzdata` 时区修复与 Moltskin 窗口/任务栏图标；`v1.0.14` 待 Windows 出包），**Linux (`x86_64`)** 保留 [`v1.0.8`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.8) 直链。
+桌面安装包默认内置 Chromium `159.0.8154.59` 内核，开箱即用；**macOS Apple Silicon (`arm64`)** 已升级至 [`v1.0.15`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.15)（纯净开源版 · 重编 `39/39` 原生 C++ 内核 · 合规外部 Widevine CDM 自动复用、全量 C++ 防篡改补丁实装与邮箱 OTP 时间戳加固），**Windows (`x64`)** 已升级至 [`v1.0.12`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.12)（`37/37` 项原生 C++ 能力 · 含 `tzdata` 时区修复与 Moltskin 窗口/任务栏图标；`v1.0.15` 待 Windows 端重编出包），**Linux (`x86_64`)** 保留 [`v1.0.8`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.8) 直链。
 
-### 桌面客户端（`v1.0.14` · 内置 Chromium `159.0.8154.59`）
+### 桌面客户端（`v1.0.15` · 内置 Chromium `159.0.8154.59`）
 
 | 平台 | 安装形态 | 直链下载 | 说明与校验 |
 | :--- | :--- | :--- | :--- |
-| **macOS (`arm64`)** | Apple Silicon `.dmg`（`v1.0.14`） | [`Moltskin-1.0.14-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.14/Moltskin-1.0.14-macOS-arm64.dmg) | 纯净开源版 · Developer ID 签名 + Apple 公证（`38/38` C++ 能力 · 竖线分隔导入与微软 OAuth2 接码、CDP 提速与弹窗优先、回收站/保险箱/外部编号与指纹加固） · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.14/Moltskin-1.0.14-macOS-arm64.dmg.sha256) |
-| **Windows (`x64`)** | 安装向导 `.exe`（`v1.0.12`） | [`Moltskin-1.0.12-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.12/Moltskin-1.0.12-Setup-x64.exe) | Windows 10/11 Inno Setup 6 安装包（`37/37` 项 C++ 能力 · 含 Windows `tzdata` 时区修复与 Moltskin 窗口/任务栏图标 · `v1.0.14` 待 Windows 端出包） · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.12/SHA256SUMS.txt) |
-| **Windows (`x64`)** | 免安装便携 `.zip`（`v1.0.12`） | [`Moltskin-1.0.12-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.12/Moltskin-1.0.12-Windows-x64.zip) | 解压至无空格英文目录运行 `Moltskin.exe`（`37/37` 项 C++ 能力 · 含 Windows `tzdata` 时区修复与 Moltskin 窗口/任务栏图标 · `v1.0.14` 待 Windows 端出包） · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.12/SHA256SUMS.txt) |
-| **Linux (`x86_64`)** | Ubuntu / Debian `.deb`（`v1.0.8`） | [`Moltskin-1.0.8-Linux-x64.deb`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/Moltskin-1.0.8-Linux-x64.deb) | 内置 Python 3.12 + Chromium `159` + AppArmor 沙盒规则（`v1.0.14` 待 Linux 端出包） · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/SHA256SUMS-linux.txt) |
-| **Linux (`x86_64`)** | 免安装便携 `.tar.gz`（`v1.0.8`） | [`Moltskin-1.0.8-Linux-x64.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/Moltskin-1.0.8-Linux-x64.tar.gz) | 解压后运行 `./moltskin`（`v1.0.14` 待 Linux 端出包） · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/SHA256SUMS-linux.txt) |
+| **macOS (`arm64`)** | Apple Silicon `.dmg`（`v1.0.15`） | [`Moltskin-1.0.15-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/Moltskin-1.0.15-macOS-arm64.dmg) | 纯净开源版 · Developer ID 签名 + Apple 公证（**重编 `39/39` Chromium `159` 内核** · 合规外部 Widevine CDM 自动复用、C++ Canvas/Audio/ClientRects/UA-CH 防篡改实装与邮箱 OTP 时间戳加固） · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/Moltskin-1.0.15-macOS-arm64.dmg.sha256) |
+| **Windows (`x64`)** | 安装向导 `.exe`（`v1.0.12`） | [`Moltskin-1.0.12-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.12/Moltskin-1.0.12-Setup-x64.exe) | Windows 10/11 Inno Setup 6 安装包（`37/37` 项 C++ 能力 · 含 Windows `tzdata` 时区修复与 Moltskin 窗口/任务栏图标 · `v1.0.15` 待 Windows 端重编出包） · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.12/SHA256SUMS.txt) |
+| **Windows (`x64`)** | 免安装便携 `.zip`（`v1.0.12`） | [`Moltskin-1.0.12-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.12/Moltskin-1.0.12-Windows-x64.zip) | 解压至无空格英文目录运行 `Moltskin.exe`（`37/37` 项 C++ 能力 · 含 Windows `tzdata` 时区修复与 Moltskin 窗口/任务栏图标 · `v1.0.15` 待 Windows 端重编出包） · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.12/SHA256SUMS.txt) |
+| **Linux (`x86_64`)** | Ubuntu / Debian `.deb`（`v1.0.8`） | [`Moltskin-1.0.8-Linux-x64.deb`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/Moltskin-1.0.8-Linux-x64.deb) | 内置 Python 3.12 + Chromium `159` + AppArmor 沙盒规则（`v1.0.15` 待 Linux 端重编出包） · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/SHA256SUMS-linux.txt) |
+| **Linux (`x86_64`)** | 免安装便携 `.tar.gz`（`v1.0.8`） | [`Moltskin-1.0.8-Linux-x64.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/Moltskin-1.0.8-Linux-x64.tar.gz) | 解压后运行 `./moltskin`（`v1.0.15` 待 Linux 端重编出包） · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/SHA256SUMS-linux.txt) |
 
 ### 独立 Chromium 内核（[`chromium-kernels`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/chromium-kernels)）
 
@@ -123,7 +123,7 @@
 
 | Chromium 内核 | 维护状态 | macOS (`arm64`) | Windows (`x64`) |
 | :--- | :--- | :--- | :--- |
-| **`159.0.8154.59`** | **最新稳定版 · 主力维护线** *(默认)* | [`macos-arm64.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.59-macos-arm64.tar.gz) (`186 MB`) | [`windows-x64-v112.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.59-windows-x64-v112.zip) (`202 MB`) |
+| **`159.0.8154.59`** | **最新稳定版 · 主力维护线** *(默认)* | [`macos-arm64-v115.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.59-macos-arm64-v115.tar.gz) (`186 MB`, `39/39`) | [`windows-x64-v112.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.59-windows-x64-v112.zip) (`202 MB`) |
 | **`158.0.8127.88`** | **已归档 · 按需维护** *(N-1)* | [`macos-arm64.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-158.0.8127.88-macos-arm64.tar.gz) (`184 MB`) | [`windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-158.0.8127.88-windows-x64.zip) (`199 MB`) |
 | **`156.0.8078.129`** | **已归档 · 按需维护** *(ES)* | [`macos-arm64.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-156.0.8078.129-macos-arm64.tar.gz) (`178 MB`) | [`windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-156.0.8078.129-windows-x64.zip) (`193 MB`) |
 
@@ -131,8 +131,8 @@
 
 | 平台 | 当前发布状态 | 内核与分发形态 | 当前验证范围 |
 | :--- | :--- | :--- | :--- |
-| **macOS (`arm64`)** | **Beta（`v1.0.14`）** | 主力 10 组补丁 Chromium `159`（`158`/`156` 归档）· Developer ID 签名与 Apple 公证 `.dmg` | 本机真机编译 + `38/38` C++ 能力探针 + BrowserScan 100%（313–331 字体）+ `rebrowser-bot-detector` 16/16 + 回归、并发与原生自动填充校验已随 [v1.0.14](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.14) 发布 |
-| **Windows (`x64`)** | **Beta（`v1.0.12`）** | 主力 10 组补丁 Chromium `159`（`158`/`156` 归档）· Inno Setup `.exe` 与便携 `.zip`（未签名，已备好 Azure Trusted Signing 钩子） | Windows `159` 真机安装包、`37/37` C++ 能力探针、`tzdata` 时区修复与 Moltskin 窗口/任务栏图标已随 [`v1.0.12`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.12) 发布（附 `SHA256SUMS.txt`；`v1.0.14` 待 Windows 出包） |
+| **macOS (`arm64`)** | **Beta（`v1.0.15`）** | 主力 10 组补丁 Chromium `159`（`158`/`156` 归档）· Developer ID 签名与 Apple 公证 `.dmg` | 本机真机编译 + `39/39` C++ 能力探针 + Hardened Runtime 签名包 Widevine CDM IPC 实测（`license-request`）+ C++ 防篡改回归 `4/4` + BrowserScan 100%（313–331 字体）+ `rebrowser-bot-detector` 16/16 已随 [v1.0.15](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.15) 发布 |
+| **Windows (`x64`)** | **Beta（`v1.0.12`）** | 主力 10 组补丁 Chromium `159`（`158`/`156` 归档）· Inno Setup `.exe` 与便携 `.zip`（未签名，已备好 Azure Trusted Signing 钩子） | Windows `159` 真机安装包、`37/37` C++ 能力探针、`tzdata` 时区修复与 Moltskin 窗口/任务栏图标已随 [`v1.0.12`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.12) 发布（附 `SHA256SUMS.txt`；`v1.0.15` 待 Windows 重编出包） |
 | **Linux (`x86_64`)** | **Beta（`v1.0.8`）** | 主力 10 组补丁 Chromium `159.0.8154.59` · Ubuntu/Debian `.deb` 与免安装 `.tar.gz`（亦支持通过 `chromium/build_linux.py` 源码编译） | Ubuntu 24.04 x86_64 真机编译 + `37/37` C++ 能力探针 + 真实桌面与 Xvfb 验收已随 [`v1.0.8`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.8) 发布（附 `SHA256SUMS-linux.txt`） |
 
 ### 核心能力 vs. 实验扩展边界
@@ -201,7 +201,7 @@
 
 | 商业风控评估层 | 归属层 | Moltskin 已实现并可量化复现的能力 |
 | :--- | :---: | :--- |
-| **1. 协议栈与内核一致性**<br/>TLS/JA3/H2/H3、跨 API 与 Worker 指纹、CDP 隐身 | **浏览器内核** | 真 Chromium `159` BoringSSL 协议栈 + 10 组 C++ 补丁（`0001`–`0010`），`38/38` 原生探针、`20/20` 多表面与主线程/Worker 一致性测试（`benchmark_fingerprint.py`），以及 `rebrowser-bot-detector` `16/16` 零 `Runtime.enable` 泄漏隐身。 |
+| **1. 协议栈与内核一致性**<br/>TLS/JA3/H2/H3、跨 API 与 Worker 指纹、CDP 隐身 | **浏览器内核** | 真 Chromium `159` BoringSSL 协议栈 + 10 组 C++ 补丁（`0001`–`0010`），`39/39` 原生探针、`20/20` 多表面与主线程/Worker 一致性测试（`benchmark_fingerprint.py`），以及 `rebrowser-bot-detector` `16/16` 零 `Runtime.enable` 泄漏隐身。 |
 | **2. 输入与行为遥测**<br/>`isTrusted` 事件、鼠标动力学、击键节律、惯性滚动 | **操控引擎** | 默认 `--mode auto` 在社媒与高风控登录/支付/电商页自动切换生物特征 `human` 操控（`benchmark_behavioral.py` `6/6` 通过：费茨定律 + 三次贝塞尔曲线、二维高斯热区偏移、双字母组击键节律与惯性滚轮）。 |
 | **3. 环境隔离与风控接管**<br/>独立沙箱、熔断保护、人工接管闭环 | **控制台编排** | 窗口级独立 `user_data_dir`、Cookie 与代理隔离，代理出口时区/语言自动对齐；触发登录墙、限流或人机验证时立即停机熔断，留存任务页现场截图并一键唤起前台交由人工处理（不内置任何验证码破解或绕过机制）。 |
 | **4. IP 声誉与账号权重**<br/>住宅 IP 纯净度、ASN 评分、养号周期、平台实时策略 | **外部部署资产** | 任何开源或商业浏览器内核均无法替脏 IP 或未养号的新账号兜底；真实业务的长期稳定性取决于洁净代理、合规操作节奏与前三层能力的共同配合。 |
@@ -398,15 +398,15 @@ with MoltskinClient() as client:
 - **项目背景与长期维护**：本项目由头部社媒运营公司 **Socialydia** 的技术负责人主导发起并长期维护，脱胎于真实多账号生产业务需求，并非一次性玩具或“野鸡魔改”。
 - **解决 Chromium Fork「跟不上上游安全更新」的行业痛点**：历史上不少开源指纹浏览器因手动合并补丁和全量编译成本过高而停更，Moltskin 从工程架构上将跟进成本降到最低：
   - **10 组正交 C++ 补丁**（每个上游文件最多仅被 1 个补丁修改），大幅降低跨大版本 Rebase 冲突；
-  - **自动化拉取与快速增量编译管线**（[`chromium/rebase_upstream.py`](../../chromium/rebase_upstream.py) + [`chromium/schedule_rebase.sh`](../../chromium/schedule_rebase.sh)）：支持定时自动拉取上游最新 Chromium 稳定版与安全补丁、自动重放补丁、基于本地编译缓存做 **Ninja 快速增量编译**（小版本安全更新数分钟即可完成构建），并自动跑完 `38/38` 项 C++ 能力探针验收；
+  - **自动化拉取与快速增量编译管线**（[`chromium/rebase_upstream.py`](../../chromium/rebase_upstream.py) + [`chromium/schedule_rebase.sh`](../../chromium/schedule_rebase.sh)）：支持定时自动拉取上游最新 Chromium 稳定版与安全补丁、自动重放补丁、基于本地编译缓存做 **Ninja 快速增量编译**（小版本安全更新数分钟即可完成构建），并自动跑完 `39/39` 项 C++ 能力探针验收；
   - **多版本内核仓库在线切换**（[`chromium/kernels_catalog.json`](../../chromium/kernels_catalog.json)）：当前已同步维护 **Chromium `159`（Stable）、`158`（Previous Stable）与 `156`（Extended Stable）** 三大主线内核，可在控制台内一键下载切换。
 
 ---
 
 ## 快速开始
 
-### 方式一：macOS Apple Silicon `.dmg`（`v1.0.14`，Developer ID 签名与 Apple 公证）
-1. 从 [GitHub Releases](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.14) 下载 [`Moltskin-1.0.14-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.14/Moltskin-1.0.14-macOS-arm64.dmg)（同页附带 `.sha256`）。
+### 方式一：macOS Apple Silicon `.dmg`（`v1.0.15`，Developer ID 签名与 Apple 公证）
+1. 从 [GitHub Releases](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.15) 下载 [`Moltskin-1.0.15-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/Moltskin-1.0.15-macOS-arm64.dmg)（同页附带 `.sha256`）。
 2. 打开镜像，将 **`Moltskin`** 拖入 **`Applications`**。
 3. 在「应用程序」中启动 **`Moltskin`**（可在「设置 → 外观与语言」切换 20 种界面语言）。
 
@@ -533,7 +533,7 @@ uv run python chromium/run_native_acceptance.py \
 ```text
 Moltskin/
 ├── chromium/                 # Chromium 159.0.8154.59 构建、上游 Rebase、SLA 与原生验收脚本
-│   └── patches/              # 0001..0010 共 10 组正交 C++ 子系统补丁（103 个 Chromium 文件，+5,976/-80 行 diff）
+│   └── patches/              # 0001..0010 共 10 组正交 C++ 子系统补丁（105 个 Chromium 文件，+6,032/-88 行 diff）
 ├── moltskin/
 │   ├── _chromium/            # 打包随 Python 安装包分发的命名空间化内核目录与校验工具
 │   ├── _platforms/           # 跨平台进程、窗口与目录锁适配层（macOS / Windows / Linux）

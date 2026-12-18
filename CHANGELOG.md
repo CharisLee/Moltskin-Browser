@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.0.15 — 2026-12-18
+
+### Compliant External Widevine CDM (`39/39`), Rebuilt macOS Chromium `159` Kernel & Email OTP Hardening (`Issues #47, #53`, `PR #56`)
+
+> **Community Thanks**: Thank you to **[@musaaak](https://github.com/musaaak)** for contributing **PR #56** (email OTP timestamp fail-closed hardening), and **[@lsg1998](https://github.com/lsg1998)** & **[@jayck88](https://github.com/jayck88)** for Widevine CDM and Fingerprint Pro diagnostics on **Issue #47**.
+
+- **Compliant External Widevine CDM Loading (`39/39` C++ Capabilities, `Issue #47`)**:
+  - Enabled `enable_widevine = true` (`bundle_widevine_cdm = false`, `enable_widevine_cdm_component = true`) in `chromium/args.gn` & `chromium/args.windows.gn` — **zero Google proprietary binaries are bundled** in the MIT repository, DMG, or EXE installers.
+  - Added C++ startup switch `--moltskin-widevine-cdm-path=<dir>` and the 39th capability probe `moltskin-widevine-cdm-path` in patch `0001` (`content/public/common/moltskin_switches.h`, `chrome/common/media/cdm_registration.{h,cc}`, `chrome/app/chrome_main_delegate.cc`), registering Widevine CDM before first tab load across macOS, Windows, and Linux (works even under Playwright `--disable-component-update`).
+  - Added `moltskin/services/core/widevine.py` with default `widevine_cdm_mode = "auto"` that automatically discovers and reuses Widevine CDM from locally installed Chrome / Edge / Brave application install directories (avoiding macOS `Application Support` TCC prompts), syncs only the host architecture binary into a single shared cache under `DATA_DIR/widevine/<version>/`, and gracefully falls back when no local browser is installed.
+  - Added **Settings → Widevine CDM** (`auto` / `custom` / `off`), live detection status (`GET/PUT /api/v1/settings`), `MOLTSKIN_WIDEVINE_CDM_PATH` override, and 20-language UI translations.
+  - Verified on freshly compiled, Developer ID signed & Hardened Runtime macOS `arm64` Chromium `159.0.8154.59`: `requestMediaKeySystemAccess('com.widevine.alpha', ...)` (H.264/AVC1 + AAC, VP8, VP9, AV1) and `createMediaKeys()` + `generateRequest('cenc', pssh)` generate a real `license-request` EME message inside the sandboxed CDM utility process without macOS Library Validation blocks.
+- **Rebuilt macOS `arm64` Chromium `159.0.8154.59` Kernel (`v115`) Now Ships All `264df86` C++ Tamper-Guard Patches (`Issue #47`)**:
+  - Published the rebuilt macOS `arm64` kernel (`39/39` capabilities, bundled in `Moltskin-1.0.15-macOS-arm64.dmg` and standalone `moltskin-kernel-159.0.8154.59-macos-arm64-v115.tar.gz`) containing all C++ anti-tampering refinements previously merged in source: exact unclipped axis-aligned integer solid-fill Canvas rect paths (`kRectangle`), synthesis/DSP-gated `OfflineAudioContext` noise (preserving bit-exact `AudioBufferSourceNode` pass-through), `1/64 px` `LayoutUnit`-aligned inline/text `ClientRects` noise, and C++ `user_agent_utils.cc` UA-CH preservation (verified `4/4` via `test_fingerprint_tamper_guards.py` with `MOLTSKIN_TEST_UNRELEASED_KERNEL=1`).
+- **Email OTP Timestamp Fail-Closed Hardening (`PR #56`, `Issue #53`)**:
+  - Merged community contribution **PR #56** (`@musaaak`) so missing or unparseable IMAP / Microsoft Graph email timestamps fail closed instead of bypassing `not_before` freshness windows, with explicit dropped-message warning logs and tightened regression tests.
+- **Documentation & Package Hygiene**:
+  - Updated README desktop/source install guidance, fixed markdown anchors, and normalized `packages/js/package.json` `bin` entry.
+
 ## 1.0.14 — 2026-12-17
 
 ### Pipe-Delimited Import, Microsoft OAuth2 OTP, CDP Dialog/Speed Upgrades & Data-Safety Fixes (`Issues #47–#50`)

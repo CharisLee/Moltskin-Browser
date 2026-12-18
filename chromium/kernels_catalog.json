@@ -13,8 +13,8 @@
       "description_zh": "最新 Chromium Stable 里程碑，含最新安全修复与 10 组正交 Moltskin C++ 补丁（默认主力内核）。",
       "downloads": {
         "macos_arm64": {
-          "url": "https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.59-macos-arm64.tar.gz",
-          "sha256": "cedc962a1f0467a05b9280a29cf96715eca22467450a3970bcd76643aca5c042",
+          "url": "https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.59-macos-arm64-v115.tar.gz",
+          "sha256": "90a86f68dd8c342d5fa6da921abe853d5e1dc3ce45f1771bb9f3dfc9797be29c",
           "size_mb": 186
         },
         "windows_x64": { "url": "https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.59-windows-x64-v112.zip", "sha256": "e672b8dcca78f8b553f592db43bedc4a58d707a3d826b9dbcd415cefc0f14464", "size_mb": 202 },
