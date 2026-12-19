@@ -448,9 +448,7 @@ for _core_router in (_static_web.router, _profiles_routes.router, _profiles_runt
 for _domain_router in _MOLTSKIN_DOMAIN_ROUTERS:
     app.include_router(_domain_router)
 
-for _ext in extensions_loader.discover_extensions():
-    for _ext_router in _ext.routers:
-        app.include_router(_ext_router)
+extensions_loader.mount_all_extensions(app)
 
 __all__ = [
     "PANEL_CSP",

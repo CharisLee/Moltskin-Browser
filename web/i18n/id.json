@@ -5406,7 +5406,11 @@
     "当前状态：模式已更改，点击保存后刷新检测状态": "Status: Mode berubah — klik Simpan untuk menyegarkan status",
     "上传、拖入或粘贴图片/视频：图片支持 AI 看图理解，也可用于社媒发帖": "Unggah, seret, atau tempel gambar/video: AI dapat memahami gambar langsung atau memakainya untuk unggahan",
     "切换视觉模型": "Ganti Model Visi",
-    "请查看并分析附带的图片内容": "Silakan lihat dan analisis isi gambar yang dilampirkan"
+    "请查看并分析附带的图片内容": "Silakan lihat dan analisis isi gambar yang dilampirkan",
+    "应用插件": "Plugin Aplikasi",
+    "可按需启用、停用或从本地目录动态加载功能工作台插件，停用后自动释放路由与界面资源": "Aktifkan, nonaktifkan, atau muat plugin ruang kerja secara dinamis dari folder lokal sesuai kebutuhan",
+    "加载本地插件": "Muat Plugin Lokal",
+    "刷新插件状态": "Segarkan status plugin"
   },
   "tpl": [
     [

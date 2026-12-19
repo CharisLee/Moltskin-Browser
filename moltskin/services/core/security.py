@@ -363,7 +363,13 @@ def required_scope_for_request(method: str, path: str) -> str:
     )):
         return "browser-control"
 
-    # Default fail-closed for any other mutating route (settings, imports, etc.)
+    from . import extensions_loader
+
+    ext_prefixes = extensions_loader.allowed_extension_api_prefixes()
+    if ext_prefixes and path.startswith(ext_prefixes):
+        return "browser-control"
+
+    # Default fail-closed for any other mutating route (settings, imports, plugins, etc.)
     return "admin"
 
 

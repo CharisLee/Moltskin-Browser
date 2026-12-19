@@ -947,8 +947,167 @@ $("restoreFile").addEventListener("change", async (e) => {
   }
 });
 
-/* ---------------- 扩展中心 ---------------- */
+/* ---------------- 扩展中心与可加载应用插件 ---------------- */
+let _appPluginsState = { disabled_by_env: false, plugins: [], needsReload: false };
+
+async function loadAppPlugins() {
+  if (!$("appPluginsGrid")) return;
+  try {
+    const res = await api("/plugins");
+    _appPluginsState = {
+      disabled_by_env: Boolean(res?.disabled_by_env),
+      plugins: Array.isArray(res?.plugins) ? res.plugins : [],
+      needsReload: _appPluginsState.needsReload,
+    };
+    renderAppPlugins();
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+function renderAppPlugins() {
+  const grid = $("appPluginsGrid");
+  if (!grid) return;
+  const reloadBar = $("appPluginsReloadBar");
+  if (reloadBar) {
+    if (_appPluginsState.needsReload) {
+      reloadBar.hidden = false;
+      reloadBar.innerHTML = `<span>插件启用状态已变更，刷新面板即可立即挂载或卸载对应工作台界面。</span><button class="btn small primary" type="button" id="appPluginApplyReloadBtn">立即刷新面板</button>`;
+      $("appPluginApplyReloadBtn")?.addEventListener("click", () => window.location.reload());
+    } else {
+      reloadBar.hidden = true;
+      reloadBar.replaceChildren();
+    }
+  }
+  if (_appPluginsState.disabled_by_env) {
+    grid.innerHTML = `<div class="app-plugin-empty">当前以 <code>MOLTSKIN_DISABLE_EXTENSIONS=1</code> 纯核心模式运行，应用插件加载已关闭。</div>`;
+    return;
+  }
+  const list = _appPluginsState.plugins || [];
+  if (!list.length) {
+    grid.innerHTML = `<div class="app-plugin-empty">暂无已发现的应用插件，可点击右上角「加载本地插件」挂载含 <code>moltskin_extension.py</code> 的目录。</div>`;
+    return;
+  }
+  const sourceLabel = {
+    builtin: "内置插件",
+    bundled: "本地扩展",
+    user_dir: "自定义目录",
+    env: "环境变量",
+    entry_point: "Python 包",
+  };
+  grid.innerHTML = list.map((p) => {
+    const firstMode = (p.workspace_modes || [])[0];
+    const modeLoaded = firstMode && (window.MOLTSKIN_EXTENSIONS || []).some((e) => e.id === p.id);
+    return `<article class="app-plugin-card ${p.enabled ? "" : "disabled"}">
+      <div class="app-plugin-top">
+        <div class="app-plugin-ico">${icon("layers")}</div>
+        <div class="app-plugin-meta">
+          <div class="app-plugin-name" title="${esc(p.name)}">${esc(p.name)}</div>
+          <div class="app-plugin-badges">
+            <span class="ext-badge">v${esc(p.version || "0.1.0")}</span>
+            <span class="ext-badge">${esc(sourceLabel[p.source] || p.source || "插件")}</span>
+            ${p.author ? `<span class="ext-badge">${esc(p.author)}</span>` : ""}
+          </div>
+        </div>
+        <label class="switch" title="${p.enabled ? "已启用" : "已停用"}">
+          <input type="checkbox" data-app-plugin-toggle="${esc(p.id)}" ${p.enabled ? "checked" : ""}>
+          <span></span>
+        </label>
+      </div>
+      <div class="app-plugin-desc">${esc(p.description || "Moltskin 可插拔工作台插件。")}</div>
+      <div class="app-plugin-foot">
+        <span class="app-plugin-id mono" title="${esc(p.path || p.id)}">${esc(p.id)}</span>
+        <div class="app-plugin-ops">
+          ${p.enabled && firstMode && modeLoaded ? `<button class="btn small primary" type="button" data-app-plugin-open="${esc(firstMode.key)}">打开工作台</button>` : ""}
+          ${p.removable ? `<button class="icon-btn danger" type="button" data-app-plugin-remove="${esc(p.id)}" aria-label="移除本地插件">${icon("trash")}</button>` : ""}
+        </div>
+      </div>
+    </article>`;
+  }).join("");
+}
+
+if ($("appPluginsGrid")) {
+  $("appPluginsGrid").addEventListener("change", async (e) => {
+    const toggle = e.target.closest("[data-app-plugin-toggle]");
+    if (!toggle) return;
+    const pid = toggle.dataset.appPluginToggle;
+    const nextEnabled = Boolean(toggle.checked);
+    toggle.disabled = true;
+    try {
+      const updated = await api(`/plugins/${encodeURIComponent(pid)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ enabled: nextEnabled }),
+      });
+      _appPluginsState.needsReload = true;
+      toast(`插件「${updated?.name || pid}」已${nextEnabled ? "启用" : "停用"}，点击「立即刷新面板」生效`);
+      await loadAppPlugins();
+    } catch (err) {
+      toggle.checked = !nextEnabled;
+      toast(err.message, true);
+    } finally {
+      toggle.disabled = false;
+    }
+  });
+  $("appPluginsGrid").addEventListener("click", async (e) => {
+    const openBtn = e.target.closest("[data-app-plugin-open]");
+    if (openBtn) {
+      const modeKey = openBtn.dataset.appPluginOpen;
+      if (typeof window.setWorkspaceMode === "function") {
+        window.setWorkspaceMode(modeKey, true);
+      }
+      return;
+    }
+    const delBtn = e.target.closest("[data-app-plugin-remove]");
+    if (delBtn) {
+      const pid = delBtn.dataset.appPluginRemove;
+      const ok = await askConfirm({
+        title: "移除本地插件目录",
+        text: `确定从 Moltskin 卸载本地插件 <strong>${esc(pid)}</strong> 吗？（不会删除磁盘源码文件）`,
+        okText: "确认移除",
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        await api(`/plugins/${encodeURIComponent(pid)}`, { method: "DELETE" });
+        _appPluginsState.needsReload = true;
+        toast("已移除本地插件");
+        await loadAppPlugins();
+      } catch (err) {
+        toast(err.message, true);
+      }
+    }
+  });
+}
+
+if ($("appPluginRefreshBtn")) {
+  $("appPluginRefreshBtn").onclick = () => loadAppPlugins();
+}
+
+if ($("appPluginLoadDirBtn")) {
+  $("appPluginLoadDirBtn").onclick = async () => {
+    const dir = await askText({
+      title: "加载本地应用插件",
+      label: "本地插件目录路径（需包含 moltskin_extension.py）",
+      value: "",
+      hint: "加载后将自动校验并注册插件路由与工作台界面，刷新面板即可使用。",
+    });
+    if (!dir || !dir.trim()) return;
+    try {
+      const created = await api("/plugins/load", {
+        method: "POST",
+        body: JSON.stringify({ path: dir.trim() }),
+      });
+      _appPluginsState.needsReload = true;
+      toast(`已加载插件：${created?.name || created?.id}`);
+      await loadAppPlugins();
+    } catch (err) {
+      toast(err.message, true);
+    }
+  };
+}
+
 async function loadExtensions() {
+  loadAppPlugins();
   try {
     state.extensions = await api("/extensions");
     renderExtensions();

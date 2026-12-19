@@ -51,13 +51,18 @@ If you only want to contribute to **Chromium C++ fingerprint patches, proxy rout
 
 The core packages `social_ops/`, `ecommerce_ops/`, `scraper_ops/` and the module `ai_web_ops.py` use dedicated FastAPI routers in `moltskin/services/routers/` and page templates in `web/partials/pages/`.
 
-### Open-Core Extension Mechanism
+### Open-Core Extension & Loadable Plugin Mechanism
 
-`moltskin/services/core/extensions_loader.py` lets external or commercial vertical workspaces (such as Moltskin Sales Pro) mount cleanly onto the MIT core without modifying core source files:
+`moltskin/services/core/extensions_loader.py` lets built-in optional workspaces (under `moltskin/plugins/<name>/`), local drop-in plugins, or commercial vertical workspaces (such as Moltskin Sales Pro) mount cleanly onto the MIT core without coupling into core source files:
 
-- **Discovery**: `<app_root>/extensions/<name>/moltskin_extension.py`, `MOLTSKIN_EXTENSION_DIRS`, or Python entry points (`moltskin.extensions`). Set `MOLTSKIN_DISABLE_EXTENSIONS=1` to run strictly in core-only mode.
-- **Backend mounting**: Extensions return a `MoltskinExtension` descriptor declaring FastAPI `routers`, optional `on_startup` / `on_shutdown` lifespan hooks, and an optional `web_dir`.
-- **Frontend mounting**: `moltskin/services/core/web_templates.py` expands `<!-- @extensions styles|sprites|sidebar|pages|scripts -->` slots, injects CSP-safe workspace metadata via `<meta name="moltskin-extensions">`, and serves extension CSS/JS strictly under `/ext/{ext_id}/(styles|js)/...`.
+- **Discovery (4 tiers)**:
+  1. `<app_root>/extensions/<name>/moltskin_extension.py` (private / commercial drop-in extensions, gitignored)
+  2. `MOLTSKIN_EXTENSION_DIRS` environment variable and user-loaded plugin directories persisted via `POST /api/v1/plugins/load`
+  3. Built-in open-source loadable plugins under `moltskin/plugins/<name>/moltskin_extension.py` (e.g. `moltskin/plugins/ai_accounts/moltskin_extension.py` — Multi-Account AI & Quota Hub)
+  4. Installed Python entry points (`moltskin.extensions`)
+  Set `MOLTSKIN_DISABLE_EXTENSIONS=1` to run strictly in core-only mode.
+- **Backend mounting & runtime toggle**: Extensions return a `MoltskinExtension` descriptor declaring FastAPI `routers`, optional `api_prefixes` (for scoped token ACL), `on_startup` / `on_shutdown` lifespan hooks, and an optional `web_dir`. Routers are mounted with a runtime active gate so plugins can be enabled/disabled or loaded from a local folder via `/api/v1/plugins` in the **Extensions** panel without restarting the daemon.
+- **Frontend mounting**: `moltskin/services/core/web_templates.py` expands `<!-- @extensions styles|sprites|sidebar|pages|modals|scripts -->` slots, injects CSP-safe workspace metadata via `<meta name="moltskin-extensions">`, and serves extension CSS/JS strictly under `/ext/{ext_id}/(styles|js)/...`.
 
 ## 4. Frontend Modular Structure (Zero-Build)
 

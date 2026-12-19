@@ -46,6 +46,9 @@
     syncSpecialSlotButton();
     const side = $("sidePanel");
     if (side) side.dataset.wsMode = currentWsMode;
+    document.querySelectorAll("#sidePanel .nav-group[data-ws-group]").forEach((grp) => {
+      grp.hidden = grp.dataset.wsGroup !== currentWsMode;
+    });
     document.querySelectorAll("#wsModeSwitcher [data-ws-pick]").forEach((btn) => {
       const active = btn.dataset.wsPick === currentWsMode;
       btn.classList.toggle("active", active);

@@ -18,7 +18,7 @@ from moltskin import __version__
 from . import config, extensions_loader
 
 _INCLUDE_RE = re.compile(r"<!--\s*@include\s+([A-Za-z0-9_./-]+)\s*-->")
-_EXT_SLOT_RE = re.compile(r"<!--\s*@extensions\s+(styles|sprites|sidebar|pages|scripts)\s*-->")
+_EXT_SLOT_RE = re.compile(r"<!--\s*@extensions\s+(styles|sprites|sidebar|pages|modals|scripts)\s*-->")
 _STATIC_ASSET_RE = re.compile(r'((?:href|src)="/(?:(?:ext/[a-z0-9_-]+/)?(?:styles|js))/[A-Za-z0-9_./-]+\.(?:css|js))(")')
 
 
@@ -61,6 +61,11 @@ def _render_extension_slot(slot: str, extensions: tuple[extensions_loader.Moltsk
                     chunks.append(p.read_text(encoding="utf-8"))
         elif slot == "pages":
             for rel in ext.page_partials:
+                p = extensions_loader.resolve_extension_web_file(ext, rel)
+                if p is not None:
+                    chunks.append(p.read_text(encoding="utf-8"))
+        elif slot == "modals":
+            for rel in ext.modal_partials:
                 p = extensions_loader.resolve_extension_web_file(ext, rel)
                 if p is not None:
                     chunks.append(p.read_text(encoding="utf-8"))

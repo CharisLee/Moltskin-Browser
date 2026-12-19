@@ -1994,3 +1994,46 @@ dialog.smk-drawer::backdrop { background: rgb(15 23 42 / 32%); }
 .row-drag-handle { display: inline-block; margin-right: 4px; color: var(--muted); opacity: .45; font-size: 11px; letter-spacing: -1px; transition: opacity .15s; }
 #rows tr:hover .row-drag-handle { opacity: .95; color: var(--accent-strong); }
 .rw-table .row-drag-handle { display: none; }
+
+/* 可加载应用插件管理面板 */
+.app-plugins-section {
+  margin-bottom: 16px; padding: 14px 16px; border: 1px solid var(--border);
+  border-radius: var(--r-lg); background: var(--panel); box-shadow: var(--shadow-sm);
+}
+.app-plugins-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  margin-bottom: 12px; flex-wrap: wrap;
+}
+.app-plugins-title { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.app-plugins-title strong { font-size: 14px; font-weight: 650; color: var(--text); }
+.app-plugins-title span { font-size: 12px; color: var(--muted); }
+.app-plugins-actions { display: flex; align-items: center; gap: 7px; flex: none; }
+.app-plugins-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px;
+}
+.app-plugin-card {
+  display: flex; flex-direction: column; gap: 8px; padding: 12px 13px;
+  border: 1px solid var(--border); border-radius: var(--r-md); background: var(--panel-2);
+  transition: border-color .15s, opacity .15s;
+}
+.app-plugin-card:hover { border-color: var(--accent-border); }
+.app-plugin-card.disabled { opacity: .68; }
+.app-plugin-top { display: flex; align-items: center; gap: 10px; }
+.app-plugin-ico {
+  width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; flex: none;
+  background: var(--accent-soft); color: var(--accent-strong); border: 1px solid var(--accent-border);
+}
+.app-plugin-ico .i { width: 17px; height: 17px; }
+.app-plugin-meta { flex: 1; min-width: 0; }
+.app-plugin-name { font-size: 13.5px; font-weight: 650; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.app-plugin-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+.app-plugin-desc { font-size: 12px; color: var(--muted); line-height: 1.45; min-height: 34px; }
+.app-plugin-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 6px; border-top: 1px solid var(--border-soft); }
+.app-plugin-id { font-size: 11px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-plugin-ops { display: flex; align-items: center; gap: 6px; flex: none; }
+.app-plugin-empty { font-size: 12.5px; color: var(--muted); padding: 12px 2px; }
+.app-plugins-reload-bar {
+  margin-top: 10px; padding: 9px 12px; border-radius: var(--r-sm);
+  border: 1px solid var(--accent-border); background: var(--accent-soft); color: var(--accent-strong);
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px;
+}

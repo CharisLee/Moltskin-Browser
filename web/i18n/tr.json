@@ -5406,7 +5406,11 @@
     "当前状态：模式已更改，点击保存后刷新检测状态": "Durum: Mod değiştirildi — yenilemek için Kaydet'e tıklayın",
     "上传、拖入或粘贴图片/视频：图片支持 AI 看图理解，也可用于社媒发帖": "Görsel/video yükleyin, sürükleyin veya yapıştırın: YZ görselleri doğrudan analiz eder veya paylaşımlarda kullanır",
     "切换视觉模型": "Görsel model seç",
-    "请查看并分析附带的图片内容": "Lütfen ekli görseli inceleyip analiz et"
+    "请查看并分析附带的图片内容": "Lütfen ekli görseli inceleyip analiz et",
+    "应用插件": "Uygulama Eklentileri",
+    "可按需启用、停用或从本地目录动态加载功能工作台插件，停用后自动释放路由与界面资源": "Çalışma alanı eklentilerini isteğe bağlı olarak etkinleştirin, devre dışı bırakın veya yerel klasörden yükleyin",
+    "加载本地插件": "Yerel Eklenti Yükle",
+    "刷新插件状态": "Eklenti durumunu yenile"
   },
   "tpl": [
     [

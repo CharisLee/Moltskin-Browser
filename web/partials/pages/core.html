@@ -375,6 +375,20 @@
         </div>
       </header>
       <div class="scroll" style="padding-bottom:28px">
+        <div class="app-plugins-section" id="appPluginsSection">
+          <div class="app-plugins-head">
+            <div class="app-plugins-title">
+              <strong>应用插件</strong>
+              <span>可按需启用、停用或从本地目录动态加载功能工作台插件，停用后自动释放路由与界面资源</span>
+            </div>
+            <div class="app-plugins-actions">
+              <button class="btn small" type="button" id="appPluginLoadDirBtn"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><span>加载本地插件</span></button>
+              <button class="btn icon small" type="button" id="appPluginRefreshBtn" title="刷新插件状态" aria-label="刷新插件状态"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+            </div>
+          </div>
+          <div class="app-plugins-grid" id="appPluginsGrid"></div>
+          <div class="app-plugins-reload-bar" id="appPluginsReloadBar" hidden></div>
+        </div>
         <section class="quota in-scroll" id="extQuota" aria-label="扩展仓库概览"></section>
         <div class="ext-store-bar" id="extStoreBar">
           <div class="ext-store-head">

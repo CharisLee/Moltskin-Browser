@@ -5406,7 +5406,11 @@
     "当前状态：模式已更改，点击保存后刷新检测状态": "Trạng thái: Đã đổi chế độ — nhấn Lưu để cập nhật trạng thái",
     "上传、拖入或粘贴图片/视频：图片支持 AI 看图理解，也可用于社媒发帖": "Tải lên, kéo thả hoặc dán ảnh/video: AI hiểu trực tiếp hình ảnh hoặc dùng để đăng bài",
     "切换视觉模型": "Đổi mô hình thị giác",
-    "请查看并分析附带的图片内容": "Hãy xem và phân tích nội dung hình ảnh đính kèm"
+    "请查看并分析附带的图片内容": "Hãy xem và phân tích nội dung hình ảnh đính kèm",
+    "应用插件": "Plugin ứng dụng",
+    "可按需启用、停用或从本地目录动态加载功能工作台插件，停用后自动释放路由与界面资源": "Bật, tắt hoặc tải động plugin không gian làm việc từ thư mục cục bộ theo nhu cầu",
+    "加载本地插件": "Tải plugin cục bộ",
+    "刷新插件状态": "Làm mới trạng thái plugin"
   },
   "tpl": [
     [

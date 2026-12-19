@@ -5409,7 +5409,11 @@
     "当前状态：模式已更改，点击保存后刷新检测状态": "Status: Mode changed — click Save to refresh detection",
     "上传、拖入或粘贴图片/视频：图片支持 AI 看图理解，也可用于社媒发帖": "Upload, drop, or paste images/videos: AI can directly inspect images or use media for scheduled posts",
     "切换视觉模型": "Switch Vision Model",
-    "请查看并分析附带的图片内容": "Please inspect and analyze the attached image(s)"
+    "请查看并分析附带的图片内容": "Please inspect and analyze the attached image(s)",
+    "应用插件": "App Plugins",
+    "可按需启用、停用或从本地目录动态加载功能工作台插件，停用后自动释放路由与界面资源": "Enable, disable, or load workspace plugins from local folders on demand; disabled plugins release routes and UI assets automatically",
+    "加载本地插件": "Load Local Plugin",
+    "刷新插件状态": "Refresh plugin status"
   },
   "tpl": [
     [

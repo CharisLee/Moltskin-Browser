@@ -6,9 +6,9 @@ import base64
 import sqlite3
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 
-from ..core import db, extensions, launcher
+from ..core import db, extensions, extensions_loader, launcher
 from .common import get_profile_basic, new_id
 
 router = APIRouter(tags=["extensions"])
@@ -320,3 +320,58 @@ def set_profile_extensions(profile_id: str, payload: dict[str, Any]):
             )
     db.log("profile.extensions", profile_id, {"ids": sorted(valid)})
     return {"data": {"ids": sorted(valid)}}
+
+
+# ---------------------------------------------------------------------------
+# Moltskin 可加载应用插件管理（Open-Core Plugin Manager）
+# ---------------------------------------------------------------------------
+
+
+@router.get("/api/v1/plugins")
+def list_app_plugins():
+    """List all discovered Moltskin plugins (built-in, bundled, user dirs, entry points)."""
+    return {"data": extensions_loader.list_extensions_status()}
+
+
+@router.patch("/api/v1/plugins/{plugin_id}")
+def toggle_app_plugin(plugin_id: str, payload: dict[str, Any], request: Request):
+    """Enable or disable a Moltskin plugin at runtime (persisted across restarts)."""
+    if "enabled" not in payload:
+        raise HTTPException(422, detail={"code": "MISSING_ENABLED", "message": "缺少 enabled 参数"})
+    try:
+        item = extensions_loader.set_extension_enabled(request.app, plugin_id, bool(payload["enabled"]))
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "PLUGIN_NOT_FOUND", "message": str(exc)}) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, detail={"code": "EXTENSIONS_DISABLED", "message": str(exc)}) from exc
+    db.log("plugin.toggle", plugin_id, {"enabled": bool(payload["enabled"])})
+    return {"data": item}
+
+
+@router.post("/api/v1/plugins/load", status_code=201)
+def load_local_app_plugin(payload: dict[str, Any], request: Request):
+    """Load and register a local plugin directory containing ``moltskin_extension.py``."""
+    raw_path = str(payload.get("path") or "").strip()
+    try:
+        item = extensions_loader.load_user_extension_dir(request.app, raw_path)
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_PLUGIN_DIR", "message": str(exc)}) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, detail={"code": "EXTENSIONS_DISABLED", "message": str(exc)}) from exc
+    db.log("plugin.load_dir", item["id"], {"name": item["name"]})
+    return {"data": item}
+
+
+@router.delete("/api/v1/plugins/{plugin_id}")
+def unload_local_app_plugin(plugin_id: str, request: Request):
+    """Unregister a user-loaded local plugin directory."""
+    try:
+        result = extensions_loader.unload_user_extension_dir(request.app, plugin_id)
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "PLUGIN_NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "PLUGIN_NOT_REMOVABLE", "message": str(exc)}) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, detail={"code": "EXTENSIONS_DISABLED", "message": str(exc)}) from exc
+    db.log("plugin.unload_dir", plugin_id, {})
+    return {"data": result}

@@ -1,0 +1,183 @@
+<!-- AI 多账号插件弹窗：添加账号 / 编辑账号 / 自定义站点 / 额度总览 / 同步设置 -->
+
+<dialog class="mask" id="aiaAddMask" aria-labelledby="aiaAddTitle">
+  <div class="modal" style="width:min(540px,94vw)">
+    <div class="head">
+      <span id="aiaAddTitle">添加 AI 隔离账号</span>
+      <button class="x" type="button" data-close="aiaAddMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body single">
+      <div class="aia-tab-seg" id="aiaAddModeSeg" role="tablist">
+        <button type="button" class="active" data-aia-add-tab="new" role="tab" aria-selected="true">新建防封隔离账号</button>
+        <button type="button" data-aia-add-tab="bind" role="tab" aria-selected="false">绑定已有浏览器窗口</button>
+      </div>
+
+      <div class="aia-form-grid" style="margin-top:12px">
+        <div class="field">
+          <label for="aiaAddProvider">AI 平台</label>
+          <select class="select" id="aiaAddProvider"></select>
+        </div>
+        <div class="field">
+          <label for="aiaAddAlias">账号备注 / 邮箱（留空自动识别）</label>
+          <input class="input" id="aiaAddAlias" placeholder="例如 alice@example.com 或 Plus 主号">
+        </div>
+      </div>
+
+      <div id="aiaAddBindWrap" hidden style="margin-top:10px">
+        <div class="field">
+          <label for="aiaAddProfileSelect">选择已有 Moltskin 窗口</label>
+          <select class="select" id="aiaAddProfileSelect"></select>
+        </div>
+      </div>
+
+      <div id="aiaAddNewWrap" style="margin-top:10px">
+        <div class="aia-form-grid">
+          <div class="field">
+            <label for="aiaAddProxy">独立代理路由</label>
+            <select class="select" id="aiaAddProxy"></select>
+          </div>
+          <div class="field">
+            <label for="aiaAddTimezone">伪装时区（留空跟随代理/系统）</label>
+            <input class="input mono" id="aiaAddTimezone" placeholder="如 America/Los_Angeles">
+          </div>
+        </div>
+        <div class="field" style="margin-top:10px">
+          <label for="aiaAddFpMode">指纹隔离模式</label>
+          <select class="select" id="aiaAddFpMode">
+            <option value="pure_native">纯净真机 · 防降智（推荐主号 / 避免 Sentinel 降智）</option>
+            <option value="isolated_persona">微噪隔离 · 防关联（推荐同平台多号矩阵）</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field" style="margin-top:10px">
+        <label for="aiaAddCookies">初始 Cookie（可选 · 支持 JSON / Netscape / Cookie 请求头）</label>
+        <textarea class="input mono" id="aiaAddCookies" rows="3" placeholder="粘贴 Cookie 后可免密直接同步额度与登录态"></textarea>
+      </div>
+    </div>
+    <div class="foot">
+      <button class="btn" type="button" data-close="aiaAddMask">取消</button>
+      <button class="btn primary" type="button" id="aiaAddSubmitBtn">添加账号</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="mask" id="aiaEditMask" aria-labelledby="aiaEditTitle">
+  <div class="modal" style="width:min(540px,94vw)">
+    <div class="head">
+      <span id="aiaEditTitle">编辑名称 / 代理 / Cookie</span>
+      <button class="x" type="button" data-close="aiaEditMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body single">
+      <input type="hidden" id="aiaEditId">
+      <div class="field">
+        <label for="aiaEditAlias">显示名称 / 备注</label>
+        <input class="input" id="aiaEditAlias" placeholder="账号显示名称">
+      </div>
+      <div class="aia-form-grid" style="margin-top:10px">
+        <div class="field">
+          <label for="aiaEditProxy">代理路由</label>
+          <select class="select" id="aiaEditProxy"></select>
+        </div>
+        <div class="field">
+          <label for="aiaEditTimezone">伪装时区（留空自动对齐）</label>
+          <input class="input mono" id="aiaEditTimezone" placeholder="跟随系统 / 代理">
+        </div>
+      </div>
+      <div class="field" style="margin-top:10px">
+        <label for="aiaEditCookies">导入或更新 Cookie（可选 · 窗口关闭时生效）</label>
+        <textarea class="input mono" id="aiaEditCookies" rows="4" placeholder="粘贴 JSON、Netscape 或 Cookie 请求头字符串…"></textarea>
+      </div>
+      <div class="field" style="margin-top:8px">
+        <label for="aiaEditCookieMode">Cookie 写入策略</label>
+        <select class="select" id="aiaEditCookieMode">
+          <option value="merge">增量合并（保留其他域名 Cookie）</option>
+          <option value="replace">完全替换（清空后写入）</option>
+        </select>
+      </div>
+    </div>
+    <div class="foot">
+      <button class="btn" type="button" data-close="aiaEditMask">取消</button>
+      <button class="btn primary" type="button" id="aiaEditSaveBtn">保存修改</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="mask" id="aiaCustomProvMask" aria-labelledby="aiaCustomProvTitle">
+  <div class="modal" style="width:min(480px,94vw)">
+    <div class="head">
+      <span id="aiaCustomProvTitle">添加自定义 AI 站点</span>
+      <button class="x" type="button" data-close="aiaCustomProvMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body single">
+      <div class="field">
+        <label for="aiaCpName">站点名称</label>
+        <input class="input" id="aiaCpName" placeholder="例如 Poe / Kimi / OpenRouter">
+      </div>
+      <div class="field" style="margin-top:10px">
+        <label for="aiaCpUrl">入口网址</label>
+        <input class="input mono" id="aiaCpUrl" placeholder="https://poe.com/">
+      </div>
+      <div class="aia-form-grid" style="margin-top:10px">
+        <div class="field">
+          <label for="aiaCpHosts">额外 Cookie 域名（可选，逗号分隔）</label>
+          <input class="input mono" id="aiaCpHosts" placeholder="poe.com, quora.com">
+        </div>
+        <div class="field">
+          <label for="aiaCpColor">图标主题色</label>
+          <input class="input" id="aiaCpColor" type="color" value="#6366f1" style="height:36px;padding:3px">
+        </div>
+      </div>
+    </div>
+    <div class="foot">
+      <button class="btn" type="button" data-close="aiaCustomProvMask">取消</button>
+      <button class="btn primary" type="button" id="aiaCpSubmitBtn">添加站点</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="mask" id="aiaOverviewMask" aria-labelledby="aiaOverviewTitle">
+  <div class="modal wide" style="width:min(740px,95vw)">
+    <div class="head">
+      <span id="aiaOverviewTitle">全平台额度与登录态总览</span>
+      <button class="x" type="button" data-close="aiaOverviewMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body single" id="aiaOverviewBody" style="max-height:72vh;overflow:auto"></div>
+    <div class="foot">
+      <button class="btn" type="button" id="aiaOverviewRefreshBtn">立即刷全平台额度</button>
+      <button class="btn primary" type="button" data-close="aiaOverviewMask">完成</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="mask" id="aiaSettingsMask" aria-labelledby="aiaSettingsTitle">
+  <div class="modal" style="width:min(460px,94vw)">
+    <div class="head">
+      <span id="aiaSettingsTitle">AI 叠号台插件偏好</span>
+      <button class="x" type="button" data-close="aiaSettingsMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body single">
+      <div class="field">
+        <label for="aiaSetSyncInterval">后台静默刷额度间隔（分钟，0 = 仅手动刷新）</label>
+        <select class="select" id="aiaSetSyncInterval">
+          <option value="0">0 分钟（仅手动点击「刷额度」）</option>
+          <option value="5">每 5 分钟</option>
+          <option value="15">每 15 分钟</option>
+          <option value="30">每 30 分钟</option>
+          <option value="60">每 60 分钟</option>
+          <option value="120">每 120 分钟</option>
+        </select>
+      </div>
+      <div class="field" style="margin-top:12px">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+          <input type="checkbox" id="aiaSetAutoLaunch">
+          <span>智能切号时自动启动并内嵌打开目标账号</span>
+        </label>
+      </div>
+    </div>
+    <div class="foot">
+      <button class="btn" type="button" data-close="aiaSettingsMask">取消</button>
+      <button class="btn primary" type="button" id="aiaSetSaveBtn">保存设置</button>
+    </div>
+  </div>
+</dialog>

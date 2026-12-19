@@ -5406,7 +5406,11 @@
     "当前状态：模式已更改，点击保存后刷新检测状态": "Estado: Modo cambiado — haz clic en Guardar para actualizar",
     "上传、拖入或粘贴图片/视频：图片支持 AI 看图理解，也可用于社媒发帖": "Sube, arrastra o pega imágenes/videos: la IA analiza imágenes directamente o las usa para publicaciones",
     "切换视觉模型": "Cambiar modelo visual",
-    "请查看并分析附带的图片内容": "Por favor revisa y analiza la imagen adjunta"
+    "请查看并分析附带的图片内容": "Por favor revisa y analiza la imagen adjunta",
+    "应用插件": "Plugins de la App",
+    "可按需启用、停用或从本地目录动态加载功能工作台插件，停用后自动释放路由与界面资源": "Activa, desactiva o carga dinámicamente plugins de espacio de trabajo desde carpetas locales",
+    "加载本地插件": "Cargar Plugin Local",
+    "刷新插件状态": "Actualizar estado de plugins"
   },
   "tpl": [
     [
