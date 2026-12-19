@@ -46,7 +46,7 @@
 
 | 核心维度 | 开箱即得的能力 |
 | :--- | :--- |
-| **真 C++ Chromium `159` 内核（`39/39`）** | 10 组正交 C++ 子系统补丁（`0001`–`0010`，`105` 个上游文件，`+6,032/-88` 行 diff）——BrowserScan `100%`、CreepJS `0% Headless / 0% Stealth`、`rebrowser-bot-detector 16/16`、`20/20` 多表面一致性，以及合规外部 Widevine CDM 加载（已随 macOS `v1.0.15` DMG 与 `v115` 内核实装 `39/39`）。 |
+| **真 C++ Chromium `159` 内核（`39/39`）** | 10 组正交 C++ 子系统补丁（`0001`–`0010`，`105` 个上游文件，`+6,034/-89` 行 diff）——BrowserScan `100%`、CreepJS `0% Headless / 0% Stealth`、`rebrowser-bot-detector 16/16`、`20/20` 多表面一致性，以及合规外部 Widevine CDM 加载（已随 macOS `v1.0.15` DMG 与 `v115` 内核实装 `39/39`）。 |
 | **300+ 系统出厂字体 + 每窗独立差异化** | 彻底告别“极简 50 字体异常”与“用户私装字体泄漏”两端困境（`macOS 300+129`、`Windows 92+210`、`Linux 34+21`）——BrowserScan 实测 `313–331` 个真实系统字体，且每个窗口字体哈希互不雷同。 |
 | **11,474 套双系统硬件池（无放回零撞车）** | `5,964` 套 macOS Apple Silicon（`M1`–`M5 Max`、15 个系统版本、17 档屏幕）+ `5,510` 套 Windows x64（`14` 款 Intel/NVIDIA/AMD 显卡、5 档 Chrome Client Hints 版本），按真实市占权重**无放回抽取**（实测 567 macOS 与 1,000 Windows 环境均 `0` 撞车）。 |
 | **全局随机硬件模板 + 2,000 行幂等迁移** | 一次配好“整套真机随机硬件 + 固定防关联配方”，单窗新建、批量创建与表格导入（Excel / CSV / JSON / AdsPower / BitBrowser）三路统一生效，并支持 `external_id` 幂等续传与逐行独立事务。 |
@@ -533,7 +533,7 @@ uv run python chromium/run_native_acceptance.py \
 ```text
 Moltskin/
 ├── chromium/                 # Chromium 159.0.8154.59 构建、上游 Rebase、SLA 与原生验收脚本
-│   └── patches/              # 0001..0010 共 10 组正交 C++ 子系统补丁（105 个 Chromium 文件，+6,032/-88 行 diff）
+│   └── patches/              # 0001..0010 共 10 组正交 C++ 子系统补丁（105 个 Chromium 文件，+6,034/-89 行 diff）
 ├── moltskin/
 │   ├── _chromium/            # 打包随 Python 安装包分发的命名空间化内核目录与校验工具
 │   ├── _platforms/           # 跨平台进程、窗口与目录锁适配层（macOS / Windows / Linux）

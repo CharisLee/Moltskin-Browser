@@ -46,7 +46,7 @@
 
 | Pillar | What Ships Out of the Box |
 | :--- | :--- |
-| **Patched Chromium `159` Kernel (`39/39`)** | 10 orthogonal C++ patches (`0001`–`0010`, `105` upstream files, `+6,032/-88` diff lines) — BrowserScan `100%`, CreepJS `0% Headless / 0% Stealth`, `rebrowser-bot-detector 16/16`, `20/20` multi-surface parity, and compliant external Widevine CDM loading (`39/39` live in shipped macOS `v1.0.15` DMG & `v115` kernel). |
+| **Patched Chromium `159` Kernel (`39/39`)** | 10 orthogonal C++ patches (`0001`–`0010`, `105` upstream files, `+6,034/-89` diff lines) — BrowserScan `100%`, CreepJS `0% Headless / 0% Stealth`, `rebrowser-bot-detector 16/16`, `20/20` multi-surface parity, and compliant external Widevine CDM loading (`39/39` live in shipped macOS `v1.0.15` DMG & `v115` kernel). |
 | **300+ OS Factory Fonts + Per-Window Variation** | Blocks host user-font leaks *without* collapsing into suspicious ~50-font minimal buckets (`macOS 300+129`, `Windows 92+210`, `Linux 34+21`) — real-world BrowserScan reports `313–331` authentic macOS fonts with unique per-profile hashes. |
 | **11,474 Coherent Hardware Pool (`0` Collisions)** | `5,964` macOS Apple Silicon (`M1`–`M5 Max`, 15 OS builds, 17 displays) + `5,510` Windows x64 (`14` Intel/NVIDIA/AMD GPUs, 5 Chrome Client Hint versions) using market-share weights & **sampling without replacement** (`0` collisions across 567 macOS & 1,000 Windows profiles). |
 | **Global Template + 2,000-Row Safe Migration** | Configure coherent random hardware + fixed anti-detect recipe once across Single Create, Batch Create, and Table Import (Excel / CSV / JSON / AdsPower / BitBrowser) with `external_id` idempotent retries and per-row transactions. |
@@ -538,7 +538,7 @@ uv run python chromium/run_native_acceptance.py \
 ```text
 Moltskin/
 ├── chromium/                 # Pinned Chromium 159.0.8154.59 build, rebase, SLA & native acceptance scripts
-│   └── patches/              # 0001..0010 (10 orthogonal C++ subsystem patches, 105 Chromium files, +6,032/-88 diff lines)
+│   └── patches/              # 0001..0010 (10 orthogonal C++ subsystem patches, 105 Chromium files, +6,034/-89 diff lines)
 ├── moltskin/
 │   ├── _chromium/            # Namespaced standalone kernel catalog & helpers shipped inside Python packages
 │   ├── _platforms/           # Host OS process, window & directory-lock adapters (macOS / Windows / Linux)
