@@ -713,9 +713,20 @@ def trash_profile(profile_id: str):
 
 
 @router.post("/api/v1/trash/profiles/{profile_id}/restore")
-def restore_trashed_profile(profile_id: str):
-    recycle.restore(profile_id)
-    return {"data": serialize_profile(get_profile_row(profile_id))}
+def restore_trashed_profile(
+    profile_id: str,
+    allow_empty_dir: bool = False,
+    allow_unverified_legacy: bool = False,
+):
+    meta = recycle.restore(
+        profile_id,
+        allow_empty_dir=allow_empty_dir,
+        allow_unverified_legacy=allow_unverified_legacy,
+    )
+    data = serialize_profile(get_profile_row(profile_id))
+    if meta.get("warning"):
+        data["restore_warning"] = meta["warning"]
+    return {"data": data}
 
 
 @router.delete("/api/v1/trash/profiles/{profile_id}")

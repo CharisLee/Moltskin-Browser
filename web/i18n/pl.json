@@ -7365,5 +7365,11 @@
       "外部编号 · ${X}",
       "Zewnętrzne ID · ${X}"
     ]
-  ]
+  ],
+  "exact": {
+    "原目录缺失，确认恢复为空环境？": "Brak oryginalnego katalogu — przywrócić jako pusty profil?",
+    "仍恢复空环境": "Przywróć pusty profil",
+    "旧版记录无法自动校验目录身份": "Starszy wpis — nie można zweryfikować tożsamości katalogu",
+    "确认并恢复": "Potwierdź i przywróć"
+  }
 }

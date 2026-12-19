@@ -294,8 +294,18 @@ def _insert_saved(conn: sqlite3.Connection, table: str, saved: dict, columns: li
     conn.execute(f"INSERT INTO {table} ({identifiers}) VALUES ({placeholders})", [saved[name] for name in names])
 
 
-def restore(profile_id: str) -> None:
+def restore(
+    profile_id: str,
+    *,
+    allow_empty_dir: bool = False,
+    allow_unverified_legacy: bool = False,
+) -> dict:
     limit = int(db.get_setting("profile_limit", 200) or 0)
+    restore_meta: dict[str, object] = {
+        "empty_directory_created": False,
+        "unverified_legacy": False,
+        "warning": None,
+    }
     with ExitStack() as cleanup:
         with db.session() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -312,12 +322,21 @@ def restore(profile_id: str) -> None:
                     expected_id = str(profile.get("_directory_id") or "")
                     if expected_id:
                         if not identity:
-                            raise _error(
-                                409,
-                                "PROFILE_CHANGED",
-                                "回收站原目录已缺失，已拒绝恢复以防误建空目录；回收站记录已保留。",
-                            )
-                        if expected_id != identity:
+                            if not allow_empty_dir:
+                                if profile.get("_directory_missing_from_backup"):
+                                    msg = (
+                                        "该回收站环境来自仅配置备份，原数据目录不存在；默认已拒绝恢复以防误建空目录（无原登录态）。"
+                                        "如确认仅恢复环境配置，请确认后重试。"
+                                    )
+                                else:
+                                    msg = (
+                                        "回收站原目录已缺失，默认已拒绝恢复以防误建空目录（无原登录态）；回收站记录已保留。"
+                                        "如确认仅恢复环境配置，请确认后重试。"
+                                    )
+                                raise _error(409, "TRASH_DIRECTORY_MISSING", msg)
+                            restore_meta["empty_directory_created"] = True
+                            restore_meta["warning"] = "原数据目录缺失，已新建空白目录（不含原登录态）"
+                        elif expected_id != identity:
                             raise _error(
                                 409,
                                 "PROFILE_CHANGED",
@@ -329,6 +348,29 @@ def restore(profile_id: str) -> None:
                             "PROFILE_CHANGED",
                             "回收站原目录已被新建目录占用，已拒绝恢复以防串登录态；回收站记录已保留。",
                         )
+                else:
+                    # Legacy pre-v1.0.13 trash record without `_directory_id`: fail closed by default.
+                    if not identity:
+                        if not allow_empty_dir:
+                            raise _error(
+                                409,
+                                "TRASH_DIRECTORY_MISSING",
+                                "该回收站记录为旧版本且原数据目录不存在，默认已拒绝恢复以防误建空目录（无原登录态）；"
+                                "如确认仅恢复环境配置，请确认后重试。",
+                            )
+                        restore_meta["empty_directory_created"] = True
+                        restore_meta["unverified_legacy"] = True
+                        restore_meta["warning"] = "旧版回收站记录且原目录缺失，已新建空白目录（不含原登录态）"
+                    else:
+                        if not allow_unverified_legacy:
+                            raise _error(
+                                409,
+                                "TRASH_LEGACY_UNVERIFIED",
+                                "该回收站记录为旧版本，缺少目录身份标识，无法自动核验磁盘目录归属；"
+                                "为防止串登录态默认已拒绝恢复，请人工核对目录无误后再确认恢复。",
+                            )
+                        restore_meta["unverified_legacy"] = True
+                        restore_meta["warning"] = "旧版回收站记录缺少目录身份校验，已按用户确认恢复"
                 if chromium_owns_directory(path):
                     raise _error(409, "PROFILE_RUNNING", "请先关闭环境")
                 profile["name"] = db.available_profile_name(conn, row["name"])
@@ -370,8 +412,14 @@ def restore(profile_id: str) -> None:
                     path.mkdir(mode=0o700)
                     cleanup.callback(path.rmdir)
                 conn.execute("DELETE FROM trashed_profiles WHERE id=?", (profile_id,))
-                _log(conn, "profile.restore", profile_id, {"name": profile["name"]})
+                log_detail: dict[str, object] = {"name": profile["name"]}
+                if restore_meta["empty_directory_created"]:
+                    log_detail["empty_directory_created"] = True
+                if restore_meta["unverified_legacy"]:
+                    log_detail["unverified_legacy"] = True
+                _log(conn, "profile.restore", profile_id, log_detail)
         cleanup.pop_all()
+    return restore_meta
 
 
 def _purge_path(profile_id: str, row: sqlite3.Row) -> Path:

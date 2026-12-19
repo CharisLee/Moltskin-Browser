@@ -7365,5 +7365,11 @@
       "外部编号 · ${X}",
       "ID externe · ${X}"
     ]
-  ]
+  ],
+  "exact": {
+    "原目录缺失，确认恢复为空环境？": "Répertoire d'origine absent — restaurer comme profil vide ?",
+    "仍恢复空环境": "Restaurer en profil vide",
+    "旧版记录无法自动校验目录身份": "Ancienne entrée — identité du répertoire non vérifiée",
+    "确认并恢复": "Confirmer et restaurer"
+  }
 }

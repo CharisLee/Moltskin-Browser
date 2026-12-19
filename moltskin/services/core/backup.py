@@ -792,12 +792,18 @@ def _restore_locked(archive: bytes, *, passphrase: str | None = None) -> dict[st
                             changed = False
                             if ident in restored_profile_ids and dest.is_dir():
                                 new_id = config.profile_directory_identity(dest)
-                                if prof.get("_directory_id") != new_id:
+                                cleared_flag = bool(prof.pop("_directory_missing_from_backup", None))
+                                if prof.get("_directory_id") != new_id or cleared_flag:
                                     prof["_directory_id"] = new_id
                                     changed = True
-                            elif not dest.exists() and "_directory_id" in prof:
-                                prof.pop("_directory_id", None)
-                                changed = True
+                            elif not dest.exists() and prof.get("_directory_id"):
+                                # Keep `_directory_id` intact so any foreign directory later placed
+                                # at `dest` is still rejected as PROFILE_CHANGED, while marking the
+                                # record so recycle.restore() fails closed with TRASH_DIRECTORY_MISSING
+                                # unless the user explicitly confirms creating an empty directory.
+                                if not prof.get("_directory_missing_from_backup"):
+                                    prof["_directory_missing_from_backup"] = True
+                                    changed = True
                             if changed:
                                 conn.execute(
                                     "UPDATE trashed_profiles SET profile_json=? WHERE id=?",

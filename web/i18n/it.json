@@ -7365,5 +7365,11 @@
       "外部编号 · ${X}",
       "ID esterno · ${X}"
     ]
-  ]
+  ],
+  "exact": {
+    "原目录缺失，确认恢复为空环境？": "Cartella originale mancante — ripristinare come profilo vuoto?",
+    "仍恢复空环境": "Ripristina profilo vuoto",
+    "旧版记录无法自动校验目录身份": "Voce legacy — identità cartella non verificata",
+    "确认并恢复": "Conferma e ripristina"
+  }
 }

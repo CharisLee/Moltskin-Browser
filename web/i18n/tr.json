@@ -7365,5 +7365,11 @@
       "外部编号 · ${X}",
       "Harici Kimlik · ${X}"
     ]
-  ]
+  ],
+  "exact": {
+    "原目录缺失，确认恢复为空环境？": "Özgün klasör eksik — boş profil olarak geri yüklensin mi?",
+    "仍恢复空环境": "Boş Profil Olarak Geri Yükle",
+    "旧版记录无法自动校验目录身份": "Eski kayıt — klasör kimliği doğrulanamadı",
+    "确认并恢复": "Onayla ve Geri Yükle"
+  }
 }

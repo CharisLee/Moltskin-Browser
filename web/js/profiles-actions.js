@@ -356,9 +356,14 @@ function _filterTrash(rawQuery) {
   });
 }
 
-async function _confirmTrashAction(title, text) {
+async function _confirmTrashAction(title, text, { okText = "永久删除", danger = true } = {}) {
   if ($("trashConfirmTitle")) $("trashConfirmTitle").textContent = title;
   $("trashConfirmText").textContent = text;
+  const okBtn = $("trashConfirmOk") || trashConfirm?.querySelector('button[value="purge"]');
+  if (okBtn) {
+    okBtn.textContent = okText;
+    okBtn.className = "btn " + (danger ? "danger" : "primary");
+  }
   trashConfirm.returnValue = "cancel";
   trashConfirm.showModal();
   await new Promise((resolve) => trashConfirm.addEventListener("close", resolve, { once: true }));
@@ -573,10 +578,46 @@ async function handleSingleTrashAction(profileId, action) {
   const path = "/trash/profiles/" + encodeURIComponent(profile.id);
   try {
     if (action === "restore") {
-      const restored = await api(path + "/restore", { method: "POST" });
+      let restored;
+      try {
+        restored = await api(path + "/restore", { method: "POST" });
+      } catch (err) {
+        if (err.code === "TRASH_DIRECTORY_MISSING") {
+          const ok = await _confirmTrashAction(
+            "原目录缺失，确认恢复为空环境？",
+            `「${profile.name}」的本地数据目录不存在（如来自仅配置备份或目录已被移除）。继续恢复将新建空白目录，不会包含原有 Cookie 或登录态。确定仍仅恢复环境配置吗？`,
+            { okText: "仍恢复空环境", danger: true },
+          );
+          if (!ok) {
+            trashErrors.set(profile.id, err.message);
+            trashNotice = `已取消恢复「${profile.name}」。`;
+            return;
+          }
+          restored = await api(path + "/restore?allow_empty_dir=true", { method: "POST" });
+        } else if (err.code === "TRASH_LEGACY_UNVERIFIED") {
+          const ok = await _confirmTrashAction(
+            "旧版记录无法自动校验目录身份",
+            `「${profile.name}」来自旧版本回收站，缺少目录身份标识，无法自动核验磁盘目录是否属于原环境（存在串登录态风险）。请确认目录归属无误后再继续恢复。`,
+            { okText: "确认并恢复", danger: true },
+          );
+          if (!ok) {
+            trashErrors.set(profile.id, err.message);
+            trashNotice = `已取消恢复「${profile.name}」。`;
+            return;
+          }
+          restored = await api(path + "/restore?allow_unverified_legacy=true", { method: "POST" });
+        } else {
+          throw err;
+        }
+      }
       trashSelected.delete(profile.id);
-      trashNotice = `已恢复「${restored.name}」。`;
-      toast(`已恢复「${restored.name}」`);
+      if (restored?.restore_warning) {
+        trashNotice = `已恢复「${restored.name}」（${restored.restore_warning}）。`;
+        toast(`已恢复「${restored.name}」：${restored.restore_warning}`, true);
+      } else {
+        trashNotice = `已恢复「${restored.name}」。`;
+        toast(`已恢复「${restored.name}」`);
+      }
     } else {
       await api(path, { method: "DELETE" });
       trashSelected.delete(profile.id);

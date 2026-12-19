@@ -7368,5 +7368,11 @@
       "外部编号 · ${X}",
       "External ID · ${X}"
     ]
-  ]
+  ],
+  "exact": {
+    "原目录缺失，确认恢复为空环境？": "Original directory missing — restore as empty profile?",
+    "仍恢复空环境": "Restore Empty Profile",
+    "旧版记录无法自动校验目录身份": "Legacy trash record — directory identity unverified",
+    "确认并恢复": "Confirm & Restore"
+  }
 }

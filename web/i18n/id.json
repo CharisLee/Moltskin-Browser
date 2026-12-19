@@ -7365,5 +7365,11 @@
       "外部编号 · ${X}",
       "ID Eksternal · ${X}"
     ]
-  ]
+  ],
+  "exact": {
+    "原目录缺失，确认恢复为空环境？": "Direktori asli hilang — pulihkan sebagai profil kosong?",
+    "仍恢复空环境": "Pulihkan Profil Kosong",
+    "旧版记录无法自动校验目录身份": "Catatan lama — identitas direktori belum terverifikasi",
+    "确认并恢复": "Konfirmasi & Pulihkan"
+  }
 }
