@@ -5410,7 +5410,59 @@
     "应用插件": "Plugins do App",
     "可按需启用、停用或从本地目录动态加载功能工作台插件，停用后自动释放路由与界面资源": "Ative, desative ou carregue plugins de área de trabalho a partir de pastas locais sob demanda",
     "加载本地插件": "Carregar Plugin Local",
-    "刷新插件状态": "Atualizar status dos plugins"
+    "刷新插件状态": "Atualizar status dos plugins",
+    "额度排序": "Por cota",
+    "刷新额度": "Atualizar cota",
+    "账号管理": "Gerenciar contas",
+    "额度总览": "Visão geral das cotas",
+    "刷新全部额度": "Atualizar todas as cotas",
+    "添加账号": "Adicionar conta",
+    "导入已有窗": "Importar janelas existentes",
+    "自定义站点": "Site personalizado",
+    "插件设置": "Configurações do plugin",
+    "浅色模式": "Modo claro",
+    "深色模式": "Modo escuro",
+    "账号详情": "Detalhes da conta",
+    "剩余额度": "Cota restante",
+    "已用额度": "Cota usada",
+    "下次重置": "Próxima redefinição",
+    "登录有效期": "Validade da sessão",
+    "智能切号": "Troca inteligente",
+    "优先选择同平台剩余额度最多的可用账号": "Dar preferência à conta disponível com a maior cota restante nesta plataforma",
+    "已用尽": "Esgotada",
+    "额度偏低": "Cota baixa",
+    "待同步": "Não sincronizada",
+    "内嵌网页": "Página incorporada",
+    "独立窗口": "Janela separada",
+    "返回额度": "Voltar à cota",
+    "在线可用": "Disponível",
+    "暂无账号": "Nenhuma conta",
+    "AI 账号与额度": "Contas e cotas de IA",
+    "AI 叠号台": "Central de contas de IA",
+    "AI 账号列表": "Contas de IA",
+    "搜索平台、账号、代理…": "Pesquisar plataforma, conta ou proxy…",
+    "AI 平台快速筛选": "Filtrar por plataforma de IA",
+    "仅显示上次同步的额度": "Exibindo a última cota sincronizada",
+    "关闭会话": "Encerrar sessão",
+    "冷却中": "Em espera",
+    "同步失败": "Falha na sincronização",
+    "实时隔离浏览器视口": "Visualização ao vivo do navegador isolado",
+    "弹出独立桌面窗口": "Abrir em janela separada na área de trabalho",
+    "当前账号已是最优选择": "A conta atual já é a melhor opção",
+    "收起详情面板": "Fechar painel de detalhes",
+    "未找到匹配的账号": "Nenhuma conta correspondente",
+    "正在建立隔离浏览器投屏…": "Conectando ao navegador isolado…",
+    "登录已失效": "Sessão expirada",
+    "详细信息": "Detalhes",
+    "账号会话视口": "Visualização da sessão da conta",
+    "输入网址按回车跳转…": "Digite um URL e pressione Enter…",
+    "额度信息": "Detalhes da cota",
+    "账号详细信息": "Detalhes da conta",
+    "额外额度可用": "Cota extra disponível",
+    "仅本次会话有效": "Apenas nesta sessão",
+    "未检测到 Cookie": "Nenhum cookie detectado",
+    "已过期": "Expirada",
+    "即将": "Em breve"
   },
   "tpl": [
     [
@@ -7368,6 +7420,34 @@
     [
       "外部编号 · ${X}",
       "ID externo · ${X}"
+    ],
+    [
+      "剩 ${X}%",
+      "Resta ${1}%"
+    ],
+    [
+      "剩 ${X} 天",
+      "Restam ${1} dias"
+    ],
+    [
+      "剩 ${X} 小时",
+      "Restam ${1} h"
+    ],
+    [
+      "剩 ${X} 分钟",
+      "Restam ${1} min"
+    ],
+    [
+      "约 ${X} 小时后",
+      "Em cerca de ${1} h"
+    ],
+    [
+      "约 ${X} 分钟后",
+      "Em cerca de ${1} min"
+    ],
+    [
+      "${X}月${X}日",
+      "${2}/${1}"
     ]
   ],
   "exact": {

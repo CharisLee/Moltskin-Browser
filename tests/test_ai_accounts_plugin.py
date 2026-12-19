@@ -304,9 +304,96 @@ def test_cookie_expiry_analyzer_and_fail_closed_proxy_guard():
         quota_probes._resolve_proxy_url({"id": "pf_1", "proxy_id": "px_missing"}, None)
 
 
+def test_secondary_limits_are_not_top_ups():
+    rate_limit = {"primary_window": {"used_percent": 100}, "secondary_window": {"used_percent": 30}}
+    gpt = quota_probes.parse_chatgpt_wham_usage({"rate_limit": rate_limit})
+    claude = quota_probes.parse_claude_usage({"five_hour": {"utilization": 100}, "seven_day": {"utilization": 30}})
+    hark = quota_probes.parse_hark_billing_summary({"dailyLimit": 10, "dailyUsed": 10, "poolLimit": 100, "poolUsed": 30})
+    for provider, parsed in (("chatgpt", gpt), ("claude", claude), ("hark", hark)):
+        assert parsed is not None and parsed[1] == 0
+        assert parsed[2].extra_used_percent == 30
+        assert not ai_store._has_extra_quota(provider, parsed[2].to_dict())
+
+    credits = quota_probes.parse_chatgpt_wham_usage({"rate_limit": rate_limit, "credits": {"balance": 10}})
+    assert credits is not None and ai_store._has_extra_quota("chatgpt", credits[2].to_dict())
+    assert ai_store._has_extra_quota("muse", {"extra_label": "额外额度", "extra_used_percent": 20})
+
+
 # ---------------------------------------------------------------------------
 # 3. End-to-End Account Switching, Sorting, Cooldown, Overview & Custom Sites
 # ---------------------------------------------------------------------------
+
+
+def test_tightest_quota_window_controls_dashboard_and_alerts(plugin_client: TestClient):
+    account = ai_store.create_account({"provider_id": "hark", "alias": "daily-and-monthly"})
+    detail = {
+        "plan_label": "每日上限", "plan_used_percent": 20, "plan_subtext": "今天重置",
+        "extra_label": "每月上限", "extra_used_percent": 100, "extra_subtext": "下月重置",
+    }
+    with db.session() as conn:
+        conn.execute(
+            """UPDATE ext_ai_accounts SET auth_state='authenticated', quota_remaining_percent=80,
+               quota_used_percent=20, reset_text='今天重置', quota_detail_json=? WHERE id=?""",
+            (json.dumps(detail), account["id"]),
+        )
+    snapshot = ai_store.list_workspace_state()
+    shown = snapshot["accounts"][0]
+    assert shown["quota_window_label"] == "每月上限"
+    assert shown["quota_remaining_percent"] == 0 and shown["exhausted"]
+    assert shown["reset_text"] == "下月重置"
+    assert shown["quota_detail"] == detail
+    assert "下月重置" in snapshot["alerts"][0]["message"]
+    assert snapshot["stats"]["healthy"] == 0
+
+
+def test_smart_switch_only_uses_healthy_same_provider_accounts(plugin_client: TestClient, monkeypatch):
+    endpoint = "/api/v1/ext/ai-accounts/smart-switch"
+    now = time.time()
+    ids = {}
+    for alias, auth, rem, expiry, cooldown, error in [
+        ("known", "authenticated", 12, None, None, ""),
+        ("unknown", "authenticated", None, None, None, ""),
+        ("logged_out", "logged_out", 99, None, None, ""),
+        ("unchecked", "unknown", 95, None, None, ""),
+        ("error", "error", 98, None, None, ""),
+        ("stale", "authenticated", 97, None, None, "刷新失败"),
+        ("expired", "authenticated", 96, now - 3600, None, ""),
+        ("cooldown", "authenticated", 93, None, now + 3600, ""),
+        ("empty", "authenticated", 0, None, None, ""),
+        ("other", "authenticated", 100, None, None, ""),
+    ]:
+        provider = "claude" if alias == "other" else "chatgpt"
+        ids[alias] = ai_store.create_account({"provider_id": provider, "alias": alias})["id"]
+        with db.session() as conn:
+            conn.execute(
+                """UPDATE ext_ai_accounts SET auth_state=?, quota_remaining_percent=?, cookie_count=1,
+                   cookie_expires_at=?, cooldown_until=?, last_error=? WHERE id=?""",
+                (auth, rem, expiry, cooldown, error, ids[alias]),
+            )
+
+    payload = {"provider_id": "chatgpt"}
+    pick = plugin_client.post(endpoint, json=payload).raise_for_status().json()["data"]
+    assert pick["account"]["id"] == ids["known"]
+    assert pick["candidates_checked"] == 9
+    assert ai_store.list_workspace_state()["stats"]["healthy"] == 3
+    assert plugin_client.post(endpoint, json={"provider_id": "all"}).status_code == 404
+
+    payload.update(exclude_account_id=ids["known"])
+    alternative = plugin_client.post(endpoint, json=payload).raise_for_status().json()["data"]
+    assert alternative["account"]["id"] == ids["unknown"]
+    assert alternative["account"]["quota_remaining_percent"] is None
+
+    monkeypatch.setattr(ai_store.launcher, "launch", lambda *a, **kw: pytest.fail("unexpected browser launch"))
+    payload.update(open_browser=True)
+    ai_store.set_cooldown(ids["unknown"])
+    kept = plugin_client.post(endpoint, json=payload).raise_for_status().json()["data"]
+    assert kept["account"]["id"] == ids["known"]
+    assert not kept["switched"] and not kept["launched"]
+
+    ai_store.set_cooldown(ids["known"])
+    unavailable = plugin_client.post(endpoint, json=payload)
+    assert unavailable.status_code == 404
+    assert "暂无可用账号" in unavailable.text
 
 
 def test_ai_accounts_smart_switch_quota_sort_cooldown_and_custom_sites(plugin_client: TestClient):

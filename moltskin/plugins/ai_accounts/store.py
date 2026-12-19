@@ -191,9 +191,15 @@ def _format_cookie_expiry_meta(expires_at: float | None, session_only: bool, coo
     return {"tone": "normal", "short": f"{cookie_count} 条 Cookie", "expired": False, "expiring_soon": False}
 
 
-def _has_extra_quota(detail: dict[str, Any] | None) -> bool:
+def _has_extra_quota(provider_id: str, detail: dict[str, Any] | None) -> bool:
     if not isinstance(detail, dict):
         return False
+    # Secondary usage windows are concurrent limits, not spendable top-ups.
+    # The ChatGPT parser attaches credits to the window note when both exist.
+    if provider_id in {"claude", "hark"}:
+        return False
+    if provider_id == "chatgpt" and detail.get("extra_label") != "Credits":
+        return "Credits" in (detail.get("extra_subtext") or "")
     if not detail.get("extra_label") and not detail.get("extra_value"):
         return False
     ep = detail.get("extra_used_percent")
@@ -236,7 +242,28 @@ def _serialize_account_row(
     if rem_pct is None and used_pct is not None:
         rem_pct = max(0, min(100, 100 - int(used_pct)))
 
-    extra_avail = _has_extra_quota(detail)
+    # Keep the gauge, reset time, overview alerts and smart-switch ranking on
+    # the same usage window. The drawer still shows both original meters.
+    window_label = str(detail.get("plan_label") or "")
+    reset = str(row["reset_text"] or detail.get("plan_subtext") or "")
+    primary = detail.get("plan_used_percent")
+    secondary = detail.get("extra_used_percent")
+    if (
+        pid_key in {"chatgpt", "claude", "hark"}
+        and isinstance(primary, (int, float))
+        and isinstance(secondary, (int, float))
+        and secondary > primary
+    ):
+        window_label = str(detail.get("extra_label") or "")
+        reset = str(detail.get("extra_subtext") or "").split(" · ", 1)[0]
+        if "Credits" in reset:
+            reset = ""
+        used_pct = min(100, int(secondary))
+        rem_pct = 100 - used_pct
+    if pid_key == "cue" and reset.startswith(("余", "剩余", "总可用")):
+        reset = ""
+
+    extra_avail = _has_extra_quota(pid_key, detail)
     exhausted = (rem_pct is not None and int(rem_pct) <= 0 and not extra_avail)
 
     fp_mode = str(row["ai_fp_mode"] or ("isolated_persona" if int(row["chromium_canvas_noise"] or 0) else "pure_native"))
@@ -267,7 +294,8 @@ def _serialize_account_row(
         "quota_used_percent": int(used_pct) if used_pct is not None else None,
         "quota_remaining_percent": int(rem_pct) if rem_pct is not None else None,
         "quota_detail": detail if detail else None,
-        "reset_text": str(row["reset_text"] or detail.get("plan_subtext") or ""),
+        "quota_window_label": window_label,
+        "reset_text": reset,
         "exhausted": exhausted,
         "has_extra_quota": extra_avail,
         "cookie_expires_at": cookie_exp,
@@ -293,6 +321,16 @@ def _serialize_account_row(
     }
 
 
+def _can_switch_to(acc: dict[str, Any]) -> bool:
+    return (
+        acc["auth_state"] == "authenticated"
+        and not acc["last_error"]
+        and not acc["cookie_expiry"]["expired"]
+        and not acc["exhausted"]
+        and acc["cooldown_remaining_secs"] == 0
+    )
+
+
 def availability_sort_key(acc: dict[str, Any]) -> tuple[Any, ...]:
     """Deterministic sort key: lower tuple sorts FIRST (higher availability)."""
     auth = str(acc.get("auth_state") or "unknown")
@@ -302,13 +340,6 @@ def availability_sort_key(acc: dict[str, Any]) -> tuple[Any, ...]:
     cookie_expired_rank = 1 if (acc.get("cookie_expiry") or {}).get("expired") else 0
 
     rem = acc.get("quota_remaining_percent")
-    if isinstance(rem, (int, float)):
-        eff_rem = float(rem)
-    elif auth == "authenticated":
-        eff_rem = 50.0
-    else:
-        eff_rem = 25.0
-
     extra_bonus = 0 if acc.get("has_extra_quota") else 1
     running_bonus = 0 if acc.get("profile_status") == "running" else 1
     pinned_bonus = 0 if acc.get("pinned") else 1
@@ -317,7 +348,8 @@ def availability_sort_key(acc: dict[str, Any]) -> tuple[Any, ...]:
         cooldown_rank,
         auth_rank,
         cookie_expired_rank,
-        -eff_rem,
+        rem is None,
+        -(rem or 0),
         extra_bonus,
         running_bonus,
         pinned_bonus,
@@ -400,7 +432,7 @@ def _collect_alerts(accounts: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "message": f"额度已用尽{(' · ' + acc['reset_text']) if acc['reset_text'] else ''}",
                 }
             )
-        elif acc["quota_remaining_percent"] is not None and acc["quota_remaining_percent"] <= 15:
+        elif acc["quota_remaining_percent"] is not None and acc["quota_remaining_percent"] < 20:
             alerts.append(
                 {
                     "account_id": acc["id"],
@@ -489,9 +521,7 @@ def list_workspace_state(provider_id: str = "all", query: str = "") -> dict[str,
         filtered.append(acc)
 
     alerts = _collect_alerts(all_accounts)
-    healthy_count = sum(
-        1 for a in all_accounts if a["auth_state"] == "authenticated" and not a["exhausted"] and a["cooldown_remaining_secs"] == 0
-    )
+    healthy_count = sum(_can_switch_to(a) for a in all_accounts)
     running_count = sum(1 for a in all_accounts if a["profile_status"] == "running")
 
     return {
@@ -1133,6 +1163,8 @@ def smart_switch(
     open_browser: bool = False,
 ) -> dict[str, Any]:
     """Select the highest-remaining-quota healthy account for ``provider_id``."""
+    if not provider_id or provider_id == "all":
+        raise ValueError("请选择一个 AI 平台再切号")
     now = time.time()
     with db.session() as conn:
         ensure_tables(conn)
@@ -1144,32 +1176,27 @@ def smart_switch(
     if not accounts:
         raise ValueError("当前平台暂无可切换的账号")
 
-    ranked = sorted(accounts, key=availability_sort_key)
-    non_excluded = [a for a in ranked if a["id"] != exclude_account_id]
-    # Prefer a healthy candidate different from currently active account; otherwise pick top ranked
-    healthy_other = next(
-        (
-            a
-            for a in non_excluded
-            if not a["exhausted"] and a["auth_state"] != "logged_out" and a["cooldown_remaining_secs"] == 0
-        ),
-        None,
-    )
-    chosen = healthy_other or (non_excluded[0] if non_excluded else ranked[0])
+    eligible = [a for a in accounts if _can_switch_to(a)]
+    if not eligible:
+        raise ValueError("当前平台暂无可用账号，请检查登录状态、额度或冷却时间")
+    # An explicit exclusion requests another account when possible. If the only
+    # healthy option is the current account, keep it instead of selecting a broken one.
+    alternatives = [a for a in eligible if a["id"] != exclude_account_id]
+    chosen = min(alternatives or eligible, key=availability_sort_key)
     switched = chosen["id"] != exclude_account_id
 
     rem = chosen.get("quota_remaining_percent")
-    if chosen["exhausted"]:
-        reason = "该平台全部账号均已限额，已保留最优候选账号"
+    if not switched:
+        reason = "当前账号是该平台唯一可用的账号"
+    elif rem == 0 and chosen["has_extra_quota"]:
+        reason = "已切换至有额外额度的账号"
     elif rem is not None:
         reason = f"已智能切换至剩余额度最高账号（余 {rem}%）"
-    elif chosen["auth_state"] == "authenticated":
-        reason = "已智能切换至在线可用账号"
     else:
-        reason = "已切换至当前最优候选账号"
+        reason = "已切换至可用账号，暂未获取额度百分比"
 
     launched = False
-    if open_browser:
+    if open_browser and switched:
         try:
             launcher.launch(chosen["profile_id"], background=False)
             launched = True

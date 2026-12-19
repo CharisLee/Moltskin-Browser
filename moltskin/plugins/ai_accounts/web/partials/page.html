@@ -1,84 +1,58 @@
-    <!-- ============ AI 多账号与额度工作台（可加载插件） ============ -->
     <section class="page aia-page" id="page-ai-accounts" data-page="ai-accounts">
-      <div class="aia-shell" id="aiaShell">
-        <!-- 左侧平台图标导轨 -->
-        <aside class="aia-rail" id="aiaRail" aria-label="AI 平台快速筛选">
-          <button type="button" class="aia-rail-btn active" data-aia-rail="all" title="全部 AI 平台">
-            <svg class="i"><use href="#i-ai-hub"/></svg>
-          </button>
-          <div class="aia-rail-sep"></div>
-          <div class="aia-rail-list" id="aiaRailList"></div>
-          <div class="aia-rail-foot">
-            <button type="button" class="aia-rail-btn" id="aiaSettingsBtn" title="自动刷额度与切换偏好">
-              <svg class="i"><use href="#i-sliders"/></svg>
-            </button>
+      <header class="aia-top">
+        <h1>AI 账号与额度</h1>
+        <button type="button" class="aia-tool" id="aiaOverviewBtn" title="额度总览">
+          <svg class="i"><use href="#i-aia-overview"/></svg><span>额度总览</span>
+          <span class="aia-alert-dot" id="aiaOverviewAlertBadge" hidden>0</span>
+        </button>
+        <button type="button" class="aia-tool" data-mode-choice="dark" title="深色模式">
+          <svg class="i" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+        <button type="button" class="aia-tool" data-mode-choice="light" title="浅色模式">
+          <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/></svg>
+        </button>
+        <details class="aia-tools" id="aiaTools">
+          <summary class="aia-tool" aria-label="账号管理" title="账号管理"><svg class="i"><use href="#i-more"/></svg></summary>
+          <div class="aia-menu">
+            <button type="button" id="aiaRefreshAllBtn"><svg class="i"><use href="#i-refresh"/></svg>刷新全部额度</button>
+            <button type="button" id="aiaDiscoverBtn"><svg class="i"><use href="#i-import"/></svg>导入已有窗</button>
+            <button type="button" id="aiaCustomSiteBtn"><svg class="i"><use href="#i-plus"/></svg>自定义站点</button>
+            <button type="button" id="aiaSettingsBtn"><svg class="i"><use href="#i-sliders"/></svg>插件设置</button>
           </div>
-        </aside>
-
-        <!-- 左栏：搜索 + 快捷工具栏 + 按平台分组的账号额度列表 -->
+        </details>
+      </header>
+      <div class="aia-shell detail-closed" id="aiaShell">
         <aside class="aia-list-col" id="aiaListCol" aria-label="AI 账号列表">
           <div class="aia-search-bar">
             <label class="aia-search-box">
               <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
               <input id="aiaSearchInput" type="search" placeholder="搜索平台、账号、代理…" autocomplete="off">
             </label>
-            <button type="button" class="aia-icon-btn primary" id="aiaAddBtn" title="添加 AI 隔离账号">
-              <svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>
+            <button type="button" class="aia-icon-btn primary" id="aiaAddBtn" title="添加账号">
+              <svg class="i"><use href="#i-plus"/></svg>
             </button>
           </div>
-
-          <div class="aia-toolbar" role="toolbar" aria-label="账号快捷操作">
-            <button type="button" class="aia-chip" id="aiaSmartSwitchBtn" title="智能切到当前平台剩余额度最高的可用账号">
-              <svg class="i"><use href="#i-bolt"/></svg><span>智能切号</span>
-            </button>
-            <button type="button" class="aia-chip" id="aiaSortQuotaBtn" title="按剩余额度与可用性降序排列">
+          <div class="aia-list-head">
+            <strong><span>账号</span> · <span id="aiaCount">0</span></strong>
+            <select id="aiaProviderFilter" aria-label="AI 平台快速筛选"><option value="all">全部平台</option></select>
+            <button type="button" class="aia-tool" id="aiaSortQuotaBtn" aria-pressed="false">
               <svg class="i"><use href="#i-aia-sort"/></svg><span>额度排序</span>
             </button>
-            <button type="button" class="aia-chip" id="aiaRefreshAllBtn" title="批量探测并刷新全平台账号额度与登录态">
-              <svg class="i"><use href="#i-refresh"/></svg><span>刷额度</span>
-            </button>
-            <button type="button" class="aia-chip" id="aiaOverviewBtn" title="查看全平台额度与异常预警总览">
-              <svg class="i"><use href="#i-aia-overview"/></svg><span>总览</span>
-              <span class="aia-alert-dot" id="aiaOverviewAlertBadge" hidden>0</span>
-            </button>
-            <button type="button" class="aia-chip" id="aiaCustomSiteBtn" title="添加自定义隔离 AI 网页站点">
-              <svg class="i"><use href="#i-plus"/></svg><span>自定义站点</span>
-            </button>
-            <button type="button" class="aia-chip" id="aiaDiscoverBtn" title="自动扫描并关联 Moltskin 中已有的 AI 窗口">
-              <svg class="i"><use href="#i-search"/></svg><span>导入已有窗</span>
-            </button>
           </div>
-
           <div class="aia-groups-scroll" id="aiaAccountGroups"></div>
         </aside>
 
-        <!-- 中栏：当前账号顶栏 + 实时内嵌隔离浏览器视口 / 启动台 -->
         <section class="aia-stage-col" id="aiaStageCol" aria-label="账号会话视口">
-          <header class="aia-stage-head" id="aiaStageHead">
-            <div class="aia-stage-ident">
-              <span class="aia-dot" id="aiaHeadDot"></span>
-              <strong class="aia-stage-title" id="aiaHeadTitle">选择一个 AI 账号</strong>
-              <span class="aia-plat-pill" id="aiaHeadPlat" hidden></span>
-              <div class="aia-mode-seg" id="aiaHeadModeSeg" hidden>
-                <button type="button" class="aia-mode-btn" data-aia-stage-mode="embed" title="在面板中栏内嵌实时交互视口">内嵌网页</button>
-                <button type="button" class="aia-mode-btn" data-aia-stage-mode="window" title="弹出并聚焦独立反检测 Chromium 桌面窗口">独立窗口</button>
-              </div>
-              <span class="aia-quota-pill" id="aiaHeadQuotaPill" hidden></span>
-              <button type="button" class="aia-limit-cta" id="aiaHeadLimitSwitchBtn" hidden>已限额 · 智能切号</button>
-            </div>
-            <div class="aia-stage-actions">
-              <button type="button" class="aia-icon-btn" id="aiaStageRefreshQuotaBtn" title="刷新当前账号额度" disabled>
-                <svg class="i"><use href="#i-bolt"/></svg>
-              </button>
-              <button type="button" class="aia-icon-btn" id="aiaStageReloadBtn" title="刷新当前页面" disabled>
-                <svg class="i"><use href="#i-refresh"/></svg>
-              </button>
-              <button type="button" class="aia-icon-btn active" id="aiaToggleDetailBtn" title="展开/收起右侧详细信息">
-                <svg class="i"><use href="#i-more"/></svg>
-              </button>
-            </div>
+          <header class="aia-stage-head" id="aiaStageHead" hidden>
+            <div id="aiaIdentity"></div>
+            <span id="aiaStatus"></span>
+            <button type="button" class="aia-tool" id="aiaStageRefreshQuotaBtn" title="刷新额度">
+              <svg class="i"><use href="#i-refresh"/></svg>
+            </button>
+            <button type="button" class="aia-tool" id="aiaToggleDetailBtn" aria-expanded="false" aria-controls="aiaDetailCol" title="账号详情">
+              <svg class="i"><use href="#i-panel-right"/></svg><span>账号详情</span>
+            </button>
           </header>
-
           <!-- 内嵌浏览器地址与标签栏（仅在运行且内嵌模式显示） -->
           <div class="aia-embed-chrome" id="aiaEmbedChrome" hidden>
             <div class="aia-embed-tabs" id="aiaEmbedTabs"></div>
@@ -90,12 +64,38 @@
               <span class="aia-embed-badge" id="aiaEmbedStatus">未连接</span>
               <button type="button" class="btn small" id="aiaPopoutBtn" title="弹出独立桌面窗口">独立窗口</button>
             </div>
+            <button type="button" class="aia-tool" id="aiaBackToQuota">返回额度</button>
           </div>
 
           <div class="aia-stage-body" id="aiaStageBody">
-            <!-- 空状态 / 未启动 / 独立窗口状态卡片 -->
-            <div class="aia-stage-placeholder" id="aiaStagePlaceholder"></div>
-
+            <div class="aia-stage-placeholder" id="aiaStagePlaceholder">
+              <div class="aia-empty" id="aiaEmpty" hidden></div>
+              <div class="aia-dashboard" id="aiaDashboard" hidden>
+                <div class="aia-gauge" aria-live="polite">
+                  <svg viewBox="0 0 120 120" fill="none" stroke-width="8.5" aria-hidden="true">
+                    <circle cx="60" cy="60" r="54" stroke="var(--aia-track)"/>
+                    <circle id="aiaRing" cx="60" cy="60" r="54" pathLength="100" stroke="currentColor" stroke-linecap="round"/>
+                  </svg>
+                  <strong id="aiaRemainingPct"></strong>
+                  <span>剩余额度</span>
+                </div>
+                <div class="aia-facts">
+                  <div><span id="aiaUsageLabel">已用额度</span><strong id="aiaUsed"></strong></div>
+                  <div><span>下次重置</span><strong id="aiaReset"></strong></div>
+                  <div><span>登录有效期</span><strong id="aiaExpiry"></strong></div>
+                </div>
+                <span id="aiaQuotaNotice" hidden></span>
+                <button type="button" class="btn primary" id="aiaSmartSwitchBtn">
+                  <svg class="i"><use href="#i-bolt"/></svg>智能切号
+                </button>
+                <p class="aia-hint">优先选择同平台剩余额度最多的可用账号</p>
+                <div class="aia-launch-actions">
+                  <button type="button" class="aia-tool" data-aia-launch-mode="embed"><svg class="i"><use href="#i-globe"/></svg>内嵌网页</button>
+                  <button type="button" class="aia-tool" data-aia-launch-mode="window"><svg class="i"><use href="#i-arrow-up-right"/></svg>独立窗口</button>
+                  <button type="button" class="aia-tool" data-aia-stop-active hidden><svg class="i"><use href="#i-stop"/></svg>关闭会话</button>
+                </div>
+              </div>
+            </div>
             <!-- 内嵌实时 Chromium Canvas -->
             <div class="aia-embed-canvas-wrap" id="aiaEmbedCanvasWrap" hidden>
               <canvas id="aiaEmbedCanvas" tabindex="0" aria-label="实时隔离浏览器视口"></canvas>
@@ -108,8 +108,8 @@
           </div>
         </section>
 
-        <!-- 右栏：详细信息抽屉（对齐叠号右侧面板） -->
-        <aside class="aia-detail-col" id="aiaDetailCol" aria-label="账号详细信息">
+        <!-- 按需展开的账号详情 -->
+        <aside class="aia-detail-col" id="aiaDetailCol" hidden aria-label="账号详细信息">
           <div class="aia-detail-head">
             <strong>详细信息</strong>
             <button type="button" class="aia-icon-btn" id="aiaDetailCloseBtn" title="收起详情面板">

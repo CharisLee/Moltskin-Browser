@@ -5410,7 +5410,59 @@
     "应用插件": "Plugin ứng dụng",
     "可按需启用、停用或从本地目录动态加载功能工作台插件，停用后自动释放路由与界面资源": "Bật, tắt hoặc tải động plugin không gian làm việc từ thư mục cục bộ theo nhu cầu",
     "加载本地插件": "Tải plugin cục bộ",
-    "刷新插件状态": "Làm mới trạng thái plugin"
+    "刷新插件状态": "Làm mới trạng thái plugin",
+    "额度排序": "Theo hạn mức",
+    "刷新额度": "Làm mới hạn mức",
+    "账号管理": "Quản lý tài khoản",
+    "额度总览": "Tổng quan hạn mức",
+    "刷新全部额度": "Làm mới mọi hạn mức",
+    "添加账号": "Thêm tài khoản",
+    "导入已有窗": "Nhập cửa sổ hiện có",
+    "自定义站点": "Trang web tùy chỉnh",
+    "插件设置": "Cài đặt plugin",
+    "浅色模式": "Chế độ sáng",
+    "深色模式": "Chế độ tối",
+    "账号详情": "Chi tiết tài khoản",
+    "剩余额度": "Hạn mức còn lại",
+    "已用额度": "Đã sử dụng",
+    "下次重置": "Lần đặt lại tiếp theo",
+    "登录有效期": "Thời hạn đăng nhập",
+    "智能切号": "Chuyển thông minh",
+    "优先选择同平台剩余额度最多的可用账号": "Ưu tiên tài khoản khả dụng có hạn mức còn lại cao nhất trên cùng nền tảng",
+    "已用尽": "Đã hết",
+    "额度偏低": "Sắp hết hạn mức",
+    "待同步": "Chờ đồng bộ",
+    "内嵌网页": "Trang nhúng",
+    "独立窗口": "Cửa sổ riêng",
+    "返回额度": "Quay lại hạn mức",
+    "在线可用": "Khả dụng",
+    "暂无账号": "Chưa có tài khoản",
+    "AI 账号与额度": "Tài khoản và hạn mức AI",
+    "AI 叠号台": "Trung tâm tài khoản AI",
+    "AI 账号列表": "Danh sách tài khoản AI",
+    "搜索平台、账号、代理…": "Tìm nền tảng, tài khoản hoặc proxy…",
+    "AI 平台快速筛选": "Lọc theo nền tảng AI",
+    "仅显示上次同步的额度": "Đang hiển thị hạn mức ở lần đồng bộ gần nhất",
+    "关闭会话": "Kết thúc phiên",
+    "冷却中": "Đang tạm nghỉ",
+    "同步失败": "Đồng bộ thất bại",
+    "实时隔离浏览器视口": "Xem trực tiếp trình duyệt cách ly",
+    "弹出独立桌面窗口": "Mở trong cửa sổ riêng trên máy tính",
+    "当前账号已是最优选择": "Tài khoản hiện tại đã là lựa chọn tốt nhất",
+    "收起详情面板": "Đóng bảng chi tiết",
+    "未找到匹配的账号": "Không tìm thấy tài khoản phù hợp",
+    "正在建立隔离浏览器投屏…": "Đang kết nối với trình duyệt cách ly…",
+    "登录已失效": "Phiên đăng nhập đã hết hạn",
+    "详细信息": "Chi tiết",
+    "账号会话视口": "Chế độ xem phiên tài khoản",
+    "输入网址按回车跳转…": "Nhập URL rồi nhấn Enter…",
+    "额度信息": "Thông tin hạn mức",
+    "账号详细信息": "Chi tiết tài khoản",
+    "额外额度可用": "Có hạn mức bổ sung",
+    "仅本次会话有效": "Chỉ có hiệu lực trong phiên này",
+    "未检测到 Cookie": "Không tìm thấy cookie",
+    "已过期": "Đã hết hạn",
+    "即将": "Sắp tới"
   },
   "tpl": [
     [
@@ -7368,6 +7420,34 @@
     [
       "外部编号 · ${X}",
       "ID bên ngoài · ${X}"
+    ],
+    [
+      "剩 ${X}%",
+      "Còn ${1}%"
+    ],
+    [
+      "剩 ${X} 天",
+      "Còn ${1} ngày"
+    ],
+    [
+      "剩 ${X} 小时",
+      "Còn ${1} giờ"
+    ],
+    [
+      "剩 ${X} 分钟",
+      "Còn ${1} phút"
+    ],
+    [
+      "约 ${X} 小时后",
+      "Sau khoảng ${1} giờ"
+    ],
+    [
+      "约 ${X} 分钟后",
+      "Sau khoảng ${1} phút"
+    ],
+    [
+      "${X}月${X}日",
+      "${2}/${1}"
     ]
   ],
   "exact": {

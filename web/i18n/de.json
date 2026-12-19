@@ -5410,7 +5410,59 @@
     "应用插件": "App-Plugins",
     "可按需启用、停用或从本地目录动态加载功能工作台插件，停用后自动释放路由与界面资源": "Workspace-Plugins bei Bedarf aktivieren, deaktivieren oder aus lokalen Ordnern dynamisch laden",
     "加载本地插件": "Lokales Plugin laden",
-    "刷新插件状态": "Plugin-Status aktualisieren"
+    "刷新插件状态": "Plugin-Status aktualisieren",
+    "额度排序": "Nach Kontingent",
+    "刷新额度": "Kontingent aktualisieren",
+    "账号管理": "Konten verwalten",
+    "额度总览": "Kontingentübersicht",
+    "刷新全部额度": "Alle Kontingente aktualisieren",
+    "添加账号": "Konto hinzufügen",
+    "导入已有窗": "Vorhandene Fenster importieren",
+    "自定义站点": "Eigene Website",
+    "插件设置": "Plugin-Einstellungen",
+    "浅色模式": "Heller Modus",
+    "深色模式": "Dunkler Modus",
+    "账号详情": "Kontodetails",
+    "剩余额度": "Restkontingent",
+    "已用额度": "Verbraucht",
+    "下次重置": "Nächste Rücksetzung",
+    "登录有效期": "Anmeldedauer",
+    "智能切号": "Intelligent wechseln",
+    "优先选择同平台剩余额度最多的可用账号": "Das verfügbare Konto mit dem größten Restkontingent auf dieser Plattform bevorzugen",
+    "已用尽": "Aufgebraucht",
+    "额度偏低": "Wenig übrig",
+    "待同步": "Nicht synchronisiert",
+    "内嵌网页": "Eingebettete Seite",
+    "独立窗口": "Separates Fenster",
+    "返回额度": "Zurück zum Kontingent",
+    "在线可用": "Verfügbar",
+    "暂无账号": "Noch keine Konten",
+    "AI 账号与额度": "KI-Konten und Kontingente",
+    "AI 叠号台": "KI-Kontozentrale",
+    "AI 账号列表": "KI-Konten",
+    "搜索平台、账号、代理…": "Plattform, Konto oder Proxy suchen…",
+    "AI 平台快速筛选": "Nach KI-Plattform filtern",
+    "仅显示上次同步的额度": "Letzter synchronisierter Stand des Kontingents",
+    "关闭会话": "Sitzung beenden",
+    "冷却中": "Wartezeit aktiv",
+    "同步失败": "Synchronisierung fehlgeschlagen",
+    "实时隔离浏览器视口": "Live-Ansicht des isolierten Browsers",
+    "弹出独立桌面窗口": "In separatem Desktopfenster öffnen",
+    "当前账号已是最优选择": "Das aktuelle Konto ist bereits die beste Wahl",
+    "收起详情面板": "Detailbereich schließen",
+    "未找到匹配的账号": "Keine passenden Konten",
+    "正在建立隔离浏览器投屏…": "Verbindung zum isolierten Browser wird hergestellt…",
+    "登录已失效": "Anmeldung abgelaufen",
+    "详细信息": "Details",
+    "账号会话视口": "Kontositzung",
+    "输入网址按回车跳转…": "URL eingeben und Eingabetaste drücken…",
+    "额度信息": "Kontingentdetails",
+    "账号详细信息": "Kontodetails",
+    "额外额度可用": "Zusatzkontingent verfügbar",
+    "仅本次会话有效": "Nur für diese Sitzung",
+    "未检测到 Cookie": "Keine Cookies gefunden",
+    "已过期": "Abgelaufen",
+    "即将": "In Kürze"
   },
   "tpl": [
     [
@@ -7368,6 +7420,34 @@
     [
       "外部编号 · ${X}",
       "Externe ID · ${X}"
+    ],
+    [
+      "剩 ${X}%",
+      "${1} % übrig"
+    ],
+    [
+      "剩 ${X} 天",
+      "Noch ${1} T."
+    ],
+    [
+      "剩 ${X} 小时",
+      "Noch ${1} Std."
+    ],
+    [
+      "剩 ${X} 分钟",
+      "Noch ${1} Min."
+    ],
+    [
+      "约 ${X} 小时后",
+      "In ca. ${1} Std."
+    ],
+    [
+      "约 ${X} 分钟后",
+      "In ca. ${1} Min."
+    ],
+    [
+      "${X}月${X}日",
+      "${2}.${1}."
     ]
   ],
   "exact": {

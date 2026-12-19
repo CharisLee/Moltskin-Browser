@@ -5410,7 +5410,59 @@
     "应用插件": "Plugins d'application",
     "可按需启用、停用或从本地目录动态加载功能工作台插件，停用后自动释放路由与界面资源": "Activez, désactivez ou chargez à la demande des plugins d'espace de travail depuis un dossier local",
     "加载本地插件": "Charger un plugin local",
-    "刷新插件状态": "Actualiser l'état des plugins"
+    "刷新插件状态": "Actualiser l'état des plugins",
+    "额度排序": "Par quota",
+    "刷新额度": "Actualiser le quota",
+    "账号管理": "Gérer les comptes",
+    "额度总览": "Aperçu des quotas",
+    "刷新全部额度": "Actualiser tous les quotas",
+    "添加账号": "Ajouter un compte",
+    "导入已有窗": "Importer des fenêtres existantes",
+    "自定义站点": "Site personnalisé",
+    "插件设置": "Paramètres du plugin",
+    "浅色模式": "Mode clair",
+    "深色模式": "Mode sombre",
+    "账号详情": "Détails du compte",
+    "剩余额度": "Quota restant",
+    "已用额度": "Quota utilisé",
+    "下次重置": "Prochaine réinitialisation",
+    "登录有效期": "Validité de la session",
+    "智能切号": "Bascule intelligente",
+    "优先选择同平台剩余额度最多的可用账号": "Privilégier le compte disponible avec le plus de quota restant sur cette plateforme",
+    "已用尽": "Épuisé",
+    "额度偏低": "Quota faible",
+    "待同步": "Non synchronisé",
+    "内嵌网页": "Page intégrée",
+    "独立窗口": "Fenêtre séparée",
+    "返回额度": "Retour au quota",
+    "在线可用": "Disponible",
+    "暂无账号": "Aucun compte",
+    "AI 账号与额度": "Comptes et quotas IA",
+    "AI 叠号台": "Gestion des comptes IA",
+    "AI 账号列表": "Comptes IA",
+    "搜索平台、账号、代理…": "Rechercher une plateforme, un compte ou un proxy…",
+    "AI 平台快速筛选": "Filtrer par plateforme IA",
+    "仅显示上次同步的额度": "Affichage du dernier quota synchronisé",
+    "关闭会话": "Terminer la session",
+    "冷却中": "En pause",
+    "同步失败": "Échec de la synchronisation",
+    "实时隔离浏览器视口": "Vue en direct du navigateur isolé",
+    "弹出独立桌面窗口": "Ouvrir dans une fenêtre de bureau séparée",
+    "当前账号已是最优选择": "Le compte actuel est déjà le meilleur choix",
+    "收起详情面板": "Fermer le volet des détails",
+    "未找到匹配的账号": "Aucun compte correspondant",
+    "正在建立隔离浏览器投屏…": "Connexion au navigateur isolé…",
+    "登录已失效": "Session expirée",
+    "详细信息": "Détails",
+    "账号会话视口": "Vue de la session du compte",
+    "输入网址按回车跳转…": "Saisir une URL et appuyer sur Entrée…",
+    "额度信息": "Détails du quota",
+    "账号详细信息": "Détails du compte",
+    "额外额度可用": "Quota supplémentaire disponible",
+    "仅本次会话有效": "Session en cours uniquement",
+    "未检测到 Cookie": "Aucun cookie détecté",
+    "已过期": "Expirée",
+    "即将": "Bientôt"
   },
   "tpl": [
     [
@@ -7368,6 +7420,34 @@
     [
       "外部编号 · ${X}",
       "ID externe · ${X}"
+    ],
+    [
+      "剩 ${X}%",
+      "Reste ${1} %"
+    ],
+    [
+      "剩 ${X} 天",
+      "Encore ${1} j"
+    ],
+    [
+      "剩 ${X} 小时",
+      "Encore ${1} h"
+    ],
+    [
+      "剩 ${X} 分钟",
+      "Encore ${1} min"
+    ],
+    [
+      "约 ${X} 小时后",
+      "Dans environ ${1} h"
+    ],
+    [
+      "约 ${X} 分钟后",
+      "Dans environ ${1} min"
+    ],
+    [
+      "${X}月${X}日",
+      "${2}/${1}"
     ]
   ],
   "exact": {

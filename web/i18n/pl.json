@@ -5410,7 +5410,59 @@
     "应用插件": "Wtyczki aplikacji",
     "可按需启用、停用或从本地目录动态加载功能工作台插件，停用后自动释放路由与界面资源": "Włączaj, wyłączaj lub ładuj wtyczki przestrzeni roboczych z folderów lokalnych na żądanie",
     "加载本地插件": "Załaduj lokalną wtyczkę",
-    "刷新插件状态": "Odśwież status wtyczek"
+    "刷新插件状态": "Odśwież status wtyczek",
+    "额度排序": "Według limitu",
+    "刷新额度": "Odśwież limit",
+    "账号管理": "Zarządzaj kontami",
+    "额度总览": "Przegląd limitów",
+    "刷新全部额度": "Odśwież wszystkie limity",
+    "添加账号": "Dodaj konto",
+    "导入已有窗": "Importuj istniejące okna",
+    "自定义站点": "Własna witryna",
+    "插件设置": "Ustawienia wtyczki",
+    "浅色模式": "Tryb jasny",
+    "深色模式": "Tryb ciemny",
+    "账号详情": "Szczegóły konta",
+    "剩余额度": "Pozostały limit",
+    "已用额度": "Wykorzystano",
+    "下次重置": "Następne odnowienie",
+    "登录有效期": "Ważność sesji",
+    "智能切号": "Inteligentna zmiana",
+    "优先选择同平台剩余额度最多的可用账号": "Wybierz dostępne konto z największym pozostałym limitem na tej platformie",
+    "已用尽": "Wyczerpano",
+    "额度偏低": "Niski limit",
+    "待同步": "Oczekuje na synchronizację",
+    "内嵌网页": "Osadzona strona",
+    "独立窗口": "Osobne okno",
+    "返回额度": "Wróć do limitu",
+    "在线可用": "Dostępne",
+    "暂无账号": "Brak kont",
+    "AI 账号与额度": "Konta i limity AI",
+    "AI 叠号台": "Centrum kont AI",
+    "AI 账号列表": "Lista kont AI",
+    "搜索平台、账号、代理…": "Wyszukaj platformę, konto lub serwer proxy…",
+    "AI 平台快速筛选": "Filtruj według platformy AI",
+    "仅显示上次同步的额度": "Wyświetlany jest ostatnio zsynchronizowany limit",
+    "关闭会话": "Zakończ sesję",
+    "冷却中": "Przerwa",
+    "同步失败": "Błąd synchronizacji",
+    "实时隔离浏览器视口": "Podgląd izolowanej przeglądarki na żywo",
+    "弹出独立桌面窗口": "Otwórz w osobnym oknie pulpitu",
+    "当前账号已是最优选择": "Bieżące konto jest już najlepszym wyborem",
+    "收起详情面板": "Zamknij panel szczegółów",
+    "未找到匹配的账号": "Brak pasujących kont",
+    "正在建立隔离浏览器投屏…": "Łączenie z izolowaną przeglądarką…",
+    "登录已失效": "Sesja wygasła",
+    "详细信息": "Szczegóły",
+    "账号会话视口": "Widok sesji konta",
+    "输入网址按回车跳转…": "Wpisz adres URL i naciśnij Enter…",
+    "额度信息": "Szczegóły limitu",
+    "账号详细信息": "Szczegóły konta",
+    "额外额度可用": "Dostępny dodatkowy limit",
+    "仅本次会话有效": "Tylko na czas tej sesji",
+    "未检测到 Cookie": "Nie wykryto plików cookie",
+    "已过期": "Wygasła",
+    "即将": "Wkrótce"
   },
   "tpl": [
     [
@@ -7368,6 +7420,34 @@
     [
       "外部编号 · ${X}",
       "Zewnętrzne ID · ${X}"
+    ],
+    [
+      "剩 ${X}%",
+      "Zostało ${1}%"
+    ],
+    [
+      "剩 ${X} 天",
+      "Pozostało ${1} d."
+    ],
+    [
+      "剩 ${X} 小时",
+      "Pozostało ${1} godz."
+    ],
+    [
+      "剩 ${X} 分钟",
+      "Pozostało ${1} min"
+    ],
+    [
+      "约 ${X} 小时后",
+      "Za ok. ${1} godz."
+    ],
+    [
+      "约 ${X} 分钟后",
+      "Za ok. ${1} min"
+    ],
+    [
+      "${X}月${X}日",
+      "${2}.${1}"
     ]
   ],
   "exact": {

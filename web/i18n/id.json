@@ -5410,7 +5410,59 @@
     "应用插件": "Plugin Aplikasi",
     "可按需启用、停用或从本地目录动态加载功能工作台插件，停用后自动释放路由与界面资源": "Aktifkan, nonaktifkan, atau muat plugin ruang kerja secara dinamis dari folder lokal sesuai kebutuhan",
     "加载本地插件": "Muat Plugin Lokal",
-    "刷新插件状态": "Segarkan status plugin"
+    "刷新插件状态": "Segarkan status plugin",
+    "额度排序": "Urutkan kuota",
+    "刷新额度": "Muat ulang kuota",
+    "账号管理": "Kelola akun",
+    "额度总览": "Ringkasan kuota",
+    "刷新全部额度": "Muat ulang semua kuota",
+    "添加账号": "Tambah akun",
+    "导入已有窗": "Impor jendela yang ada",
+    "自定义站点": "Situs khusus",
+    "插件设置": "Pengaturan plugin",
+    "浅色模式": "Mode terang",
+    "深色模式": "Mode gelap",
+    "账号详情": "Detail akun",
+    "剩余额度": "Sisa kuota",
+    "已用额度": "Kuota terpakai",
+    "下次重置": "Reset berikutnya",
+    "登录有效期": "Masa berlaku sesi",
+    "智能切号": "Peralihan cerdas",
+    "优先选择同平台剩余额度最多的可用账号": "Utamakan akun yang tersedia dengan sisa kuota terbanyak di platform ini",
+    "已用尽": "Habis",
+    "额度偏低": "Kuota menipis",
+    "待同步": "Belum disinkronkan",
+    "内嵌网页": "Halaman tersemat",
+    "独立窗口": "Jendela terpisah",
+    "返回额度": "Kembali ke kuota",
+    "在线可用": "Tersedia",
+    "暂无账号": "Belum ada akun",
+    "AI 账号与额度": "Akun dan kuota AI",
+    "AI 叠号台": "Pusat akun AI",
+    "AI 账号列表": "Daftar akun AI",
+    "搜索平台、账号、代理…": "Cari platform, akun, atau proksi…",
+    "AI 平台快速筛选": "Filter menurut platform AI",
+    "仅显示上次同步的额度": "Menampilkan kuota dari sinkronisasi terakhir",
+    "关闭会话": "Akhiri sesi",
+    "冷却中": "Masa tunggu",
+    "同步失败": "Sinkronisasi gagal",
+    "实时隔离浏览器视口": "Tampilan langsung peramban terisolasi",
+    "弹出独立桌面窗口": "Buka di jendela desktop terpisah",
+    "当前账号已是最优选择": "Akun saat ini sudah merupakan pilihan terbaik",
+    "收起详情面板": "Tutup panel detail",
+    "未找到匹配的账号": "Tidak ada akun yang cocok",
+    "正在建立隔离浏览器投屏…": "Menghubungkan ke peramban terisolasi…",
+    "登录已失效": "Sesi berakhir",
+    "详细信息": "Detail",
+    "账号会话视口": "Tampilan sesi akun",
+    "输入网址按回车跳转…": "Masukkan URL dan tekan Enter…",
+    "额度信息": "Detail kuota",
+    "账号详细信息": "Detail akun",
+    "额外额度可用": "Kuota tambahan tersedia",
+    "仅本次会话有效": "Hanya untuk sesi ini",
+    "未检测到 Cookie": "Tidak ada kuki terdeteksi",
+    "已过期": "Kedaluwarsa",
+    "即将": "Segera"
   },
   "tpl": [
     [
@@ -7368,6 +7420,34 @@
     [
       "外部编号 · ${X}",
       "ID Eksternal · ${X}"
+    ],
+    [
+      "剩 ${X}%",
+      "Sisa ${1}%"
+    ],
+    [
+      "剩 ${X} 天",
+      "Sisa ${1} hari"
+    ],
+    [
+      "剩 ${X} 小时",
+      "Sisa ${1} jam"
+    ],
+    [
+      "剩 ${X} 分钟",
+      "Sisa ${1} mnt"
+    ],
+    [
+      "约 ${X} 小时后",
+      "Sekitar ${1} jam lagi"
+    ],
+    [
+      "约 ${X} 分钟后",
+      "Sekitar ${1} mnt lagi"
+    ],
+    [
+      "${X}月${X}日",
+      "${2}/${1}"
     ]
   ],
   "exact": {

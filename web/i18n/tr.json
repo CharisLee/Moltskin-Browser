@@ -5410,7 +5410,59 @@
     "应用插件": "Uygulama Eklentileri",
     "可按需启用、停用或从本地目录动态加载功能工作台插件，停用后自动释放路由与界面资源": "Çalışma alanı eklentilerini isteğe bağlı olarak etkinleştirin, devre dışı bırakın veya yerel klasörden yükleyin",
     "加载本地插件": "Yerel Eklenti Yükle",
-    "刷新插件状态": "Eklenti durumunu yenile"
+    "刷新插件状态": "Eklenti durumunu yenile",
+    "额度排序": "Kotaya göre",
+    "刷新额度": "Kotayı yenile",
+    "账号管理": "Hesapları yönet",
+    "额度总览": "Kota özeti",
+    "刷新全部额度": "Tüm kotaları yenile",
+    "添加账号": "Hesap ekle",
+    "导入已有窗": "Mevcut pencereleri içe aktar",
+    "自定义站点": "Özel site",
+    "插件设置": "Eklenti ayarları",
+    "浅色模式": "Açık mod",
+    "深色模式": "Koyu mod",
+    "账号详情": "Hesap ayrıntıları",
+    "剩余额度": "Kalan kota",
+    "已用额度": "Kullanılan kota",
+    "下次重置": "Sonraki sıfırlama",
+    "登录有效期": "Oturum geçerliliği",
+    "智能切号": "Akıllı geçiş",
+    "优先选择同平台剩余额度最多的可用账号": "Bu platformda kalan kotası en yüksek olan kullanılabilir hesaba öncelik ver",
+    "已用尽": "Tükendi",
+    "额度偏低": "Kota düşük",
+    "待同步": "Eşitlenmedi",
+    "内嵌网页": "Gömülü sayfa",
+    "独立窗口": "Ayrı pencere",
+    "返回额度": "Kotaya dön",
+    "在线可用": "Kullanılabilir",
+    "暂无账号": "Henüz hesap yok",
+    "AI 账号与额度": "Yapay zekâ hesapları ve kotaları",
+    "AI 叠号台": "Yapay zekâ hesap merkezi",
+    "AI 账号列表": "Yapay zekâ hesapları",
+    "搜索平台、账号、代理…": "Platform, hesap veya proxy ara…",
+    "AI 平台快速筛选": "Yapay zekâ platformuna göre filtrele",
+    "仅显示上次同步的额度": "Son eşitlenen kota gösteriliyor",
+    "关闭会话": "Oturumu kapat",
+    "冷却中": "Bekleme süresinde",
+    "同步失败": "Eşitleme başarısız",
+    "实时隔离浏览器视口": "Yalıtılmış tarayıcının canlı görünümü",
+    "弹出独立桌面窗口": "Ayrı bir masaüstü penceresinde aç",
+    "当前账号已是最优选择": "Mevcut hesap zaten en iyi seçenek",
+    "收起详情面板": "Ayrıntılar panelini kapat",
+    "未找到匹配的账号": "Eşleşen hesap bulunamadı",
+    "正在建立隔离浏览器投屏…": "Yalıtılmış tarayıcıya bağlanılıyor…",
+    "登录已失效": "Oturum süresi doldu",
+    "详细信息": "Ayrıntılar",
+    "账号会话视口": "Hesap oturumu görünümü",
+    "输入网址按回车跳转…": "URL girip Enter tuşuna basın…",
+    "额度信息": "Kota bilgileri",
+    "账号详细信息": "Hesap ayrıntıları",
+    "额外额度可用": "Ek kota mevcut",
+    "仅本次会话有效": "Yalnızca bu oturum için",
+    "未检测到 Cookie": "Çerez bulunamadı",
+    "已过期": "Süresi doldu",
+    "即将": "Yakında"
   },
   "tpl": [
     [
@@ -7368,6 +7420,34 @@
     [
       "外部编号 · ${X}",
       "Harici Kimlik · ${X}"
+    ],
+    [
+      "剩 ${X}%",
+      "%${1} kaldı"
+    ],
+    [
+      "剩 ${X} 天",
+      "${1} gün kaldı"
+    ],
+    [
+      "剩 ${X} 小时",
+      "${1} saat kaldı"
+    ],
+    [
+      "剩 ${X} 分钟",
+      "${1} dk. kaldı"
+    ],
+    [
+      "约 ${X} 小时后",
+      "Yaklaşık ${1} saat sonra"
+    ],
+    [
+      "约 ${X} 分钟后",
+      "Yaklaşık ${1} dk. sonra"
+    ],
+    [
+      "${X}月${X}日",
+      "${2}/${1}"
     ]
   ],
   "exact": {

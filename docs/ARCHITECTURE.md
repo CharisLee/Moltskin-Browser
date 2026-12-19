@@ -64,6 +64,12 @@ The core packages `social_ops/`, `ecommerce_ops/`, `scraper_ops/` and the module
 - **Backend mounting & runtime toggle**: Extensions return a `MoltskinExtension` descriptor declaring FastAPI `routers`, optional `api_prefixes` (for scoped token ACL), `on_startup` / `on_shutdown` lifespan hooks, and an optional `web_dir`. Routers are mounted with a runtime active gate so plugins can be enabled/disabled or loaded from a local folder via `/api/v1/plugins` in the **Extensions** panel without restarting the daemon.
 - **Frontend mounting**: `moltskin/services/core/web_templates.py` expands `<!-- @extensions styles|sprites|sidebar|pages|modals|scripts -->` slots, injects CSP-safe workspace metadata via `<meta name="moltskin-extensions">`, and serves extension CSS/JS strictly under `/ext/{ext_id}/(styles|js)/...`.
 
+### AI accounts and quotas
+
+The [AI accounts dashboard](screenshots/ai-accounts.png) opens at `#/ai-accounts` when the plugin is enabled. The list and gauge show the same remaining percentage. An unknown percentage displays as a dash. When several usage limits apply, the dashboard shows the most restrictive window and its reset time. The details drawer retains the individual meters.
+
+Filtering and reversible quota sorting operate on the current workspace snapshot. Smart switch checks eligible accounts across the selected provider, including accounts outside the current search. It keeps the current account if it is already the best choice. Opening an embedded session or a separate window is an explicit action unless automatic launch is enabled in plugin settings.
+
 ## 4. Frontend Modular Structure (Zero-Build)
 
 | File / Directory | Role |

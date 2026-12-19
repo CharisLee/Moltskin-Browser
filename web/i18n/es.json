@@ -5410,7 +5410,59 @@
     "应用插件": "Plugins de la App",
     "可按需启用、停用或从本地目录动态加载功能工作台插件，停用后自动释放路由与界面资源": "Activa, desactiva o carga dinámicamente plugins de espacio de trabajo desde carpetas locales",
     "加载本地插件": "Cargar Plugin Local",
-    "刷新插件状态": "Actualizar estado de plugins"
+    "刷新插件状态": "Actualizar estado de plugins",
+    "额度排序": "Por cuota",
+    "刷新额度": "Actualizar cuota",
+    "账号管理": "Gestionar cuentas",
+    "额度总览": "Resumen de cuotas",
+    "刷新全部额度": "Actualizar todas las cuotas",
+    "添加账号": "Añadir cuenta",
+    "导入已有窗": "Importar ventanas existentes",
+    "自定义站点": "Sitio personalizado",
+    "插件设置": "Ajustes del complemento",
+    "浅色模式": "Modo claro",
+    "深色模式": "Modo oscuro",
+    "账号详情": "Detalles de la cuenta",
+    "剩余额度": "Cuota restante",
+    "已用额度": "Cuota usada",
+    "下次重置": "Próximo reinicio",
+    "登录有效期": "Vigencia de la sesión",
+    "智能切号": "Cambio inteligente",
+    "优先选择同平台剩余额度最多的可用账号": "Priorizar la cuenta disponible con mayor cuota restante en esta plataforma",
+    "已用尽": "Agotada",
+    "额度偏低": "Cuota baja",
+    "待同步": "Sin sincronizar",
+    "内嵌网页": "Página integrada",
+    "独立窗口": "Ventana independiente",
+    "返回额度": "Volver a la cuota",
+    "在线可用": "Disponible",
+    "暂无账号": "Todavía no hay cuentas",
+    "AI 账号与额度": "Cuentas y cuotas de IA",
+    "AI 叠号台": "Centro de cuentas de IA",
+    "AI 账号列表": "Cuentas de IA",
+    "搜索平台、账号、代理…": "Buscar plataforma, cuenta o proxy…",
+    "AI 平台快速筛选": "Filtrar por plataforma de IA",
+    "仅显示上次同步的额度": "Se muestra la última cuota sincronizada",
+    "关闭会话": "Finalizar sesión",
+    "冷却中": "En espera",
+    "同步失败": "Error de sincronización",
+    "实时隔离浏览器视口": "Vista en directo del navegador aislado",
+    "弹出独立桌面窗口": "Abrir en otra ventana del escritorio",
+    "当前账号已是最优选择": "La cuenta actual ya es la mejor opción",
+    "收起详情面板": "Cerrar panel de detalles",
+    "未找到匹配的账号": "No se encontraron cuentas coincidentes",
+    "正在建立隔离浏览器投屏…": "Conectando con el navegador aislado…",
+    "登录已失效": "Sesión caducada",
+    "详细信息": "Detalles",
+    "账号会话视口": "Vista de la sesión de la cuenta",
+    "输入网址按回车跳转…": "Escribe una URL y pulsa Intro…",
+    "额度信息": "Detalles de la cuota",
+    "账号详细信息": "Detalles de la cuenta",
+    "额外额度可用": "Cuota extra disponible",
+    "仅本次会话有效": "Solo esta sesión",
+    "未检测到 Cookie": "No se detectaron cookies",
+    "已过期": "Caducada",
+    "即将": "En breve"
   },
   "tpl": [
     [
@@ -7368,6 +7420,34 @@
     [
       "外部编号 · ${X}",
       "ID externo · ${X}"
+    ],
+    [
+      "剩 ${X}%",
+      "Queda ${1} %"
+    ],
+    [
+      "剩 ${X} 天",
+      "Quedan ${1} d"
+    ],
+    [
+      "剩 ${X} 小时",
+      "Quedan ${1} h"
+    ],
+    [
+      "剩 ${X} 分钟",
+      "Quedan ${1} min"
+    ],
+    [
+      "约 ${X} 小时后",
+      "En unas ${1} h"
+    ],
+    [
+      "约 ${X} 分钟后",
+      "En unos ${1} min"
+    ],
+    [
+      "${X}月${X}日",
+      "${2}/${1}"
     ]
   ],
   "exact": {
