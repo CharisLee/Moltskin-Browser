@@ -2,6 +2,11 @@ Moltskin
 Copyright (c) 2026 Orlando Liu and Moltskin contributors
 Licensed under the MIT License (see LICENSE).
 
+Trademark & Official Distribution:
+  The MIT License applies to the source code only and does not grant rights
+  to the Moltskin name, logos, or official endorsement. See TRADEMARK.md.
+  Official releases: https://github.com/yushui2022/Moltskin-Browser/releases
+
 Browser Engine:
 Moltskin Chromium (10 orthogonal C++ subsystem patches 0001..0010 applied to upstream Chromium 159.0.8154.59)
   https://www.chromium.org/

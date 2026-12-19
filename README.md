@@ -561,19 +561,22 @@ Welcome to join the **Moltskin Browser WeChat Group (`Moltskin浏览器开发群
   <img src="docs/wechat-group-qr.png" width="240" alt="Moltskin Browser WeChat Group QR Code">
 </p>
 
+> **Community Guidelines**: The WeChat group is strictly for open-source technical discussion (Chromium patches, fingerprint isolation, MCP/Agent integration, and bug reports). Buying/selling accounts, advertising proxies/VPNs, peddling paid third-party repacks, or discussing abusive/unlawful usage is strictly prohibited and will result in immediate removal. Official maintainers never solicit fees via private messages.
+
 Thanks to the [LINUX DO](https://linux.do) community for open-source discussion and feedback.
 
 ---
 
 ## License
 
-MIT License — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+MIT License — see [LICENSE](LICENSE), [NOTICE](NOTICE), and [TRADEMARK.md](TRADEMARK.md).
 
 ---
 
 ## Disclaimer & Compliance Notice
 
-1. **Research & Testing Use**: Moltskin is developed for browser privacy engineering research, multi-environment QA testing, and legitimate automation workflows.
-2. **Regulatory Compliance**: Do not use this software in violation of applicable local laws or regulations (including unauthorized use within Mainland China or against systems operating within Mainland China). Moltskin is a local browser environment manager and **does not include or provide any VPN, proxy, or network circumvention service**.
-3. **No Warranty**: Provided `"AS IS"` without warranty of any kind. Users are solely responsible for complying with applicable laws and third-party terms of service.
-4. **Free & MIT Open-Source Notice**: This project charges no fees and is intended for learning, researching, and advancing the role of AI in social media operations, e-commerce, and related fields. It is fully licensed under the **MIT License**; any commercial use, repackaging, or monetization by third parties has no affiliation with this project or its maintainers.
+1. **Technical Neutrality & Lawful Use**: Moltskin is a free, MIT-licensed open-source project built for browser privacy engineering research, multi-environment QA testing, and compliant AI/automation workflows.
+2. **Regulatory Compliance & No Network Services**: Do not use this software in violation of applicable local laws or regulations (including unauthorized use within Mainland China or against systems operating within Mainland China). Moltskin is a local browser environment manager and **does not include or provide any VPN, proxy, or network circumvention service**.
+3. **No Warranty & User Responsibility**: Provided `"AS IS"` without warranty of any kind. Users are solely responsible for complying with applicable laws and third-party terms of service.
+4. **Trademark Isolation & Unofficial Commercial Distributions**: The **MIT License** applies to the source code only and **does not grant rights to the `Moltskin` name, logo, or official endorsement** (see [TRADEMARK.md](TRADEMARK.md)). Third parties who commercially use, modify, repackage, or monetize derivatives must use their own brand name and icon, clearly disclose that their distribution is unofficial, and assume sole legal, security, and support responsibility — such third-party activities have **no affiliation** with this project or its maintainers.
+5. **Official Release Channel & Binary Verification**: The sole official open-source distribution channel is [GitHub Releases](https://github.com/yushui2022/Moltskin-Browser/releases). Official macOS builds are Apple Developer ID signed & notarized, and desktop releases ship with `SHA-256` checksums. Do not trust unsigned, checksum-mismatched, or paid third-party repacks; maintainers do not provide support or warranty for unofficial builds.
