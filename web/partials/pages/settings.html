@@ -10,16 +10,18 @@
         </div>
       </header>
       <div class="scroll" id="settingsScroll">
-        <div class="st-jump-bar" id="settingsJumpBar" aria-label="设置分区快速定位">
-          <button type="button" class="st-jump-pill" data-st-jump="updatePanelCard">版本更新</button>
-          <button type="button" class="st-jump-pill" data-st-jump="profileDefaultsCard">新建偏好模板</button>
-          <button type="button" class="st-jump-pill" data-st-jump="kernelsPanelCard">浏览器内核</button>
-          <button type="button" class="st-jump-pill" data-st-jump="aiModelPanelCard">AI 模型</button>
-          <button type="button" class="st-jump-pill" data-st-jump="teamSyncPanelCard">团队协作</button>
-          <button type="button" class="st-jump-pill" data-st-jump="bitbrowserCompatCard">BitBrowser API 兼容</button>
+        <div class="st-tabs" id="settingsJumpBar" role="tablist" aria-label="设置分类">
+          <button type="button" class="st-tab active" role="tab" aria-selected="true" data-st-tab="general">通用</button>
+          <button type="button" class="st-tab" role="tab" aria-selected="false" tabindex="-1" data-st-tab="defaults">新建默认</button>
+          <button type="button" class="st-tab" role="tab" aria-selected="false" tabindex="-1" data-st-tab="network">网络与安全</button>
+          <button type="button" class="st-tab" role="tab" aria-selected="false" tabindex="-1" data-st-tab="kernel">浏览器内核</button>
+          <button type="button" class="st-tab" role="tab" aria-selected="false" tabindex="-1" data-st-tab="ai">AI 与自动化</button>
+          <button type="button" class="st-tab" role="tab" aria-selected="false" tabindex="-1" data-st-tab="team">团队协作</button>
+          <button type="button" class="st-tab" role="tab" aria-selected="false" tabindex="-1" data-st-tab="data">数据与备份</button>
+          <button type="button" class="st-tab" role="tab" aria-selected="false" tabindex="-1" data-st-tab="usage">用量统计</button>
         </div>
         <div class="settings-grid">
-          <div class="panel" style="grid-column: 1 / -1" id="updatePanelCard">
+          <div class="panel" data-st-cat="general" id="updatePanelCard">
             <div class="panel-head st-panel-head">
               <span>版本与软件更新</span>
               <span class="st-panel-sub">无损升级 · 完整保留本地环境与登录态</span>
@@ -51,7 +53,7 @@
             </div>
           </div>
 
-          <div class="panel" style="grid-column: 1 / -1">
+          <div class="panel" data-st-cat="general">
             <div class="panel-head">外观与语言</div>
             <div class="panel-body">
               <div class="pref-list">
@@ -181,7 +183,7 @@
             </div>
           </div>
 
-          <div class="panel" style="grid-column: 1 / -1" id="profileDefaultsCard">
+          <div class="panel" data-st-cat="defaults" id="profileDefaultsCard">
             <div class="panel-head st-panel-head">
               <span>新建环境全局默认偏好模板</span>
               <span class="st-panel-sub">一次设好常用语言、启动首页、浏览器标识与指纹配置，后续新建窗口自动带入</span>
@@ -296,7 +298,7 @@
             </div>
           </div>
 
-          <div class="panel" style="grid-column: 1 / -1">
+          <div class="panel" data-st-cat="usage">
             <div class="panel-body">
               <div class="cx-analytics" id="usageAnalyticsRoot">
                 <!-- Section 1: 窗口活动 (Codex Stacked Bar Chart + 3-Column Vertical-Bar Breakdown) -->
@@ -386,7 +388,7 @@
             </div>
           </div>
 
-          <div class="panel">
+          <div class="panel" data-st-cat="general">
             <div class="panel-head st-panel-head">
               <span>运行</span>
               <span class="st-panel-sub">并发与启动行为</span>
@@ -434,11 +436,20 @@
                   <select class="st-sr-select" id="sManager" aria-describedby="sManagerHint" tabindex="-1"><option value="true">是</option><option value="false">否</option></select>
                   <button type="button" class="st-switch" role="switch" aria-checked="true" data-bind-select="sManager" aria-label="启动时打开本地页面"></button>
                 </div>
+
+                <div class="st-row">
+                  <div class="st-row-info">
+                    <span class="st-row-label">启动时自动打开个人浏览器</span>
+                    <span class="st-row-desc" id="sAutoOpenDefaultHint">开启后，每次启动 Moltskin 将自动打开个人浏览器，像日常 Chrome 一样直接使用。</span>
+                  </div>
+                  <select class="st-sr-select" id="sAutoOpenDefaultBrowser" aria-describedby="sAutoOpenDefaultHint" tabindex="-1"><option value="false">否</option><option value="true">是</option></select>
+                  <button type="button" class="st-switch" role="switch" aria-checked="false" data-bind-select="sAutoOpenDefaultBrowser" aria-label="启动时自动打开个人浏览器"></button>
+                </div>
               </div>
             </div>
           </div>
 
-          <div class="panel">
+          <div class="panel" data-st-cat="network">
             <div class="panel-head st-panel-head">
               <span>代理与安全</span>
               <span class="st-panel-sub">出口检测与防探测</span>
@@ -527,7 +538,7 @@
             </div>
           </div>
 
-          <div class="panel">
+          <div class="panel" data-st-cat="data">
             <div class="panel-head">数据</div>
             <div class="panel-body">
               <div class="field"><label>环境配置</label>
@@ -554,12 +565,12 @@
             </div>
           </div>
 
-          <div class="panel">
+          <div class="panel" data-st-cat="kernel">
             <div class="panel-head">引擎</div>
             <div class="panel-body" id="enginePanel"></div>
           </div>
 
-          <div class="panel" style="grid-column: 1 / -1" id="kernelsPanelCard">
+          <div class="panel" data-st-cat="kernel" id="kernelsPanelCard">
             <div class="panel-head st-panel-head">
               <span>浏览器内核</span>
               <button class="btn small" type="button" id="refreshKernelsBtn">刷新</button>
@@ -570,7 +581,7 @@
             </div>
           </div>
 
-          <div class="panel" style="grid-column: 1 / -1">
+          <div class="panel" data-st-cat="ai">
             <div class="panel-head st-panel-head">
               <span>外部 AI Agent 接入</span>
               <button class="btn small primary" type="button" id="installAllAgentSkillsBtn">一键安装 Skill</button>
@@ -581,7 +592,7 @@
             </div>
           </div>
 
-          <div class="panel" style="grid-column: 1 / -1" id="aiModelPanelCard">
+          <div class="panel" data-st-cat="ai" id="aiModelPanelCard">
             <div class="panel-head st-panel-head" style="flex-wrap:wrap">
               <span>AI 中控模型与 API 接口</span>
               <span class="agent-pill warn" id="sAgentKeyBadge" style="font-weight:500;white-space:nowrap">未配置密钥</span>
@@ -683,7 +694,7 @@
             </div>
           </div>
 
-          <div class="panel" style="grid-column: 1 / -1" id="teamSyncPanelCard">
+          <div class="panel" data-st-cat="team" id="teamSyncPanelCard">
             <div class="panel-head st-panel-head" style="flex-wrap:wrap;gap:8px">
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                 <span>团队协作</span>
@@ -869,7 +880,7 @@
             </div>
           </div>
 
-          <div class="panel" style="grid-column: 1 / -1" id="bitbrowserCompatCard">
+          <div class="panel" data-st-cat="ai" id="bitbrowserCompatCard">
             <div class="panel-head st-panel-head" style="flex-wrap:wrap;gap:8px">
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                 <span>BitBrowser Local API 兼容模式</span>

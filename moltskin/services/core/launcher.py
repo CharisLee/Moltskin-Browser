@@ -803,7 +803,14 @@ def _launch_impl(
     effective_language = profile["browser_language"]
     locale_auto_flag = bool(profile["locale_auto"]) if "locale_auto" in profile.keys() else True
     resolved_auto_locale: tuple[str, str] | None = None
-    if proxy:
+    # The Personal Browser behaves like the user's everyday Chrome: unless the user explicitly
+    # turns IP alignment back on, it keeps the host OS language/timezone (empty = system default).
+    from . import default_browser as _default_browser
+
+    follow_system_locale = (not locale_auto_flag) and _default_browser.is_protected_personal_profile(profile_id)
+    if follow_system_locale:
+        pass
+    elif proxy:
         px_lang, px_tz = profile_defaults.resolve_ip_locale(
             proxy_country=str(proxy.get("country") or ""),
             proxy_timezone=str(proxy.get("timezone") or ""),

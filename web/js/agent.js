@@ -197,6 +197,7 @@ async function consumeAgentSSE(path, payload, botContainer) {
             cfgBtn.textContent = "前往设置配置";
             cfgBtn.onclick = () => {
               go("settings");
+              window.openSettingsSection?.("ai");
               setTimeout(() => $("sDeepseekKey")?.focus(), 80);
             };
             errBox.appendChild(cfgBtn);

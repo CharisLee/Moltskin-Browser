@@ -282,6 +282,8 @@ DEFAULTS = {
     "auto_swap_on_cap": True,
     "timeslice_concurrency": 3,
     "default_special_workspace": "social",
+    "default_browser_profile_id": "",
+    "auto_open_default_browser": False,
     "background_resident": True,
     "quit_on_last_window_close": True,
     "ui_mode": "light",

@@ -50,7 +50,7 @@
 | **300+ OS Factory Fonts + Per-Window Variation** | Blocks host user-font leaks *without* collapsing into suspicious ~50-font minimal buckets (`macOS 300+129`, `Windows 92+210`, `Linux 34+21`) — real-world BrowserScan reports `313–331` authentic macOS fonts with unique per-profile hashes. |
 | **11,474 Coherent Hardware Pool (`0` Collisions)** | `5,964` macOS Apple Silicon (`M1`–`M5 Max`, 15 OS builds, 17 displays) + `5,510` Windows x64 (`14` Intel/NVIDIA/AMD GPUs, 5 Chrome Client Hint versions) using market-share weights & **sampling without replacement** (`0` collisions across 567 macOS & 1,000 Windows profiles). |
 | **Global Template + 2,000-Row Safe Migration** | Configure coherent random hardware + fixed anti-detect recipe once across Single Create, Batch Create, and Table Import (Excel / CSV / JSON / AdsPower / BitBrowser) with `external_id` idempotent retries and per-row transactions. |
-| **Dual-Mode AI Control (`auto` · `fast` / `human`)** | `119–152 ms` fast form pipeline on normal pages, automatic Fitts/Bézier biometric telemetry on social & high-risk sites; native zero-`Runtime.enable` MCP (`63` tools), `moltskin-browser` CLI, and 3-line CDP drop-in for Playwright / `browser-use` / Stagehand. |
+| **Dual-Mode AI Control (`auto` · `fast` / `human`)** | `119–152 ms` fast form pipeline on normal pages, automatic Fitts/Bézier biometric telemetry on social & high-risk sites; native zero-`Runtime.enable` MCP (`64` tools), `moltskin-browser` CLI, and 3-line CDP drop-in for Playwright / `browser-use` / Stagehand. |
 | **Local-First Security & Instant Native UX** | Fail-closed macOS Keychain / Windows DPAPI master keys (never silently downgrades to plaintext), `122–249 ms` non-blocking direct-IP startup (`direct_ip_probe_enabled` toggle), and native macOS instant quit on last window close (`105–206 ms`). |
 
 ### What's New in `v1.0.15`
@@ -67,7 +67,7 @@
 | **Auditable Source & 100% Local Data** | Full MIT source + local SQLite WAL & OS Keychain/DPAPI | Proprietary binaries; cloud-first sync & telemetry | Open-source automation, no profile vault/proxy suite |
 | **Kernel-Level Anti-Detect Patching** | 10 orthogonal C++ patches on Chromium `159` (`39/39` probes) | Closed kernel forks or JS overrides (unverifiable) | Stock Chrome (`webdriver`, `Runtime.enable`, font/WebGL leaks) |
 | **Hardware Pool & Font Differentiation** | `11,474` dual-OS coherent pool (no-replacement) + `300+` seeded fonts | Varies by vendor; often opaque or repetitive presets | Single host machine fingerprint across all tabs |
-| **AI Agent & MCP Control** | Built-in `63`-tool MCP, `moltskin-browser` CLI & `auto` fast/human engine | Limited REST/RPA; no native zero-`Runtime.enable` MCP | Requires custom stealth plugins & manual humanization |
+| **AI Agent & MCP Control** | Built-in `64`-tool MCP, `moltskin-browser` CLI & `auto` fast/human engine | Limited REST/RPA; no native zero-`Runtime.enable` MCP | Requires custom stealth plugins & manual humanization |
 | **Bulk Migration & Idempotency** | Up to `2,000` rows/batch, `external_id` safe retry, global random template | Often gated behind paid team/enterprise tiers | DIY scripting required |
 | **Licensing & Cost** | **Free & MIT Open-Source** (unlimited local profiles) | Per-profile / per-seat monthly SaaS subscription | Free automation library |
 
@@ -326,9 +326,9 @@ claude mcp add moltskin -- /path/to/Moltskin-Browser/.venv/bin/moltskin-mcp
 ```
 
 <details>
-<summary><strong>Codex / Cursor / Claude Desktop Configuration &amp; Built-In MCP Tools (63)</strong></summary>
+<summary><strong>Codex / Cursor / Claude Desktop Configuration &amp; Built-In MCP Tools (64)</strong></summary>
 
-> **Token-Budget Tip**: `moltskin-mcp` registers all 63 structured tools for plug-and-play MCP clients. For long multi-step coding-agent sessions where context window budget matters, prefer the [`moltskin-browser` CLI](#1-one-click-skill--batch-cli-moltskin-browser--recommended) (heredoc batch scripts + compact `@N` snapshots, zero upfront MCP tool-schema overhead).
+> **Token-Budget Tip**: `moltskin-mcp` registers all 64 structured tools for plug-and-play MCP clients. For long multi-step coding-agent sessions where context window budget matters, prefer the [`moltskin-browser` CLI](#1-one-click-skill--batch-cli-moltskin-browser--recommended) (heredoc batch scripts + compact `@N` snapshots, zero upfront MCP tool-schema overhead).
 
 #### OpenAI Codex (`~/.codex/config.toml`)
 ```toml
@@ -542,7 +542,7 @@ Moltskin/
 ├── moltskin/
 │   ├── _chromium/            # Namespaced standalone kernel catalog & helpers shipped inside Python packages
 │   ├── _platforms/           # Host OS process, window & directory-lock adapters (macOS / Windows / Linux)
-│   ├── services/core/        # FastAPI core, ProxyBridge, Fernet/OS secret store, Sans-I/O cdp_ops, Python CDP & MCP server (63 tools)
+│   ├── services/core/        # FastAPI core, ProxyBridge, Fernet/OS secret store, Sans-I/O cdp_ops, Python CDP & MCP server (64 tools)
 │   ├── services/routers/     # 22 modular FastAPI domain APIRouters
 │   └── client.py             # Python SDK client
 ├── packages/js/              # Zero-dependency Node.js / TypeScript SDK & CLI

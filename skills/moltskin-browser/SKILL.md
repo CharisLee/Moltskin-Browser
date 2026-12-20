@@ -1,11 +1,19 @@
 ---
 name: moltskin-browser
-description: Drive isolated Moltskin Chromium browsers (multi-profile cookies, per-profile proxies, open-source Chromium 159/158/156 kernels) from Claude Code, Codex, Antigravity, or Cursor using token-efficient heredoc batch scripts and @N snapshot refs — without conflicting with Moltskin's built-in AI Agent.
+description: Drive Moltskin Chromium browsers from Claude Code, Codex, Antigravity, or Cursor using token-efficient heredoc batch scripts and @N snapshot refs. Omit --profile to operate the user's personal Default Main Browser (logged-in sites & personal context, drop-in replacement for ego-lite); pass --profile to switch to isolated multi-account / per-profile proxy / Chromium 159-158-156 environments.
 ---
 
 # Moltskin Browser (`moltskin-browser`)
 
-Use `moltskin-browser` whenever a task needs **isolated browser profiles**, **separate cookies/logins**, **per-profile proxies**, or **specific Chromium kernel versions (159 / 158 / 156)** while keeping Moltskin's built-in AI Agent and your other tabs untouched.
+`moltskin-browser` works in **two seamless modes**:
+1. **Default Main Browser (omit `--profile`)**: Automatically connects to (and launches if needed) your personal human-and-agent shared browser (`个人浏览器` / Personal Browser), reusing your logged-in websites and personal context with zero flags — ideal for everyday browsing, local QA, and personal tasks.
+2. **Isolated Fingerprint Profiles (pass `--profile <name>`)**: Switches to dedicated isolated cookies/logins, per-profile proxies, or specific open-source Chromium kernel versions (`159 / 158 / 156`) for multi-account, e-commerce, or scraping workflows.
+
+```bash
+moltskin-browser open https://example.com   # Launch/focus Default Main Browser & open URL
+moltskin-browser status                     # Check daemon, Default Main Browser, kernels & running profiles
+moltskin-browser profiles                   # List profiles (Default Main Browser marked is_default_browser=true)
+```
 
 ## Quick Check & Built-In 14-Platform CLI (`site`)
 
@@ -48,9 +56,16 @@ moltskin-browser profiles          # List existing fingerprint profiles in the c
 
 ## Recommended Batch Workflow (1 Heredoc = Multiple Steps)
 
-Batch navigation, inspection, and interactions into a single `moltskin-browser run` heredoc instead of one shell call per click:
+Batch navigation, inspection, and interactions into a single `moltskin-browser run` heredoc instead of one shell call per click. **Omit `--profile` to use your Default Main Browser**, or pass `--profile "research-us"` for an isolated environment:
 
 ```bash
+# Everyday personal browsing / QA (zero-flag -> Default Main Browser)
+moltskin-browser run <<'EOF'
+open_or_reuse_tab("https://example.com")
+log(snapshot_text())
+EOF
+
+# Isolated fingerprint / proxy window
 moltskin-browser run --profile "research-us" <<'EOF'
 open_or_reuse_tab("https://example.com")
 log(snapshot_text())
@@ -108,6 +123,37 @@ use_profile("account-a", kernel="159.0.8154.59")
 open_or_reuse_tab("https://example.com")
 log(snapshot_text(include_text=False))
 EOF
+```
+
+## Social Ops, Autofill/2FA, Warm-up & Multi-Window Sync
+
+All profile flags accept either **profile name or ID** (`pf_...`). Every helper below is also callable inside `moltskin-browser run` heredocs (`moltskin-browser help social`).
+
+```bash
+# Credential autofill (human-typed username/password/2FA), email/SMS OTP, TOTP & biometric typing
+moltskin-browser autofill --profile "xhs-01" --submit
+moltskin-browser autofill --profile "xhs-01" --email-otp --submit   # or --sms-otp
+moltskin-browser totp --profile "xhs-01"
+moltskin-browser paste-human --profile "xhs-01" --selector "textarea" --text "Natural typing without Ctrl+V"
+
+# Cookie Robot warm-up (single profile or comma-separated batch)
+moltskin-browser warmup --profile "xhs-01" --preset social_global --dwell 2.5
+moltskin-browser warmup --profiles "xhs-01,xhs-02" --preset ecommerce_us
+
+# Multi-window broadcast & tiling (omit --profiles to target all running windows)
+moltskin-browser arrange --layout grid --profiles "xhs-01,xhs-02"
+moltskin-browser broadcast navigate --profiles "xhs-01,xhs-02" --url "https://x.com/home"
+moltskin-browser broadcast paste_unique --profiles "xhs-01,xhs-02" --window-text "Reply A" --window-text "Reply B" --submit
+
+# Social Calendar: stage local media, schedule, multi-window staggered fanout, batch JSON, list & run
+# (Requires the 'social' workbench plugin enabled in Extensions Center)
+moltskin-browser social stage /abs/path/to/video.mp4
+moltskin-browser social schedule --profile "tt-01" --platform TikTok --title "Launch clip" --body "Caption #ai" --media /abs/path/to/video.mp4 --at "2026-12-22T18:00"
+moltskin-browser social fanout --profiles "xhs-01,xhs-02,tt-01" --title "Cross-post" --body-file caption.txt --media /abs/path/to/clip.mp4 --stagger 15
+moltskin-browser social batch --file posts.json --platform Xiaohongshu --interval 720
+moltskin-browser social list --status scheduled --format table
+moltskin-browser social run <task_id>
+moltskin-browser social pause && moltskin-browser social resume
 ```
 
 ## Core Rules

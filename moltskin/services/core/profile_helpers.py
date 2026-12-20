@@ -138,6 +138,13 @@ def chromium_fingerprint_preview(row: sqlite3.Row | dict[str, Any]) -> dict[str,
     return _preview_from_fields(dict(row))
 
 
+def _is_default_browser(profile_id: str) -> bool:
+    if not profile_id:
+        return False
+    raw = str(db.get_setting("default_browser_profile_id", "") or "").strip()
+    return bool(raw and raw == str(profile_id))
+
+
 def serialize_profile(
     row: sqlite3.Row, *, plat_accounts: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
@@ -214,6 +221,7 @@ def serialize_profile(
         "missing_password_platforms": missing_pw_plats,
         "cookie_robot_warmed_at": row["cookie_robot_warmed_at"] if "cookie_robot_warmed_at" in row.keys() else None,
         "pinned_resident": bool(row["pinned_resident"]) if "pinned_resident" in row.keys() else False,
+        "is_default_browser": _is_default_browser(row["id"]),
         "hibernated_at": row["hibernated_at"] if "hibernated_at" in row.keys() else None,
         "hibernated_tabs": json.loads(row["hibernated_tabs"] or "[]") if "hibernated_tabs" in row.keys() else [],
         "store_guard_enabled": bool(row["store_guard_enabled"]) if "store_guard_enabled" in row.keys() else False,

@@ -50,7 +50,7 @@
 | **300+ 系统出厂字体 + 每窗独立差异化** | 彻底告别“极简 50 字体异常”与“用户私装字体泄漏”两端困境（`macOS 300+129`、`Windows 92+210`、`Linux 34+21`）——BrowserScan 实测 `313–331` 个真实系统字体，且每个窗口字体哈希互不雷同。 |
 | **11,474 套双系统硬件池（无放回零撞车）** | `5,964` 套 macOS Apple Silicon（`M1`–`M5 Max`、15 个系统版本、17 档屏幕）+ `5,510` 套 Windows x64（`14` 款 Intel/NVIDIA/AMD 显卡、5 档 Chrome Client Hints 版本），按真实市占权重**无放回抽取**（实测 567 macOS 与 1,000 Windows 环境均 `0` 撞车）。 |
 | **全局随机硬件模板 + 2,000 行幂等迁移** | 一次配好“整套真机随机硬件 + 固定防关联配方”，单窗新建、批量创建与表格导入（Excel / CSV / JSON / AdsPower / BitBrowser）三路统一生效，并支持 `external_id` 幂等续传与逐行独立事务。 |
-| **快慢双模 AI 操控（`auto` · `fast` / `human`）** | 普通表单与文档自动 `fast` 极速（`119–152 ms`），社媒与高风控页自动切 `human` 费茨/贝塞尔生物特征轨迹；内置零 `Runtime.enable` MCP（`63` 工具）、`moltskin-browser` CLI，及 3 行直连 Playwright / `browser-use` / Stagehand。 |
+| **快慢双模 AI 操控（`auto` · `fast` / `human`）** | 普通表单与文档自动 `fast` 极速（`119–152 ms`），社媒与高风控页自动切 `human` 费茨/贝塞尔生物特征轨迹；内置零 `Runtime.enable` MCP（`64` 工具）、`moltskin-browser` CLI，及 3 行直连 Playwright / `browser-use` / Stagehand。 |
 | **本地优先安全与瞬时原生体验** | macOS Keychain / Windows DPAPI 主密钥采用 **Fail-Closed** 策略（绝不静默降级明文文件）；直连 IP 探测竞速与缓存非阻塞启动（`122–249 ms`，支持设置页一键关闭）；macOS 关闭最后窗口原生秒退（`105–206 ms`）。 |
 
 ### `v1.0.15` 更新亮点
@@ -67,7 +67,7 @@
 | **源码可审计与本地隐私** | 全量 MIT 源码 + 本地 SQLite WAL + 系统 Keychain/DPAPI | 闭源客户端；多依赖云端账号与同步服务 | 自动化库开源，缺少多环境隔离/凭证库/代理池 |
 | **内核级防关联能力** | Chromium `159` 10 组正交 C++ 补丁（`39/39` 项探针可自验） | 闭源魔改内核或 JS 注入（外部无法审计） | 原生 Chrome（存在 `webdriver`、`Runtime.enable`、字体/WebGL 暴露） |
 | **硬件池多样性与字体差异** | `11,474` 套双系统自洽硬件池（无放回）+ `300+` 出厂字体差异化 | 随厂商而异，常见预设重复或字体集偏少 | 多标签共用同一宿主机真实硬件与字体指纹 |
-| **AI Agent 与 MCP 原生集成** | 内置 `63` 个 MCP 工具、`moltskin-browser` CLI 与 `auto` 快慢双模 | 以传统 RPA / REST 为主，缺少零 `Runtime.enable` MCP 底座 | 需自行拼装隐身插件与拟人输入算法 |
+| **AI Agent 与 MCP 原生集成** | 内置 `64` 个 MCP 工具、`moltskin-browser` CLI 与 `auto` 快慢双模 | 以传统 RPA / REST 为主，缺少零 `Runtime.enable` MCP 底座 | 需自行拼装隐身插件与拟人输入算法 |
 | **批量迁移与安全重试** | 单批最高 `2,000` 行、`external_id` 幂等防重、全局随机模板继承 | 大规模导入/团队功能常需付费套餐解锁 | 需自行编写脚本管理数据与状态 |
 | **授权与使用成本** | **永久免费 · MIT 开源**（本地不限窗口数量） | 按环境数 / 坐席数按月订阅付费 | 免费自动化库 |
 
@@ -325,7 +325,7 @@ claude mcp add moltskin -- /path/to/Moltskin-Browser/.venv/bin/moltskin-mcp
 ```
 
 <details>
-<summary><strong>展开查看 Codex / Cursor / Claude Desktop 配置与 63 个内置 MCP 工具</strong></summary>
+<summary><strong>展开查看 Codex / Cursor / Claude Desktop 配置与 64 个内置 MCP 工具</strong></summary>
 
 #### OpenAI Codex CLI（`~/.codex/config.toml`）
 ```toml
@@ -537,7 +537,7 @@ Moltskin/
 ├── moltskin/
 │   ├── _chromium/            # 打包随 Python 安装包分发的命名空间化内核目录与校验工具
 │   ├── _platforms/           # 跨平台进程、窗口与目录锁适配层（macOS / Windows / Linux）
-│   ├── services/core/        # FastAPI 核心服务、ProxyBridge、Fernet/系统密钥库、Sans-I/O cdp_ops、Python CDP 与 MCP（63 工具）
+│   ├── services/core/        # FastAPI 核心服务、ProxyBridge、Fernet/系统密钥库、Sans-I/O cdp_ops、Python CDP 与 MCP（64 工具）
 │   ├── services/routers/     # 22 个模块化业务域 FastAPI APIRouter
 │   └── client.py             # Python SDK 客户端
 ├── packages/js/              # 零依赖 Node.js / TypeScript SDK 与 CLI

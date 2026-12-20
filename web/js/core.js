@@ -343,7 +343,7 @@ function orderedProfilesList(list = state.profiles) {
 function profileSeq(profileId) {
   const list = state.profiles || [];
   if (list !== _profileSeqCacheList || list.length !== _profileSeqCacheLen || !_profileSeqCacheMap) {
-    const ordered = orderedProfilesList(list);
+    const ordered = orderedProfilesList(list.filter((x) => !(x && (x.is_default_browser || x.id === "pf_default_personal"))));
     _profileSeqCacheMap = new Map(ordered.map((x, idx) => [x.id, idx + 1]));
     _profileSeqCacheList = list;
     _profileSeqCacheLen = list.length;

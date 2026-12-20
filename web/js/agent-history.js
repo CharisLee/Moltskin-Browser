@@ -586,6 +586,7 @@ $("agentModelSelect").onchange = async (e) => {
   if (rawVal === "__configure_new__") {
     renderComposerModelSelect();
     go("settings");
+    window.openSettingsSection?.("ai");
     setTimeout(() => $("sDeepseekKey")?.focus(), 80);
     return;
   }

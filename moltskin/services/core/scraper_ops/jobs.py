@@ -160,6 +160,9 @@ def create_job(payload: dict[str, Any]) -> dict[str, Any]:
     requested_pool = [str(x).strip() for x in raw_pool if str(x).strip()] if isinstance(raw_pool, list) else []
 
     with db.session() as conn:
+        from .. import default_browser
+
+        def_browser_id = default_browser.get_default_browser_id(conn=conn)
         if requested_pool:
             placeholders = ",".join("?" for _ in requested_pool)
             valid_rows = conn.execute(
@@ -171,12 +174,15 @@ def create_job(payload: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError(
                     f"防关联保护拦截：店铺窗口（{', '.join(guarded)}）已开启防关联保护，禁止加入爬虫轮转号池"
                 )
+            if def_browser_id and any(r["id"] == def_browser_id for r in valid_rows):
+                raise ValueError("个人主环境保护拦截：个人浏览器不可加入爬虫轮转号池，防止自动抓取导致个人主号风控")
             pool_ids = [r["id"] for r in valid_rows]
         else:
-            # Automatically pick up to 4 non-store, non-AI-chat profiles
+            # Automatically pick up to 4 non-store, non-default-browser, non-AI-chat profiles
             auto_rows = conn.execute(
                 "SELECT id, name, social_platform FROM profiles WHERE COALESCE(store_guard_enabled, 0) = 0 ORDER BY created_at ASC"
             ).fetchall()
+            auto_rows = [r for r in auto_rows if not def_browser_id or r["id"] != def_browser_id]
             from .capture import _is_ai_chat_only_profile
 
             filtered = [r["id"] for r in auto_rows if not _is_ai_chat_only_profile(r["name"], r["social_platform"])]
@@ -351,6 +357,9 @@ def execute_scraper_job(job_id: str, *, reset_progress: bool = False) -> dict[st
             pool_ids: list[str] = json.loads(job["pool_profile_ids"] or "[]")
             schema_fields: list[str] = json.loads(job["schema_fields"] or "[]")
 
+            from .. import default_browser
+
+            def_browser_id = default_browser.get_default_browser_id(conn=conn)
             if pool_ids:
                 placeholders = ",".join("?" for _ in pool_ids)
                 prof_rows = conn.execute(
@@ -359,8 +368,12 @@ def execute_scraper_job(job_id: str, *, reset_progress: bool = False) -> dict[st
                 ).fetchall()
             else:
                 prof_rows = conn.execute(
-                    "SELECT * FROM profiles WHERE COALESCE(store_guard_enabled, 0) = 0 ORDER BY created_at ASC LIMIT 4"
+                    "SELECT * FROM profiles WHERE COALESCE(store_guard_enabled, 0) = 0 ORDER BY created_at ASC LIMIT 8"
                 ).fetchall()
+            if def_browser_id:
+                prof_rows = [r for r in prof_rows if r["id"] != def_browser_id][:4]
+            else:
+                prof_rows = prof_rows[:4]
 
             start_idx = 0 if (reset_progress or int(job["progress_done"] or 0) >= len(target_urls)) else int(job["progress_done"] or 0)
             conn.execute(

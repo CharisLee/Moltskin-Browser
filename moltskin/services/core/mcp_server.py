@@ -623,56 +623,82 @@ def engine_info() -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
-def list_pages(profile_id: str) -> list[dict[str, Any]]:
-    """List open tabs in a running Chromium profile."""
-    return _request("GET", f"/profiles/{profile_id}/pages")["pages"]
+def _resolve_profile_id(profile_id: str = "", *, auto_launch: bool = True) -> str:
+    """Resolve explicit ``profile_id`` or default to the personal Default Main Browser."""
+    clean = str(profile_id or "").strip()
+    if clean:
+        return clean
+    if auto_launch:
+        res = _request("POST", "/default-browser/launch", json={"focus": False, "actor": "mcp"})
+    else:
+        res = _request("GET", "/default-browser")
+    pid = str((res.get("profile") or {}).get("id") or res.get("profile_id") or "").strip()
+    if not pid:
+        raise RuntimeError("DEFAULT_BROWSER_UNAVAILABLE: Unable to resolve Default Main Browser")
+    return pid
 
 
 @mcp.tool()
-def new_page(profile_id: str, url: str = "about:blank") -> dict[str, Any]:
-    """Open a new tab in a running Chromium profile."""
-    return _request("POST", f"/profiles/{profile_id}/pages", json={"url": url})
+def get_default_browser() -> dict[str, Any]:
+    """Get the personal Default Main Browser profile (auto-created if absent) used whenever profile_id is omitted."""
+    return _request("GET", "/default-browser")
 
 
 @mcp.tool()
-def close_page(profile_id: str, target_id: str) -> dict[str, Any]:
-    """Close a tab by target_id in a running Chromium profile."""
-    return _request("DELETE", f"/profiles/{profile_id}/pages/{target_id}")
+def list_pages(profile_id: str = "") -> list[dict[str, Any]]:
+    """List open tabs in a Chromium profile (defaults to the personal Default Main Browser when profile_id is omitted)."""
+    pid = _resolve_profile_id(profile_id)
+    return _request("GET", f"/profiles/{pid}/pages")["pages"]
+
+
+@mcp.tool()
+def new_page(profile_id: str = "", url: str = "about:blank") -> dict[str, Any]:
+    """Open a new tab in a Chromium profile (defaults to the personal Default Main Browser when profile_id is omitted)."""
+    pid = _resolve_profile_id(profile_id)
+    return _request("POST", f"/profiles/{pid}/pages", json={"url": url})
+
+
+@mcp.tool()
+def close_page(profile_id: str = "", target_id: str = "") -> dict[str, Any]:
+    """Close a tab by target_id in a Chromium profile (defaults to the personal Default Main Browser when profile_id is omitted)."""
+    pid = _resolve_profile_id(profile_id)
+    return _request("DELETE", f"/profiles/{pid}/pages/{target_id}")
 
 
 @mcp.tool()
 def navigate_page(
-    profile_id: str,
-    url: str,
+    profile_id: str = "",
+    url: str = "",
     target_id: str = "",
     wait_until: str = "load",
 ) -> dict[str, Any]:
-    """Navigate a tab in a running Chromium profile (wait_until: none|domcontentloaded|load)."""
+    """Navigate a tab in a Chromium profile (defaults to the Default Main Browser when profile_id is omitted; wait_until: none|domcontentloaded|load)."""
+    pid = _resolve_profile_id(profile_id)
     return _request(
         "POST",
-        f"/profiles/{profile_id}/pages/navigate",
+        f"/profiles/{pid}/pages/navigate",
         json={"url": url, "target_id": target_id, "wait_until": wait_until},
     )
 
 
 @mcp.tool()
 def navigate_history(
-    profile_id: str,
+    profile_id: str = "",
     action: str = "back",
     target_id: str = "",
 ) -> dict[str, Any]:
-    """Navigate browser history or reload a tab (`action`: `back`, `forward`, or `reload`)."""
+    """Navigate browser history or reload a tab (`action`: `back`, `forward`, or `reload`; defaults to Default Main Browser)."""
+    pid = _resolve_profile_id(profile_id)
     return _request(
         "POST",
-        f"/profiles/{profile_id}/pages/history",
+        f"/profiles/{pid}/pages/history",
         json={"action": action, "target_id": target_id},
     )
 
 
 @mcp.tool()
 def wait_for_page(
-    profile_id: str,
+    profile_id: str = "",
     selector: str = "",
     text: str = "",
     url_contains: str = "",
@@ -682,11 +708,12 @@ def wait_for_page(
 ) -> dict[str, Any]:
     """Wait in an isolated world until a selector (`CSS` or `text=...`), visible text, or URL substring matches.
 
-    `state`: `visible` (default), `attached`, or `hidden`.
+    `state`: `visible` (default), `attached`, or `hidden`. Omit `profile_id` to target the Default Main Browser.
     """
+    pid = _resolve_profile_id(profile_id)
     return _request(
         "POST",
-        f"/profiles/{profile_id}/pages/wait",
+        f"/profiles/{pid}/pages/wait",
         json={
             "selector": selector,
             "text": text,
@@ -700,7 +727,7 @@ def wait_for_page(
 
 @mcp.tool()
 def snapshot_page(
-    profile_id: str,
+    profile_id: str = "",
     target_id: str = "",
     max_elements: int = 120,
     include_text: bool = True,
@@ -708,14 +735,15 @@ def snapshot_page(
     requested_fields: list[str] | None = None,
     scope: str = "all",
 ) -> dict[str, Any]:
-    """Read tab text and interactive selectors. Continue with next_text_offset on the same target_id.
+    """Read tab text and interactive selectors. Omit `profile_id` to target the Default Main Browser.
 
     Supply requested_fields to locate literal labels in the page text and retrieve their context.
     Set scope="viewport" to limit controls to the visible area before applying max_elements.
     """
+    pid = _resolve_profile_id(profile_id)
     return _request(
         "POST",
-        f"/profiles/{profile_id}/pages/snapshot",
+        f"/profiles/{pid}/pages/snapshot",
         json={
             "target_id": target_id,
             "max_elements": max_elements,
@@ -745,18 +773,19 @@ def _mcp_input_payload(
 
 @mcp.tool()
 def move_mouse(
-    profile_id: str,
-    x: float,
-    y: float,
+    profile_id: str = "",
+    x: float = 0.0,
+    y: float = 0.0,
     target_id: str = "",
     humanize: bool | None = None,
     input_mode: str = "auto",
     speed: float = 1.0,
 ) -> dict[str, Any]:
-    """Move the mouse cursor to `(x, y)` (`input_mode`: `auto` selects biometric Fitts/Bézier on social/high-risk sites and `fast` on normal tasks; override with `human`/`fast` or `humanize`)."""
+    """Move the mouse cursor to `(x, y)` (omit `profile_id` to target the Default Main Browser; `input_mode`: `auto`|`human`|`fast`)."""
+    pid = _resolve_profile_id(profile_id)
     return _request(
         "POST",
-        f"/profiles/{profile_id}/pages/move",
+        f"/profiles/{pid}/pages/move",
         json=_mcp_input_payload(
             {"x": x, "y": y, "target_id": target_id, "speed": speed},
             humanize=humanize,
@@ -767,7 +796,7 @@ def move_mouse(
 
 @mcp.tool()
 def click_page(
-    profile_id: str,
+    profile_id: str = "",
     selector: str = "",
     x: float | None = None,
     y: float | None = None,
@@ -778,10 +807,11 @@ def click_page(
     input_mode: str = "auto",
     speed: float = 1.0,
 ) -> dict[str, Any]:
-    """Click an element (`CSS` or `text=...`) or `(x, y)` (`input_mode`: `auto` selects biometric on social/high-risk sites, `fast` on normal tasks; override with `human`/`fast` or `humanize`)."""
+    """Click an element (`CSS` or `text=...`) or `(x, y)` (omit `profile_id` to target the Default Main Browser)."""
+    pid = _resolve_profile_id(profile_id)
     return _request(
         "POST",
-        f"/profiles/{profile_id}/pages/click",
+        f"/profiles/{pid}/pages/click",
         json=_mcp_input_payload(
             {
                 "selector": selector or None,
@@ -800,7 +830,7 @@ def click_page(
 
 @mcp.tool()
 def hover_page(
-    profile_id: str,
+    profile_id: str = "",
     selector: str = "",
     x: float | None = None,
     y: float | None = None,
@@ -809,10 +839,11 @@ def hover_page(
     input_mode: str = "auto",
     speed: float = 1.0,
 ) -> dict[str, Any]:
-    """Glide the cursor onto an element (`CSS` or `text=...`) or `(x, y)` to trigger hover menus/tooltips (`input_mode`: `auto`|`human`|`fast`)."""
+    """Glide the cursor onto an element (`CSS` or `text=...`) or `(x, y)` (omit `profile_id` to target Default Main Browser)."""
+    pid = _resolve_profile_id(profile_id)
     return _request(
         "POST",
-        f"/profiles/{profile_id}/pages/hover",
+        f"/profiles/{pid}/pages/hover",
         json=_mcp_input_payload(
             {
                 "selector": selector or None,
@@ -829,7 +860,7 @@ def hover_page(
 
 @mcp.tool()
 def drag_page(
-    profile_id: str,
+    profile_id: str = "",
     source_selector: str = "",
     target_selector: str = "",
     source_x: float | None = None,
@@ -841,10 +872,11 @@ def drag_page(
     input_mode: str = "auto",
     speed: float = 1.0,
 ) -> dict[str, Any]:
-    """Drag from `source_selector` / `(source_x, source_y)` to `target_selector` / `(target_x, target_y)` (`input_mode`: `auto`|`human`|`fast`)."""
+    """Drag from `source_selector` / `(source_x, source_y)` to `target_selector` / `(target_x, target_y)` (omit `profile_id` for Default Main Browser)."""
+    pid = _resolve_profile_id(profile_id)
     return _request(
         "POST",
-        f"/profiles/{profile_id}/pages/drag",
+        f"/profiles/{pid}/pages/drag",
         json=_mcp_input_payload(
             {
                 "source_selector": source_selector or None,
@@ -864,7 +896,7 @@ def drag_page(
 
 @mcp.tool()
 def scroll_page(
-    profile_id: str,
+    profile_id: str = "",
     delta_x: float = 0.0,
     delta_y: float = 600.0,
     selector: str = "",
@@ -875,10 +907,11 @@ def scroll_page(
     input_mode: str = "auto",
     speed: float = 1.0,
 ) -> dict[str, Any]:
-    """Scroll the page (or container `selector`; `delta_y > 0` scrolls down; `input_mode`: `auto`|`human`|`fast`)."""
+    """Scroll the page (or container `selector`; `delta_y > 0` scrolls down; omit `profile_id` for Default Main Browser)."""
+    pid = _resolve_profile_id(profile_id)
     return _request(
         "POST",
-        f"/profiles/{profile_id}/pages/scroll",
+        f"/profiles/{pid}/pages/scroll",
         json=_mcp_input_payload(
             {
                 "delta_x": delta_x,
@@ -897,9 +930,9 @@ def scroll_page(
 
 @mcp.tool()
 def fill_page(
-    profile_id: str,
-    selector: str,
-    value: str,
+    profile_id: str = "",
+    selector: str = "",
+    value: str = "",
     target_id: str = "",
     clear: bool = True,
     submit: bool = False,
@@ -907,10 +940,11 @@ def fill_page(
     input_mode: str = "auto",
     speed: float = 1.0,
 ) -> dict[str, Any]:
-    """Focus, clear via trusted key commands, and input text (`input_mode`: `auto` selects biometric keystroke cadence on social/high-risk sites and `fast` direct insert on normal tasks)."""
+    """Focus, clear via trusted key commands, and input text (omit `profile_id` for Default Main Browser)."""
+    pid = _resolve_profile_id(profile_id)
     return _request(
         "POST",
-        f"/profiles/{profile_id}/pages/fill",
+        f"/profiles/{pid}/pages/fill",
         json=_mcp_input_payload(
             {
                 "selector": selector,
@@ -928,17 +962,18 @@ def fill_page(
 
 @mcp.tool()
 def press_key(
-    profile_id: str,
-    key: str,
+    profile_id: str = "",
+    key: str = "",
     target_id: str = "",
     humanize: bool | None = None,
     input_mode: str = "auto",
     speed: float = 1.0,
 ) -> dict[str, Any]:
-    """Press a keyboard key (e.g. Enter, Tab, Escape, Backspace, ArrowDown, Space; `input_mode`: `auto`|`human`|`fast`)."""
+    """Press a keyboard key (e.g. Enter, Tab, Escape, Backspace; omit `profile_id` for Default Main Browser)."""
+    pid = _resolve_profile_id(profile_id)
     return _request(
         "POST",
-        f"/profiles/{profile_id}/pages/press",
+        f"/profiles/{pid}/pages/press",
         json=_mcp_input_payload(
             {"key": key, "target_id": target_id, "speed": speed},
             humanize=humanize,
@@ -949,16 +984,17 @@ def press_key(
 
 @mcp.tool()
 def evaluate_page(
-    profile_id: str,
-    expression: str,
+    profile_id: str = "",
+    expression: str = "",
     target_id: str = "",
     isolated: bool = False,
     await_promise: bool = True,
 ) -> dict[str, Any]:
-    """Evaluate JavaScript in a running Chromium tab without enabling Runtime.enable."""
+    """Evaluate JavaScript in a Chromium tab without enabling Runtime.enable (omit `profile_id` for Default Main Browser)."""
+    pid = _resolve_profile_id(profile_id)
     return _request(
         "POST",
-        f"/profiles/{profile_id}/pages/evaluate",
+        f"/profiles/{pid}/pages/evaluate",
         json={
             "expression": expression,
             "target_id": target_id,
@@ -970,15 +1006,16 @@ def evaluate_page(
 
 @mcp.tool()
 def screenshot_page(
-    profile_id: str,
+    profile_id: str = "",
     target_id: str = "",
     full_page: bool = False,
     format: str = "png",
 ) -> Image:
-    """Capture a visual screenshot of a running Chromium tab as a native MCP Image block."""
+    """Capture a visual screenshot of a Chromium tab as a native MCP Image block (omit `profile_id` for Default Main Browser)."""
+    pid = _resolve_profile_id(profile_id)
     res = _request(
         "POST",
-        f"/profiles/{profile_id}/pages/screenshot",
+        f"/profiles/{pid}/pages/screenshot",
         json={"target_id": target_id, "full_page": full_page, "format": format},
     )
     fmt = str(res.get("format") or ("jpeg" if format == "jpeg" else "png")).lower()

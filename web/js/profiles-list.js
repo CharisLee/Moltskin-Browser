@@ -29,6 +29,8 @@ function filtered() {
   const q = state.q.trim().toLowerCase();
   let list = state.profiles;
 
+  // 个人浏览器单独展示在列表上方，不属于指纹窗口列表
+  list = list.filter((p) => !isPersonalBrowser(p));
   if (state.tab === "running") list = list.filter((p) => p.status === "running");
   else if (state.tab === "stopped") list = list.filter((p) => p.status !== "running");
   else if (state.tab === "crashed") list = list.filter((p) => p.status === "crashed" || p.status === "proxy_failed");
@@ -77,6 +79,13 @@ function filtered() {
     });
   }
   return list;
+}
+
+function isPersonalBrowser(p) {
+  return Boolean(p && (p.is_default_browser || p.id === "pf_default_personal"));
+}
+function selectableProfiles(list) {
+  return list.filter((p) => !isPersonalBrowser(p));
 }
 
 function statusHtml(p) {
@@ -181,7 +190,9 @@ window.bareBrandMarkHtml = function bareBrandMarkHtml(input, cls = "mem-row-ico 
 };
 
 function profileRowIconHtml(p) {
-  return window.bareBrandMarkHtml(p, "profile-row-ico", false);
+  const brand = window.bareBrandMarkHtml(p, "profile-row-ico", false);
+  if (brand || !p.is_default_browser) return brand;
+  return `<span class="profile-row-ico is-personal" aria-hidden="true"><svg class="brand-ico"><use href="#b-personal"/></svg></span>`;
 }
 
 function lastOpenedHtml(value) {
@@ -299,6 +310,8 @@ function cardHtml(p) {
 
 function renderList() {
   const list = filtered();
+  // 个人浏览器不参与批量操作：清理任何残留的勾选
+  for (const p of state.profiles) if (isPersonalBrowser(p)) state.selected.delete(p.id);
   const totalPages = Math.max(1, Math.ceil(list.length / state.pageSize));
   if (state.pageNo > totalPages) state.pageNo = totalPages;
   const start = (state.pageNo - 1) * state.pageSize;
@@ -330,7 +343,7 @@ function renderList() {
   const empty = Boolean(state.stats) && !state.loading && list.length === 0;
   $("empty").hidden = !empty;
   if (empty) {
-    const filteredOut = state.profiles.length > 0;
+    const filteredOut = selectableProfiles(state.profiles).length > 0;
     const activeGrp = (filteredOut && state.groupId && state.groupId !== "__none__" && !state.search.trim() && !state.tag)
       ? (state.groups || []).find((g) => g.id === state.groupId)
       : null;
@@ -354,17 +367,127 @@ function renderList() {
   $("listTotal").textContent = state.loading ? "正在加载…" : `共 ${list.length} 条`;
   $("pager").innerHTML = pagerHtml(state.pageNo, totalPages, "data-page");
 
-  const selectedAllCount = list.filter((p) => state.selected.has(p.id)).length;
+  const selectable = selectableProfiles(list);
+  const selectedAllCount = selectable.filter((p) => state.selected.has(p.id)).length;
   $("mobileSelectLabel").hidden = tableMode || !list.length;
   for (const selectAll of [$("selectAll"), $("mobileSelectAll")]) {
-    selectAll.disabled = !list.length;
-    selectAll.checked = list.length > 0 && selectedAllCount === list.length;
-    selectAll.indeterminate = selectedAllCount > 0 && selectedAllCount < list.length;
+    selectAll.disabled = !selectable.length;
+    selectAll.checked = selectable.length > 0 && selectedAllCount === selectable.length;
+    selectAll.indeterminate = selectedAllCount > 0 && selectedAllCount < selectable.length;
   }
   $("batchBar").hidden = state.selected.size === 0;
   $("selCount").textContent = state.selected.size;
   renderFilterBar();
   renderQuota();
+  renderDefaultBrowserBar();
+}
+
+/* ---------------- 个人浏览器：窗口页顶部常驻条 ---------------- */
+let _defaultBrowserBooted = false;
+
+function defaultBrowserProfile() {
+  return (state.profiles || []).find((p) => p.is_default_browser) || null;
+}
+
+function renderPersonalStrip(p) {
+  const strip = $("personalStrip");
+  if (!strip) return;
+  if (!p) {
+    strip.hidden = true;
+    strip.replaceChildren();
+    return;
+  }
+  const running = p.status === "running";
+  const busy = state.busy.has(p.id);
+  const crashed = p.status === "crashed" || p.status === "proxy_failed";
+  const stateKey = busy ? "busy" : running ? "running" : crashed ? "error" : p.hibernated_at ? "sleep" : "idle";
+
+  const direct = state.directIp || {};
+  const exitIp = p.proxy ? (p.proxy.exit_ip || "") : (direct.exit_ip || "");
+  const countryCode = p.proxy ? p.proxy.country : direct.country;
+  const netMode = p.proxy ? (p.proxy.name || "代理") : "系统网络";
+  const netValue = exitIp || (p.proxy ? `${p.proxy.host || ""}${p.proxy.port ? ":" + p.proxy.port : ""}` : "系统网络");
+  const netFlag = flagOf(countryCode);
+  const netTip = [netMode, countryNameZh(countryCode), exitIp].filter(Boolean).join(" · ");
+
+  const sysLang = (navigator.languages && navigator.languages[0]) || navigator.language || "";
+  let sysTz = "";
+  try { sysTz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (_) {}
+  const followSystem = !p.browser_language && !p.browser_timezone;
+  const lang = p.browser_language || sysLang;
+  const tz = p.browser_timezone || sysTz;
+
+  strip.hidden = false;
+  strip.dataset.state = stateKey;
+  strip.innerHTML = `
+    <div class="ps-identity">
+      <span class="ps-avatar" aria-hidden="true"><svg class="brand-ico"><use href="#b-personal"/></svg><i class="ps-avatar-dot"></i></span>
+      <div class="ps-main">
+        <div class="ps-title">
+          <button type="button" class="ps-name" data-action="detail" data-id="${esc(p.id)}" aria-haspopup="dialog">${esc(p.name)}</button>
+          <span class="ps-info" tabindex="0" role="button" aria-label="AI 默认使用的窗口" aria-describedby="psInfoTip">${icon("info")}</span>
+        </div>
+      </div>
+    </div>
+    <dl class="ps-meta">
+      <div class="ps-meta-item" title="${esc(netTip)}">
+        <dt><span>网络出口</span><span class="ps-meta-ctx">${esc(netMode)}</span></dt>
+        <dd>${netFlag ? `<span class="ps-flag" aria-hidden="true">${netFlag}</span>` : ""}<span class="ps-meta-v">${esc(netValue)}</span></dd>
+      </div>
+      <div class="ps-meta-item">
+        <dt><span>语言与时区</span>${followSystem ? `<span class="ps-meta-ctx">跟随系统</span>` : ""}</dt>
+        <dd><span class="ps-meta-v" translate="no">${esc([lang, tz].filter(Boolean).join(" · ") || "—")}</span></dd>
+      </div>
+      <div class="ps-meta-item" title="${esc(p.last_opened_at ? fmtTime(p.last_opened_at) : "")}">
+        <dt><span>最近打开</span></dt>
+        <dd><span class="ps-meta-v">${esc(relTime(p.last_opened_at))}</span></dd>
+      </div>
+    </dl>
+    <div class="ps-actions action-cell">
+      ${openBtn(p)}
+      <button class="icon-btn" data-menu="${esc(p.id)}" aria-label="更多操作">${icon("more")}</button>
+    </div>`;
+}
+
+/* ⓘ 悬浮说明：自绘气泡（桌面 WebView 不稳定显示原生 title，且父级 overflow 会裁切） */
+(function initPersonalInfoTip() {
+  const tip = document.createElement("div");
+  tip.id = "psInfoTip";
+  tip.className = "ps-tip";
+  tip.setAttribute("role", "tooltip");
+  tip.hidden = true;
+  tip.innerHTML = `<strong>AI 默认使用的窗口</strong><span>外部 AI Agent（CLI / MCP）没有指定窗口时，会自动在这个窗口里操作。</span>`;
+  document.body.appendChild(tip);
+  const show = (anchor) => {
+    tip.hidden = false;
+    const r = anchor.getBoundingClientRect();
+    const w = tip.offsetWidth;
+    const left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 8));
+    let top = r.bottom + 8;
+    if (top + tip.offsetHeight > window.innerHeight - 8) top = r.top - tip.offsetHeight - 8;
+    tip.style.left = `${left}px`;
+    tip.style.top = `${top}px`;
+  };
+  const hide = () => { tip.hidden = true; };
+  const strip = $("personalStrip");
+  if (!strip) return;
+  strip.addEventListener("mouseover", (e) => { const a = e.target.closest(".ps-info"); if (a) show(a); });
+  strip.addEventListener("mouseout", (e) => { if (e.target.closest(".ps-info") && !e.relatedTarget?.closest?.(".ps-info")) hide(); });
+  strip.addEventListener("focusin", (e) => { const a = e.target.closest(".ps-info"); if (a) show(a); });
+  strip.addEventListener("focusout", hide);
+  window.addEventListener("scroll", hide, true);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") hide(); });
+})();
+
+function renderDefaultBrowserBar() {
+  const p = defaultBrowserProfile();
+  renderPersonalStrip(p);
+  if (!p && !_defaultBrowserBooted && !state.loading) {
+    _defaultBrowserBooted = true;
+    api("/default-browser").then((res) => {
+      if (res?.profile && typeof refresh === "function") refresh({ silent: true });
+    }).catch(() => {});
+  }
 }
 
 function pagerHtml(current, total, attr, pageSize = state.pageSize) {
@@ -416,7 +539,7 @@ function renderQuota() {
     : directMeta;
   const pxPct = pxTotal > 0 ? Math.min(100, (pxAvail / pxTotal) * 100) : 0;
 
-  $("quota").innerHTML = `
+  if ($("quota")) $("quota").innerHTML = `
     <div class="quota-card">
       <div class="quota-top"><span class="quota-label">环境配额</span><a class="quota-gear" href="#/settings" title="调整上限" aria-label="调整上限">${icon("gear")}</a></div>
       <div class="quota-main"><div class="quota-value"><strong>${profUsed.toLocaleString("zh-CN")}</strong><span class="quota-limit">/ ${profCap <= 0 ? "不限" : profCap.toLocaleString("zh-CN")}</span></div><span class="quota-meta">余量 ${Math.max(0, profCap - profUsed)}</span></div>
@@ -437,14 +560,16 @@ function renderQuota() {
       <div class="quota-main"><div class="quota-value"><strong>${dayUsed.toLocaleString("zh-CN")}</strong><span class="quota-limit">/ ${dayCap <= 0 ? "不限" : dayCap.toLocaleString("zh-CN")}</span></div></div>
       <div class="quota-track" aria-hidden="true"><span style="width:${Math.max(dayUsed > 0 ? 3 : 0, dayPct).toFixed(1)}%"></span></div>
     </div>`;
-  setNavBadge("navWindows", s.profiles_total);
+  const fpProfiles = state.profiles.filter((p) => !isPersonalBrowser(p));
+  const hasPersonal = fpProfiles.length !== state.profiles.length;
+  setNavBadge("navWindows", Math.max(0, (s.profiles_total || 0) - (hasPersonal ? 1 : 0)));
   setNavBadge("navProxies", pxTotal);
   setTrashBadge((s.trashed_total || 0) + (s.pending_cleanup_total || 0));
-  $("tabAll").textContent = state.profiles.length;
-  $("tabRunning").textContent = state.profiles.filter((p) => p.status === "running").length;
-  $("tabStopped").textContent = state.profiles.filter((p) => p.status !== "running").length;
-  $("tabCrashed").textContent = state.profiles.filter((p) => p.status === "crashed" || p.status === "proxy_failed").length;
-  $("tabUnopened").textContent = state.profiles.filter((p) => !p.last_opened_at).length;
+  $("tabAll").textContent = fpProfiles.length;
+  $("tabRunning").textContent = fpProfiles.filter((p) => p.status === "running").length;
+  $("tabStopped").textContent = fpProfiles.filter((p) => p.status !== "running").length;
+  $("tabCrashed").textContent = fpProfiles.filter((p) => p.status === "crashed" || p.status === "proxy_failed").length;
+  $("tabUnopened").textContent = fpProfiles.filter((p) => !p.last_opened_at).length;
 }
 
 function renderFilterBar() {
@@ -635,7 +760,7 @@ function onSelectChange(e) {
 $("rows").addEventListener("change", onSelectChange);
 $("cards").addEventListener("change", onSelectChange);
 function selectAllFiltered(e) {
-  const list = filtered();
+  const list = selectableProfiles(filtered());
   list.forEach((p) => e.target.checked ? state.selected.add(p.id) : state.selected.delete(p.id));
   renderList();
 }

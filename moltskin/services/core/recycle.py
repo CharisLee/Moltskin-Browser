@@ -55,9 +55,17 @@ def _check_background_work(conn: sqlite3.Connection, profile_id: str) -> None:
 
 def remove_profile_record(conn: sqlite3.Connection, profile_id: str, delete_data: bool) -> str | None:
     """Persist cleanup intent with the delete. Never touch files before this transaction commits."""
+    from . import default_browser
+
     row = conn.execute("SELECT name, status, user_data_dir FROM profiles WHERE id=?", (profile_id,)).fetchone()
     if row is None:
         raise _error(404, "PROFILE_NOT_FOUND", "环境不存在")
+    if default_browser.is_protected_personal_profile(profile_id, conn=conn):
+        raise _error(
+            409,
+            "DEFAULT_BROWSER_PROTECTED",
+            "个人浏览器是常驻的本机浏览器，不可移入回收站或删除。",
+        )
     if row["status"] == "running" or conn.execute(
         "SELECT 1 FROM sessions WHERE profile_id=? AND state IN ('starting','running','stopping') LIMIT 1", (profile_id,)
     ).fetchone():
@@ -258,11 +266,19 @@ def _restore_details(conn, pid: str, details: dict) -> None:
 
 
 def archive(profile_id: str) -> dict:
+    from . import default_browser
+
     with reserve_profile(profile_id), db.session() as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT * FROM profiles WHERE id=?", (profile_id,)).fetchone()
         if row is None:
             raise _error(404, "PROFILE_NOT_FOUND", "环境不存在")
+        if default_browser.is_protected_personal_profile(profile_id, conn=conn):
+            raise _error(
+                409,
+                "DEFAULT_BROWSER_PROTECTED",
+                "个人浏览器是常驻的本机浏览器，不可移入回收站或删除。",
+            )
         _check_background_work(conn, profile_id)
         path = _profile_dir(profile_id, row["user_data_dir"])
         sessions = db.rows_to_dicts(conn.execute("SELECT * FROM sessions WHERE profile_id=?", (profile_id,)))

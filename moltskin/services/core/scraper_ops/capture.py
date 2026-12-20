@@ -120,10 +120,14 @@ def capture_live_window_page(payload: dict[str, Any]) -> dict[str, Any]:
     requested_job_id = str(payload.get("job_id") or "").strip()
 
     with db.session() as conn:
+        from .. import default_browser
+
+        def_browser_id = default_browser.get_default_browser_id(conn=conn)
         if not profile_id and raw_url:
             cand_rows = conn.execute(
                 "SELECT * FROM profiles WHERE COALESCE(store_guard_enabled, 0) = 0 ORDER BY created_at ASC"
             ).fetchall()
+            cand_rows = [r for r in cand_rows if not def_browser_id or r["id"] != def_browser_id]
             chosen = next(
                 (r for r in cand_rows if not _is_ai_chat_only_profile(r["name"], r["social_platform"])),
                 cand_rows[0] if cand_rows else None,

@@ -645,7 +645,7 @@ def put_settings(payload: dict[str, Any]):
     allowed = set(config.DEFAULTS)
     for key, value in payload.items():
         if key in allowed:
-            if key in ("quit_on_last_window_close", "direct_ip_probe_enabled"):
+            if key in ("quit_on_last_window_close", "direct_ip_probe_enabled", "auto_open_default_browser"):
                 value = bool(value)
             elif key == "ui_mode":
                 value = "dark" if str(value or "").strip().lower() == "dark" else "light"

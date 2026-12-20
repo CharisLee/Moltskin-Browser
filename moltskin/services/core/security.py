@@ -354,6 +354,9 @@ def required_scope_for_request(method: str, path: str) -> str:
             return "admin"
         return "browser-control"
 
+    if path == "/api/v1/default-browser/launch":
+        return "browser-control"
+
     if path.startswith((
         "/api/v1/profiles",
         "/api/v1/social-ops",

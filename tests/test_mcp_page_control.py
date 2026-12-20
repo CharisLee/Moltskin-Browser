@@ -22,9 +22,10 @@ from moltskin.services.core import cdp, humanize, mcp_server
 def test_mcp_exposes_complete_agent_toolset():
     tools = mcp_server.mcp._tool_manager.list_tools()
     tool_names = {tool.name for tool in tools}
-    assert len(tool_names) == 63
+    assert len(tool_names) == 64
     expected = {
         # Profile lifecycle & state
+        "get_default_browser",
         "list_profiles",
         "get_profile",
         "create_profile",

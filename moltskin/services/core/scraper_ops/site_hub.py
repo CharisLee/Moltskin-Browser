@@ -279,11 +279,16 @@ def get_collect_window() -> dict[str, Any]:
                 start=1,
             )
         }
+    from .. import default_browser
+
+    def_browser_id = default_browser.get_default_browser_id()
     candidates: list[dict[str, Any]] = []
     for r in rows:
         seq = order.get(r["id"], 0)  # same window number as the 管理指纹窗口 list
         if int(r["store_guard_enabled"] or 0) == 1:
             continue  # shop-guarded windows can never be used for collection
+        if def_browser_id and r["id"] == def_browser_id:
+            continue  # personal default main browser is isolated from scraper collect pool
         candidates.append(
             {
                 "id": r["id"],

@@ -238,6 +238,7 @@ async function loadSettings() {
     $("sMax").value = s.max_concurrent;
     $("sHeadless").value = String(s.headless);
     $("sManager").value = String(s.open_manager_on_launch);
+    if ($("sAutoOpenDefaultBrowser")) $("sAutoOpenDefaultBrowser").value = String(Boolean(s.auto_open_default_browser));
     syncBgResidentUi(s.background_resident !== false);
     syncQuitOnCloseUi(s.quit_on_last_window_close !== false);
     $("sProfileLimit").value = s.profile_limit ?? 200;
@@ -858,6 +859,7 @@ $("saveSettings").onclick = async () => {
       max_concurrent: Number($("sMax").value),
       headless: $("sHeadless").value === "true",
       open_manager_on_launch: $("sManager").value === "true",
+      auto_open_default_browser: $("sAutoOpenDefaultBrowser") ? $("sAutoOpenDefaultBrowser").value === "true" : false,
       profile_limit: Number($("sProfileLimit").value),
       daily_open_limit: Number($("sDailyLimit").value),
       proxy_check_url: $("sProxyUrl").value.trim(),
@@ -1041,36 +1043,47 @@ function renderAppPlugins() {
     scraper: "nav-bolt",
     social: "nav-post-cal",
   };
+  const pluginTint = {
+    ai_accounts: "#7c3aed",
+    ai_web: "#2563eb",
+    ecommerce: "#ea580c",
+    scraper: "#0d9488",
+    social: "#db2777",
+  };
   grid.innerHTML = list.map((p) => {
     const firstMode = (p.workspace_modes || [])[0];
     const modeLoaded = firstMode && (window.MOLTSKIN_EXTENSIONS || []).some((e) => e.id === p.id);
-    const capBadges = [
-      p.has_mcp_tools ? `<span class="ext-badge app-plugin-badge-cap" title="启用后自动向 MCP 暴露该工作台工具">MCP</span>` : "",
-      p.agent_tool_count > 0 ? `<span class="ext-badge app-plugin-badge-cap" title="启用后自动向 AI 中控暴露 ${p.agent_tool_count} 个工具">AI 工具</span>` : "",
+    const caps = [
+      p.has_mcp_tools ? `<span class="apc-cap" title="启用后自动向 MCP 暴露该工作台工具">MCP</span>` : "",
+      p.agent_tool_count > 0 ? `<span class="apc-cap" title="启用后自动向 AI 中控暴露 ${p.agent_tool_count} 个工具">AI 工具</span>` : "",
     ].join("");
-    return `<article class="app-plugin-card ${p.enabled ? "" : "disabled"}">
-      <div class="app-plugin-top">
-        <div class="app-plugin-ico">${icon(pluginIconName[p.id] || "layers")}</div>
-        <div class="app-plugin-meta">
-          <div class="app-plugin-name" title="${esc(p.name)}">${esc(p.name)}</div>
-          <div class="app-plugin-badges">
-            <span class="ext-badge">v${esc(p.version || "0.1.0")}</span>
-            <span class="ext-badge">${esc(sourceLabel[p.source] || p.source || "插件")}</span>
-            ${p.author ? `<span class="ext-badge">${esc(p.author)}</span>` : ""}
-            ${capBadges}
-          </div>
+    const meta = [p.author, `v${p.version || "0.1.0"}`, sourceLabel[p.source] || p.source || "插件"].filter(Boolean);
+    let action = "";
+    if (p.enabled && firstMode && modeLoaded) {
+      action = `<button class="apc-open" type="button" data-app-plugin-open="${esc(firstMode.key)}">打开工作台${icon("right")}</button>`;
+    } else if (p.enabled && firstMode) {
+      action = `<span class="apc-hint">刷新面板后可打开</span>`;
+    } else if (!p.enabled) {
+      action = `<span class="apc-hint">未启用</span>`;
+    }
+    return `<article class="app-plugin-card ${p.enabled ? "is-on" : "is-off"}" style="--plg:${pluginTint[p.id] || "var(--accent)"}">
+      <div class="apc-head">
+        <div class="apc-ico" aria-hidden="true">${icon(pluginIconName[p.id] || "layers")}</div>
+        <div class="apc-title">
+          <div class="apc-name" title="${esc(p.name)} · ${esc(p.id)}">${esc(p.name)}</div>
+          <div class="apc-meta">${meta.map((m) => `<span>${esc(m)}</span>`).join("")}</div>
         </div>
         <label class="switch" title="${p.enabled ? "已启用" : "已停用"}">
-          <input type="checkbox" data-app-plugin-toggle="${esc(p.id)}" ${p.enabled ? "checked" : ""}>
+          <input type="checkbox" data-app-plugin-toggle="${esc(p.id)}" ${p.enabled ? "checked" : ""} aria-label="${esc(p.name)}">
           <span></span>
         </label>
       </div>
-      <div class="app-plugin-desc">${esc(p.description || "Moltskin 可插拔工作台插件。")}</div>
-      <div class="app-plugin-foot">
-        <span class="app-plugin-id mono" title="${esc(p.path || p.id)}">${esc(p.id)}</span>
-        <div class="app-plugin-ops">
-          ${p.enabled && firstMode && modeLoaded ? `<button class="btn small primary" type="button" data-app-plugin-open="${esc(firstMode.key)}">打开工作台</button>` : ""}
-          ${p.removable ? `<button class="icon-btn danger" type="button" data-app-plugin-remove="${esc(p.id)}" aria-label="移除本地插件">${icon("trash")}</button>` : ""}
+      <p class="apc-desc">${esc(p.description || "Moltskin 可插拔工作台插件。")}</p>
+      <div class="apc-foot">
+        <div class="apc-caps">${caps}</div>
+        <div class="apc-ops">
+          ${action}
+          ${p.removable ? `<button class="icon-btn danger" type="button" data-app-plugin-remove="${esc(p.id)}" aria-label="移除本地插件" title="移除本地插件">${icon("trash")}</button>` : ""}
         </div>
       </div>
     </article>`;
@@ -1340,16 +1353,49 @@ if ($("extStoreBar")) {
 }
 
 /* ---------------- BitBrowser Local API 兼容模式 ---------------- */
+/* ---------------- 设置分类标签页 ---------------- */
+const SETTINGS_TABS = ["general", "defaults", "network", "kernel", "ai", "team", "data", "usage"];
+function openSettingsSection(target) {
+  let cat = target;
+  if (!SETTINGS_TABS.includes(cat)) {
+    const el = typeof target === "string" ? $(target) : target;
+    cat = el?.closest?.("[data-st-cat]")?.dataset.stCat || "general";
+  }
+  try { localStorage.setItem("moltskin.settings_tab", cat); } catch (_) {}
+  document.querySelectorAll("#settingsJumpBar [data-st-tab]").forEach((btn) => {
+    const on = btn.dataset.stTab === cat;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-selected", String(on));
+    btn.tabIndex = on ? 0 : -1;
+  });
+  document.querySelectorAll("#page-settings .settings-grid > [data-st-cat]").forEach((panel) => {
+    panel.hidden = panel.dataset.stCat !== cat;
+  });
+  const scroller = $("settingsScroll");
+  if (scroller) scroller.scrollTop = 0;
+  // 图表在隐藏状态下宽度为 0，切换后触发一次重排
+  if (cat === "usage") requestAnimationFrame(() => window.dispatchEvent(new Event("resize")));
+  return cat;
+}
+window.openSettingsSection = openSettingsSection;
 if ($("settingsJumpBar")) {
   $("settingsJumpBar").addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-st-jump]");
-    if (!btn) return;
-    const target = $(btn.getAttribute("data-st-jump"));
-    const scroller = $("settingsScroll");
-    if (!target || !scroller) return;
-    const top = Math.max(0, target.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 12);
-    scroller.scrollTo({ top, behavior: "smooth" });
+    const btn = e.target.closest("[data-st-tab]");
+    if (btn) openSettingsSection(btn.dataset.stTab);
   });
+  $("settingsJumpBar").addEventListener("keydown", (e) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    const tabs = [...$("settingsJumpBar").querySelectorAll("[data-st-tab]")];
+    const cur = tabs.findIndex((t) => t.classList.contains("active"));
+    let next = e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : cur + (e.key === "ArrowRight" ? 1 : -1);
+    next = (next + tabs.length) % tabs.length;
+    e.preventDefault();
+    openSettingsSection(tabs[next].dataset.stTab);
+    tabs[next].focus();
+  });
+  let initialTab = "general";
+  try { initialTab = localStorage.getItem("moltskin.settings_tab") || "general"; } catch (_) {}
+  openSettingsSection(SETTINGS_TABS.includes(initialTab) ? initialTab : "general");
 }
 
 function _renderBitbrowserCompat(data) {
@@ -3487,6 +3533,7 @@ async function runUpdateCheck(manual = false) {
       if (ok) {
         if (canInApp) {
           go("settings");
+          openSettingsSection("general");
           setTimeout(() => $("updCard")?.scrollIntoView({ behavior: "smooth", block: "center" }), 120);
           await api("/system/update/install", { method: "POST" });
           const st2 = await api("/system/update/status");

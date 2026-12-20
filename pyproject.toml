@@ -77,7 +77,11 @@ exclude = ["tests*", "docs*", "release*", "dist*", "data*", "platforms*", "chrom
 [tool.setuptools.package-data]
 moltskin = ["agent_skills/*.md"]
 "moltskin._chromium" = ["kernels_catalog.json", "upstream.json"]
-"moltskin.plugins.ai_accounts" = ["web/styles/*.css", "web/js/*.js", "web/partials/*.html"]
+"moltskin.plugins.ai_accounts" = ["web/styles/*.css", "web/js/*.js", "web/partials/*.html", "web/assets/*"]
+"moltskin.plugins.ai_web" = ["web/js/*.js", "web/partials/*.html"]
+"moltskin.plugins.ecommerce" = ["web/js/*.js", "web/partials/*.html"]
+"moltskin.plugins.scraper" = ["web/js/*.js", "web/partials/*.html"]
+"moltskin.plugins.social" = ["web/js/*.js", "web/partials/*.html"]
 
 [tool.ruff]
 target-version = "py311"

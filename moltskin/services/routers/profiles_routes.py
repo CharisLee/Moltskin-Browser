@@ -39,6 +39,7 @@ from ..core.profile_helpers import (
     get_profile_row,
     new_id,
     profile_query,
+    raise_launch_error,
     serialize_profile,
 )
 from ..core.schemas import (
@@ -629,7 +630,14 @@ def randomize_chromium_profile(
     profile_id: str,
     payload: ChromiumPresetRequest = Body(default_factory=ChromiumPresetRequest),
 ):
+    from ..core import default_browser
+
     row = get_profile_row(profile_id)
+    if default_browser.is_protected_personal_profile(profile_id):
+        raise HTTPException(
+            422,
+            detail={"code": "PERSONAL_BROWSER_NATIVE", "message": "个人浏览器使用本机真实环境，不支持生成指纹画像"},
+        )
     px_country = ""
     px_timezone = ""
     px_exit_ip = ""
@@ -965,5 +973,47 @@ def batch_profiles(payload: BatchRequest, request: Request):
             "failed_ids": [r["id"] for r in failed_items],
         }
     }
+
+
+@router.get("/api/v1/default-browser")
+def api_get_default_browser():
+    from ..core import default_browser
+
+    return {"data": default_browser.get_default_browser_state(create_if_missing=True)}
+
+
+@router.put("/api/v1/default-browser")
+def api_set_default_browser(payload: dict[str, Any]):
+    from ..core import default_browser
+
+    if payload.get("create_default"):
+        prof = default_browser.ensure_default_browser(create_if_missing=True)
+        return {"data": default_browser.get_default_browser_state(create_if_missing=True) if prof else {}}
+    pid = str(payload.get("profile_id") or "").strip()
+    try:
+        default_browser.set_default_browser(pid)
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "PROFILE_NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_DEFAULT_BROWSER", "message": str(exc)}) from exc
+    return {"data": default_browser.get_default_browser_state(create_if_missing=False)}
+
+
+@router.post("/api/v1/default-browser/launch")
+def api_launch_default_browser(payload: dict[str, Any] | None = None):
+    from ..core import default_browser
+
+    body = payload or {}
+    try:
+        res = default_browser.launch_default_browser(
+            url=str(body.get("url") or ""),
+            focus=bool(body.get("focus", True)),
+            actor=str(body.get("actor") or "default-browser"),
+        )
+    except launcher.LaunchError as exc:
+        raise_launch_error(exc)
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_INPUT", "message": str(exc)}) from exc
+    return {"data": res}
 
 

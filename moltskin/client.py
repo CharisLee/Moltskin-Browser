@@ -308,6 +308,27 @@ class MoltskinClient:
     def duplicate_profile(self, profile_id: str) -> dict[str, Any]:
         return self._request("POST", f"/profiles/{profile_id}/duplicate")
 
+    def get_default_browser(self) -> dict[str, Any]:
+        """Return the designated Default Main Browser state (auto-creating it if absent)."""
+        return self._request("GET", "/default-browser")
+
+    def set_default_browser(self, profile_id: str) -> dict[str, Any]:
+        """Designate an existing non-store-guarded profile as the Default Main Browser."""
+        return self._request("PUT", "/default-browser", json={"profile_id": profile_id})
+
+    def launch_default_browser(
+        self,
+        *,
+        url: str = "",
+        focus: bool = True,
+        actor: str = "cli",
+    ) -> dict[str, Any]:
+        """Launch or focus the Default Main Browser (optionally opening a URL)."""
+        body: dict[str, Any] = {"focus": bool(focus), "actor": actor}
+        if url:
+            body["url"] = url
+        return self._request("POST", "/default-browser/launch", json=body)
+
     def reset_fingerprint(self, profile_id: str, os_family: str = "auto") -> dict[str, Any]:
         """New coherent Chromium fingerprint preset, cookies kept. The profile must be stopped."""
         return self._request(
@@ -1144,11 +1165,65 @@ class MoltskinClient:
 
     # Social media 2FA, autofill, Synchronizer, Bookmarks & Cookie Robot -------
 
-    def get_totp(self, profile_id: str) -> dict[str, Any]:
-        return self._request("GET", f"/profiles/{profile_id}/totp")
+    def get_totp(self, profile_id: str, *, platform: str = "") -> dict[str, Any]:
+        params = {"platform": platform} if platform else None
+        return self._request("GET", f"/profiles/{profile_id}/totp", params=params)
 
-    def autofill(self, profile_id: str, *, submit: bool = False, target_id: str = "") -> dict[str, Any]:
-        return self._request("POST", f"/profiles/{profile_id}/autofill", json={"submit": submit, "target_id": target_id})
+    def autofill(
+        self,
+        profile_id: str,
+        *,
+        submit: bool = False,
+        target_id: str = "",
+        platform: str = "",
+        speed: float = 1.15,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"submit": submit, "target_id": target_id}
+        if platform:
+            payload["platform"] = platform
+        if speed != 1.15:
+            payload["speed"] = speed
+        return self._request("POST", f"/profiles/{profile_id}/autofill", json=payload)
+
+    def autofill_email_otp(
+        self,
+        profile_id: str,
+        *,
+        target_id: str = "",
+        submit: bool = False,
+        timeout_sec: float = 12.0,
+        fill: bool = True,
+        max_age_sec: float | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "target_id": target_id,
+            "submit": submit,
+            "timeout_sec": timeout_sec,
+            "fill": fill,
+        }
+        if max_age_sec is not None:
+            payload["max_age_sec"] = max_age_sec
+        return self._request("POST", f"/profiles/{profile_id}/autofill-email-otp", json=payload)
+
+    def autofill_sms_otp(
+        self,
+        profile_id: str,
+        *,
+        target_id: str = "",
+        submit: bool = False,
+        timeout_sec: float = 10.0,
+        fill: bool = True,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            f"/profiles/{profile_id}/autofill-sms-otp",
+            json={
+                "target_id": target_id,
+                "submit": submit,
+                "timeout_sec": timeout_sec,
+                "fill": fill,
+            },
+        )
 
     def paste_human(
         self,
@@ -1205,7 +1280,9 @@ class MoltskinClient:
         texts_per_window: list[str] | None = None,
         selector: str = "",
         delta_y: float = 500.0,
+        clear: bool = False,
         submit: bool = False,
+        speed: float = 1.3,
     ) -> dict[str, Any]:
         return self._request(
             "POST",
@@ -1218,7 +1295,9 @@ class MoltskinClient:
                 "texts_per_window": texts_per_window or [],
                 "selector": selector,
                 "delta_y": delta_y,
+                "clear": clear,
                 "submit": submit,
+                "speed": speed,
             },
         )
 
@@ -1229,11 +1308,38 @@ class MoltskinClient:
         preset: str = "social_global",
         urls: list[str] | None = None,
         dwell_seconds: float = 2.0,
+        scroll_rounds: int = 2,
     ) -> dict[str, Any]:
         return self._request(
             "POST",
             f"/profiles/{profile_id}/warmup",
-            json={"preset": preset, "urls": urls or [], "dwell_seconds": dwell_seconds},
+            json={
+                "preset": preset,
+                "urls": urls or [],
+                "dwell_seconds": dwell_seconds,
+                "scroll_rounds": scroll_rounds,
+            },
+        )
+
+    def warmup_batch(
+        self,
+        profile_ids: list[str],
+        *,
+        preset: str = "social_global",
+        urls: list[str] | None = None,
+        dwell_seconds: float = 2.0,
+        scroll_rounds: int = 2,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/warmup/batch",
+            json={
+                "ids": profile_ids,
+                "preset": preset,
+                "urls": urls or [],
+                "dwell_seconds": dwell_seconds,
+                "scroll_rounds": scroll_rounds,
+            },
         )
 
     def list_bookmarks(self, group_id: str = "") -> list[dict[str, Any]]:
@@ -1260,16 +1366,19 @@ class MoltskinClient:
         )
 
     def stage_social_media(self, file_path: str) -> dict[str, Any]:
-        p = Path(file_path).expanduser().resolve()
-        if "127.0.0.1" in self.base_url or "localhost" in self.base_url:
+        raw = str(file_path or "").strip()
+        p = Path(raw).expanduser().resolve()
+        if ("127.0.0.1" in self.base_url or "localhost" in self.base_url) and p.is_file():
             return self._request("POST", "/social-ops/media", json={"file_path": str(p)})
-        return self._request(
-            "POST",
-            "/social-ops/media",
-            params={"filename": p.name},
-            content=p.read_bytes(),
-            headers={"Content-Type": "application/octet-stream"},
-        )
+        if p.is_file():
+            return self._request(
+                "POST",
+                "/social-ops/media",
+                params={"filename": p.name},
+                content=p.read_bytes(),
+                headers={"Content-Type": "application/octet-stream"},
+            )
+        return self._request("POST", "/social-ops/media", json={"file_path": raw})
 
     def schedule_social_post(
         self,
@@ -1281,15 +1390,20 @@ class MoltskinClient:
         profile_id: str | None = None,
         platform: str = "TikTok",
         scheduled_at: str = "",
+        target_url: str = "",
         jitter_minutes: int = 12,
+        slice_duration_min: int = 10,
         swap_out_after: bool = True,
+        publish_mode: str = "auto",
+        run_now: bool = False,
     ) -> dict[str, Any]:
         urls = list(media_urls or [])
         for fp in media_paths or []:
-            staged = self.stage_social_media(fp)
-            if staged["url"] not in urls:
-                urls.append(staged["url"])
-        return self._request(
+            if str(fp or "").strip():
+                staged = self.stage_social_media(str(fp).strip())
+                if staged["url"] not in urls:
+                    urls.append(staged["url"])
+        created = self._request(
             "POST",
             "/social-ops/calendar",
             json={
@@ -1298,13 +1412,133 @@ class MoltskinClient:
                 "title": title,
                 "content_body": content_body,
                 "media_urls": urls,
-                "profile_id": profile_id,
+                "profile_id": profile_id or None,
                 "platform": platform,
                 "scheduled_at": scheduled_at,
+                "target_url": target_url,
                 "jitter_minutes": jitter_minutes,
+                "slice_duration_min": slice_duration_min,
                 "swap_out_after": swap_out_after,
+                "publish_mode": publish_mode,
             },
         )
+        if run_now:
+            exec_res = self.run_social_calendar_task(str(created["id"]))
+            return {"task": created, "execution": exec_res}
+        return created
+
+    def fanout_social_post(
+        self,
+        title: str,
+        profile_ids: list[str],
+        *,
+        content_body: str = "",
+        media_paths: list[str] | None = None,
+        media_urls: list[str] | None = None,
+        platform: str = "",
+        scheduled_at: str = "",
+        target_url: str = "",
+        stagger_minutes: int = 15,
+        jitter_minutes: int = 12,
+        auto_match_platform: bool = True,
+        slice_duration_min: int = 10,
+        swap_out_after: bool = True,
+        publish_mode: str = "auto",
+    ) -> dict[str, Any]:
+        urls = list(media_urls or [])
+        for fp in media_paths or []:
+            if str(fp or "").strip():
+                staged = self.stage_social_media(str(fp).strip())
+                if staged["url"] not in urls:
+                    urls.append(staged["url"])
+        return self._request(
+            "POST",
+            "/social-ops/calendar/fanout",
+            json={
+                "domain": "social",
+                "task_type": "post",
+                "title": title,
+                "content_body": content_body,
+                "media_urls": urls,
+                "profile_ids": profile_ids,
+                "platform": platform,
+                "scheduled_at": scheduled_at,
+                "target_url": target_url,
+                "stagger_minutes": stagger_minutes,
+                "jitter_minutes": jitter_minutes,
+                "auto_match_platform": auto_match_platform,
+                "slice_duration_min": slice_duration_min,
+                "swap_out_after": swap_out_after,
+                "publish_mode": publish_mode,
+            },
+        )
+
+    def batch_schedule_social_posts(
+        self,
+        items: list[dict[str, Any]],
+        *,
+        profile_id: str | None = None,
+        platform: str = "TikTok",
+        start_at: str = "",
+        interval_minutes: int = 720,
+        jitter_minutes: int = 12,
+        swap_out_after: bool = True,
+        publish_mode: str = "auto",
+    ) -> dict[str, Any]:
+        normalized_items: list[dict[str, Any]] = []
+        for raw in items:
+            entry = dict(raw)
+            urls = list(entry.get("media_urls") or [])
+            for fp in entry.pop("media_paths", None) or []:
+                if str(fp or "").strip():
+                    staged = self.stage_social_media(str(fp).strip())
+                    if staged["url"] not in urls:
+                        urls.append(staged["url"])
+            entry["media_urls"] = urls
+            normalized_items.append(entry)
+        return self._request(
+            "POST",
+            "/social-ops/calendar/batch",
+            json={
+                "items": normalized_items,
+                "profile_id": profile_id or None,
+                "platform": platform,
+                "start_at": start_at,
+                "interval_minutes": interval_minutes,
+                "jitter_minutes": jitter_minutes,
+                "swap_out_after": swap_out_after,
+                "publish_mode": publish_mode,
+            },
+        )
+
+    def list_social_calendar(
+        self,
+        *,
+        month: str = "",
+        profile_id: str = "",
+        status: str = "all",
+    ) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {"domain": "social", "status": status}
+        if month:
+            params["month"] = month
+        if profile_id:
+            params["profile_id"] = profile_id
+        return self._request("GET", "/social-ops/calendar", params=params)
+
+    def run_social_calendar_task(self, task_id: str) -> dict[str, Any]:
+        return self._request("POST", f"/social-ops/calendar/{task_id}/run", json={})
+
+    def delete_social_calendar_task(self, task_id: str) -> dict[str, Any]:
+        return self._request("DELETE", f"/social-ops/calendar/{task_id}")
+
+    def emergency_pause_social_calendar(self, *, profile_id: str | None = None) -> dict[str, Any]:
+        payload: dict[str, Any] = {"domain": "social"}
+        if profile_id:
+            payload["profile_id"] = profile_id
+        return self._request("POST", "/social-ops/calendar/emergency-pause", json=payload)
+
+    def resume_paused_social_calendar(self) -> dict[str, Any]:
+        return self._request("POST", "/social-ops/calendar/resume-paused", json={"domain": "social"})
 
     # MCP-matching method aliases for ergonomic parity ------------------------
     upload_file_to_page = upload_files

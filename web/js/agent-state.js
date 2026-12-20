@@ -398,6 +398,7 @@ function renderAgentNoticeEl(ev) {
     btn.textContent = "切换视觉模型";
     btn.onclick = () => {
       go("settings");
+      window.openSettingsSection?.("ai");
       setTimeout(() => {
         const provEl = $("sAgentProvider");
         if (provEl) {

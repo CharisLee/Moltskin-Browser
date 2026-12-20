@@ -173,6 +173,20 @@ async def lifespan(app: FastAPI):
     scheduler.start(stop_event)
     memory_governor.start()
     if not os.environ.get("PYTEST_CURRENT_TEST"):
+        from . import default_browser
+
+        default_browser.seed_default_browser_on_startup()
+        if db.get_setting(default_browser.SETTING_AUTO_OPEN, False) and not config.FORCE_HEADLESS:
+            def _auto_open_default() -> None:
+                import time as _t
+
+                _t.sleep(1.5)
+                try:
+                    default_browser.launch_default_browser(focus=True, actor="startup-auto-open")
+                except Exception:  # noqa: BLE001
+                    pass
+
+            Thread(target=_auto_open_default, daemon=True).start()
         bitbrowser_compat.bridge.sync_from_db()
         if db.get_setting("direct_ip_probe_enabled", True):
             proxy_checker.warm_direct_ip_async()

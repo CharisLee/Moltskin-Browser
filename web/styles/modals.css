@@ -467,17 +467,31 @@
 /* settings */
 .settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .settings-grid .panel-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
-.st-jump-bar {
-  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-  margin-bottom: 12px;
+/* 设置：分类标签页 + 单列内容 */
+#page-settings .settings-grid { grid-template-columns: minmax(0, 1fr); max-width: 940px; gap: 14px; }
+#page-settings .settings-grid > .panel[hidden] { display: none !important; }
+#page-settings .settings-grid > #updatePanelCard { order: 9; }
+#page-settings .settings-grid > #aiModelPanelCard { order: -1; }
+.st-tabs {
+  position: sticky; top: 0; z-index: 5; max-width: 940px;
+  display: flex; align-items: stretch; gap: 2px; margin: 0 0 16px; padding: 0 2px;
+  background: var(--bg); border-bottom: 1px solid var(--border);
+  overflow-x: auto; scrollbar-width: none;
 }
-.st-jump-pill {
-  height: 28px; padding: 0 11px; border-radius: 999px;
-  border: 1px solid var(--border); background: var(--panel); color: var(--text);
-  font-size: 12px; font-weight: 500; cursor: pointer;
-  transition: border-color .15s, background .15s, color .15s;
+.st-tabs::-webkit-scrollbar { display: none; }
+.st-tab {
+  position: relative; flex: none; height: 38px; padding: 0 12px; border: 0; background: none; cursor: pointer;
+  font: inherit; font-size: 13px; font-weight: 500; color: var(--muted); white-space: nowrap;
+  transition: color .15s ease;
 }
-.st-jump-pill:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.st-tab:hover { color: var(--text); }
+.st-tab.active { color: var(--text); font-weight: 600; }
+.st-tab::after {
+  content: ""; position: absolute; left: 10px; right: 10px; bottom: -1px; height: 2px; border-radius: 2px 2px 0 0;
+  background: var(--accent); transform: scaleX(0); transition: transform .18s ease;
+}
+.st-tab.active::after { transform: scaleX(1); }
+.st-tab:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: -4px; border-radius: 6px; }
 
 /* extensions — studio repository, store bar & dropzone */
 .ext-store-bar {

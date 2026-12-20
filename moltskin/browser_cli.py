@@ -23,6 +23,7 @@ import sys
 import tempfile
 import time
 from typing import Any
+import unicodedata
 from urllib.parse import urlparse
 
 from moltskin.client import MoltskinClient, MoltskinError, detect_caller_agent
@@ -59,7 +60,10 @@ class BrowserCLIError(RuntimeError):
 
 API_SCHEMA: dict[str, dict[str, str]] = {
     "profiles": {
-        "list_profiles()": "List isolated Moltskin panel profiles (id, name, running, proxy_id, kernel_version).",
+        "use_default_browser(focus=False)": (
+            "Select and launch the personal Default Main Browser ('个人浏览器'). Called automatically when --profile is omitted."
+        ),
+        "list_profiles()": "List isolated Moltskin panel profiles (id, name, running, is_default_browser, proxy_id, kernel_version).",
         "create_profile(name, os_family='auto', kernel='', proxy='', proxy_id=None, group_id=None, tags=None, remark='', startup_urls=None, launch=True)": (
             "Explicitly create a new fingerprint profile in the control panel (and optionally launch & select it)."
         ),
@@ -122,9 +126,25 @@ API_SCHEMA: dict[str, dict[str, str]] = {
             "Notify user to handle 2FA/login/CAPTCHA in the visible window and auto-resume once condition is met."
         ),
     },
+    "social": {
+        "get_totp(platform='')": "Generate the current 6-digit RFC 6238 2FA TOTP code for the active profile.",
+        "autofill(submit=False, platform='', speed=1.15)": "Detect visible login/2FA inputs on the active page and human-type saved credentials.",
+        "autofill_email_otp(submit=False, timeout_sec=12.0)": "Fetch and fill the latest email verification code bound to the active profile.",
+        "autofill_sms_otp(submit=False, timeout_sec=10.0)": "Fetch and fill the latest SMS verification code bound to the active profile.",
+        "paste_human(text, target=None, clear=False, submit=False, speed=1.2)": "Type text character-by-character with biometric cadence (no Ctrl+V paste event).",
+        "warmup(preset='social_global', urls=None, dwell_seconds=2.0, scroll_rounds=2)": "Run Cookie Robot warm-up ('social_global', 'ecommerce_us', 'tech_creator', or custom urls).",
+        "broadcast(action='navigate', profiles=None, url='', text='', texts_per_window=None, selector='', delta_y=500.0, clear=False, submit=False, speed=1.3)": "Synchronize an action ('navigate', 'paste_same', 'paste_unique', 'scroll') across multiple open windows.",
+        "arrange_windows(layout='grid', profiles=None, columns=0)": "Tile or cascade open browser windows ('grid', 'horizontal', or 'cascade').",
+        "stage_social_media(file_path)": "Ingest a local video/image into Moltskin's media vault and return its /api/v1/social-ops/media/... URL.",
+        "schedule_social_post(title, content_body='', media_paths=None, media_urls=None, profile='', platform='TikTok', scheduled_at='', target_url='', jitter_minutes=12, slice_duration_min=10, swap_out_after=True, publish_mode='auto', run_now=False)": "Push a video/image post into the Social Calendar (optional run_now=True to execute immediately).",
+        "fanout_social_post(title, profiles, content_body='', media_paths=None, media_urls=None, platform='', scheduled_at='', target_url='', stagger_minutes=15, jitter_minutes=12, auto_match_platform=True, slice_duration_min=10, swap_out_after=True, publish_mode='auto')": "Fan out one post across multiple windows with automatic staggered scheduling.",
+        "batch_schedule_social_posts(items, profile='', platform='TikTok', start_at='', interval_minutes=720, jitter_minutes=12, swap_out_after=True, publish_mode='auto')": "Batch-schedule multiple posts with staggered intervals (auto-stages media_paths).",
+        "list_social_calendar(month='', profile='', status='all')": "List scheduled or completed Social Calendar tasks.",
+        "run_social_calendar_task(task_id)": "Immediately execute a scheduled Social Calendar task inside a managed time-slice.",
+    },
     "util": {
         "log(*args)": "Print structured message to stdout.",
-        "help(topic='')": "Print API reference (topics: profiles, tabs, inspect, interact, util).",
+        "help(topic='')": "Print API reference (topics: profiles, tabs, inspect, interact, social, util).",
         "sleep(seconds)": "Pause briefly between steps.",
         "set_input_mode(mode)": "Set input mode: 'auto' (social/high-risk biometric, normal fast), 'fast', or 'human'.",
         "set_pace(enabled)": "Override randomized inter-action human pacing on/off.",
@@ -149,6 +169,119 @@ def format_api_help(topic: str = "") -> str:
         "loc=role:button:Submit, loc=href:..., or raw CSS selector."
     )
     return "\n".join(lines)
+
+
+def _find_profile_by_ref(client: MoltskinClient, needle: str) -> dict[str, Any] | None:
+    """Paginated lookup of a profile by exact ID, exact name, or case-insensitive name."""
+    clean = (needle or "").strip()
+    if not clean:
+        return None
+    page = 1
+    page_size = 200
+    folded = clean.lower()
+    fallback = None
+    last_id = None
+    while True:
+        profiles = client.list_profiles(identity_only=True, page=page, page_size=page_size)
+        for profile in profiles:
+            if profile.get("id") == clean or profile.get("name") == clean:
+                return profile
+            if fallback is None and str(profile.get("name") or "").lower() == folded:
+                fallback = profile
+        if len(profiles) < page_size:
+            return fallback
+        if profiles[-1]["id"] == last_id:
+            raise BrowserCLIError("PROFILE_LIST_CHANGED", "Unable to finish paging profiles.", transient=True)
+        last_id = profiles[-1]["id"]
+        page += 1
+
+
+def _resolve_profile_id(client: MoltskinClient, name_or_id: str) -> str:
+    clean = (name_or_id or "").strip()
+    if not clean:
+        raise BrowserCLIError("INVALID_PROFILE", "Profile name or ID must not be empty.", transient=False)
+    matched = _find_profile_by_ref(client, clean)
+    if matched is None:
+        raise BrowserCLIError("PROFILE_NOT_FOUND", f"Profile '{clean}' not found.", transient=False)
+    return str(matched["id"])
+
+
+def _split_csv_args(raw_values: list[str] | None) -> list[str]:
+    items: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_values or []:
+        for part in str(raw or "").split(","):
+            val = part.strip()
+            if val and val not in seen:
+                seen.add(val)
+                items.append(val)
+    return items
+
+
+def _resolve_profile_ids(client: MoltskinClient, refs: list[str] | None) -> list[str]:
+    resolved: list[str] = []
+    seen: set[str] = set()
+    for ref in _split_csv_args(refs):
+        pid = _resolve_profile_id(client, ref)
+        if pid not in seen:
+            seen.add(pid)
+            resolved.append(pid)
+    return resolved
+
+
+def _call_social_calendar(fn: Callable[[], Any]) -> Any:
+    try:
+        return fn()
+    except MoltskinError as exc:
+        if exc.status == 404 and (exc.code in ("HTTP_404", "PLUGIN_DISABLED") or exc.message == "Not Found"):
+            raise BrowserCLIError(
+                "SOCIAL_PLUGIN_DISABLED",
+                "Social Operations workbench plugin ('social') is not enabled. "
+                "Enable '社媒运营工作台' in Extensions Center (or POST /api/v1/plugins/social/enable).",
+                transient=False,
+            ) from exc
+        raise
+
+
+def _read_text_arg(inline: str | None, file_path: str | None, *, allow_stdin: bool = False) -> str:
+    if inline is not None:
+        return inline
+    if file_path:
+        return Path(file_path).expanduser().read_text(encoding="utf-8")
+    if allow_stdin and not sys.stdin.isatty():
+        return sys.stdin.read()
+    return ""
+
+
+def _display_width(text: str) -> int:
+    return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in text)
+
+
+def _pad_cell(text: str, width: int) -> str:
+    return text + " " * max(0, width - _display_width(text))
+
+
+def _format_social_calendar_table(tasks: list[dict[str, Any]]) -> str:
+    if not tasks:
+        return "(no scheduled social tasks)"
+    headers = ("ID", "STATUS", "PLATFORM", "SCHEDULED", "PROFILE", "TITLE")
+    rows = [
+        (
+            str(t.get("id") or ""),
+            str(t.get("status") or ""),
+            str(t.get("platform") or ""),
+            str(t.get("scheduled_at") or "")[:16],
+            str(t.get("profile_name") or t.get("profile_id") or "")[:20],
+            str(t.get("title") or "")[:40],
+        )
+        for t in tasks
+    ]
+    widths = [max(_display_width(h), *(_display_width(r[i]) for r in rows)) for i, h in enumerate(headers)]
+    sep = "  ".join("-" * w for w in widths)
+    out = ["  ".join(_pad_cell(h, widths[i]) for i, h in enumerate(headers)), sep]
+    for r in rows:
+        out.append("  ".join(_pad_cell(r[i], widths[i]) for i in range(len(headers))))
+    return "\n".join(out)
 
 
 def _is_transient_error(exc: Exception) -> bool:
@@ -529,13 +662,35 @@ class MoltskinBrowserSession:
         return self.input_mode
 
     def _require_profile(self) -> str:
+        if not self.active_profile_id and hasattr(self.client, "launch_default_browser"):
+            self.use_default_browser(focus=False)
         if not self.active_profile_id:
             raise BrowserCLIError(
                 "NO_ACTIVE_PROFILE",
-                "No active profile selected. Call use_profile('name-or-id') or pass --profile.",
+                "No active profile selected. Call use_profile('name-or-id'), use_default_browser(), or pass --profile.",
                 transient=False,
             )
         return self.active_profile_id
+
+    def use_default_browser(self, *, focus: bool = False) -> dict[str, Any]:
+        """Attach to (and launch if stopped) the personal Default Main Browser."""
+        res = self.client.launch_default_browser(focus=focus, actor="cli")
+        prof = res.get("profile") if isinstance(res, dict) else None
+        pid = str((prof or {}).get("id") or res.get("profile_id") or "")
+        if not pid:
+            raise BrowserCLIError("DEFAULT_BROWSER_UNAVAILABLE", "Unable to resolve Default Main Browser.", transient=True)
+        self.active_profile_id = pid
+        self.active_target_id = ""
+        self.active_url = ""
+        self._refs.clear()
+        if self._ref_store is not None:
+            self._restore_persisted_state()
+        return {
+            "id": pid,
+            "name": (prof or {}).get("name", "个人浏览器"),
+            "running": True,
+            "is_default_browser": True,
+        }
 
     # ---- Profiles -----------------------------------------------------------
 
@@ -548,6 +703,7 @@ class MoltskinBrowserSession:
                     "id": p.get("id", ""),
                     "name": p.get("name", ""),
                     "running": bool(p.get("running", False)),
+                    "is_default_browser": bool(p.get("is_default_browser", False)),
                     "proxy_id": p.get("proxy_id") or "",
                     "kernel_version": (p.get("fingerprint") or {}).get("chromium_kernel_version", "")
                     if isinstance(p.get("fingerprint"), dict)
@@ -635,26 +791,7 @@ class MoltskinBrowserSession:
                 raise
 
     def _find_profile(self, needle: str) -> dict[str, Any] | None:
-        # A profile limit of zero permits more than one page. Never create a
-        # duplicate just because the requested window is outside the first 200.
-        page = 1
-        page_size = 200
-        folded = needle.lower()
-        fallback = None
-        last_id = None
-        while True:
-            profiles = self.client.list_profiles(identity_only=True, page=page, page_size=page_size)
-            for profile in profiles:
-                if profile.get("id") == needle or profile.get("name") == needle:
-                    return profile
-                if fallback is None and str(profile.get("name") or "").lower() == folded:
-                    fallback = profile
-            if len(profiles) < page_size:
-                return fallback
-            if profiles[-1]["id"] == last_id:
-                raise BrowserCLIError("PROFILE_LIST_CHANGED", "Unable to finish paging profiles.", transient=True)
-            last_id = profiles[-1]["id"]
-            page += 1
+        return _find_profile_by_ref(self.client, needle)
 
     def use_profile(
         self,
@@ -1432,6 +1569,227 @@ class MoltskinBrowserSession:
         from moltskin import site_cli
         return site_cli.run_site_action(self, platform, action, query=query, profile=profile, limit=limit)
 
+    # ---- Social media operations, autofill, warmup & multi-window sync ------
+
+    def get_totp(self, *, platform: str = "") -> dict[str, Any]:
+        pid = self._require_profile()
+        return self.client.get_totp(pid, platform=platform)
+
+    def autofill(self, *, submit: bool = False, platform: str = "", speed: float = 1.15) -> dict[str, Any]:
+        pid = self._require_profile()
+        return self.client.autofill(pid, submit=submit, target_id=self.active_target_id, platform=platform, speed=speed)
+
+    def autofill_email_otp(self, *, submit: bool = False, timeout_sec: float = 12.0) -> dict[str, Any]:
+        pid = self._require_profile()
+        return self.client.autofill_email_otp(pid, target_id=self.active_target_id, submit=submit, timeout_sec=timeout_sec)
+
+    def autofill_sms_otp(self, *, submit: bool = False, timeout_sec: float = 10.0) -> dict[str, Any]:
+        pid = self._require_profile()
+        return self.client.autofill_sms_otp(pid, target_id=self.active_target_id, submit=submit, timeout_sec=timeout_sec)
+
+    def paste_human(
+        self,
+        text: str,
+        *,
+        target: str | None = None,
+        clear: bool = False,
+        submit: bool = False,
+        speed: float = 1.2,
+    ) -> dict[str, Any]:
+        pid = self._require_profile()
+        sel = self.resolve_target(target) if target else ""
+        return self.client.paste_human(
+            pid,
+            text,
+            selector=sel,
+            clear=clear,
+            submit=submit,
+            target_id=self.active_target_id,
+            speed=speed,
+        )
+
+    def warmup(
+        self,
+        *,
+        preset: str = "social_global",
+        urls: list[str] | None = None,
+        dwell_seconds: float = 2.0,
+        scroll_rounds: int = 2,
+    ) -> dict[str, Any]:
+        pid = self._require_profile()
+        return self.client.warmup_profile(
+            pid,
+            preset=preset,
+            urls=urls,
+            dwell_seconds=dwell_seconds,
+            scroll_rounds=scroll_rounds,
+        )
+
+    def broadcast(
+        self,
+        action: str = "navigate",
+        *,
+        profiles: list[str] | None = None,
+        url: str = "",
+        text: str = "",
+        texts_per_window: list[str] | None = None,
+        selector: str = "",
+        delta_y: float = 500.0,
+        clear: bool = False,
+        submit: bool = False,
+        speed: float = 1.3,
+    ) -> dict[str, Any]:
+        pids = _resolve_profile_ids(self.client, profiles) if profiles else None
+        return self.client.broadcast_windows(
+            action,
+            profile_ids=pids,
+            url=url,
+            text=text,
+            texts_per_window=texts_per_window,
+            selector=selector,
+            delta_y=delta_y,
+            clear=clear,
+            submit=submit,
+            speed=speed,
+        )
+
+    def arrange_windows(
+        self,
+        *,
+        layout: str = "grid",
+        profiles: list[str] | None = None,
+        screen_width: int = 1728,
+        screen_height: int = 1040,
+        columns: int = 0,
+    ) -> dict[str, Any]:
+        pids = _resolve_profile_ids(self.client, profiles) if profiles else None
+        return self.client.arrange_windows(
+            layout=layout,
+            profile_ids=pids,
+            screen_width=screen_width,
+            screen_height=screen_height,
+            columns=columns,
+        )
+
+    def stage_social_media(self, file_path: str) -> dict[str, Any]:
+        return self.client.stage_social_media(file_path)
+
+    def schedule_social_post(
+        self,
+        title: str,
+        *,
+        content_body: str = "",
+        media_paths: list[str] | None = None,
+        media_urls: list[str] | None = None,
+        profile: str = "",
+        platform: str = "TikTok",
+        scheduled_at: str = "",
+        target_url: str = "",
+        jitter_minutes: int = 12,
+        slice_duration_min: int = 10,
+        swap_out_after: bool = True,
+        publish_mode: str = "auto",
+        run_now: bool = False,
+    ) -> dict[str, Any]:
+        pid = _resolve_profile_id(self.client, profile) if profile else (self.active_profile_id or None)
+        return _call_social_calendar(
+            lambda: self.client.schedule_social_post(
+                title,
+                content_body=content_body,
+                media_paths=media_paths,
+                media_urls=media_urls,
+                profile_id=pid,
+                platform=platform,
+                scheduled_at=scheduled_at,
+                target_url=target_url,
+                jitter_minutes=jitter_minutes,
+                slice_duration_min=slice_duration_min,
+                swap_out_after=swap_out_after,
+                publish_mode=publish_mode,
+                run_now=run_now,
+            )
+        )
+
+    def fanout_social_post(
+        self,
+        title: str,
+        profiles: list[str],
+        *,
+        content_body: str = "",
+        media_paths: list[str] | None = None,
+        media_urls: list[str] | None = None,
+        platform: str = "",
+        scheduled_at: str = "",
+        target_url: str = "",
+        stagger_minutes: int = 15,
+        jitter_minutes: int = 12,
+        auto_match_platform: bool = True,
+        slice_duration_min: int = 10,
+        swap_out_after: bool = True,
+        publish_mode: str = "auto",
+    ) -> dict[str, Any]:
+        pids = _resolve_profile_ids(self.client, profiles)
+        if not pids:
+            raise BrowserCLIError("INVALID_PROFILES", "fanout_social_post requires at least one profile.", transient=False)
+        return _call_social_calendar(
+            lambda: self.client.fanout_social_post(
+                title,
+                pids,
+                content_body=content_body,
+                media_paths=media_paths,
+                media_urls=media_urls,
+                platform=platform,
+                scheduled_at=scheduled_at,
+                target_url=target_url,
+                stagger_minutes=stagger_minutes,
+                jitter_minutes=jitter_minutes,
+                auto_match_platform=auto_match_platform,
+                slice_duration_min=slice_duration_min,
+                swap_out_after=swap_out_after,
+                publish_mode=publish_mode,
+            )
+        )
+
+    def batch_schedule_social_posts(
+        self,
+        items: list[dict[str, Any]],
+        *,
+        profile: str = "",
+        platform: str = "TikTok",
+        start_at: str = "",
+        interval_minutes: int = 720,
+        jitter_minutes: int = 12,
+        swap_out_after: bool = True,
+        publish_mode: str = "auto",
+    ) -> dict[str, Any]:
+        default_pid = _resolve_profile_id(self.client, profile) if profile else (self.active_profile_id or None)
+        resolved_items: list[dict[str, Any]] = []
+        for raw in items:
+            entry = dict(raw)
+            prof_ref = str(entry.pop("profile", "") or "").strip()
+            if prof_ref and not entry.get("profile_id"):
+                entry["profile_id"] = _resolve_profile_id(self.client, prof_ref)
+            resolved_items.append(entry)
+        return _call_social_calendar(
+            lambda: self.client.batch_schedule_social_posts(
+                resolved_items,
+                profile_id=default_pid,
+                platform=platform,
+                start_at=start_at,
+                interval_minutes=interval_minutes,
+                jitter_minutes=jitter_minutes,
+                swap_out_after=swap_out_after,
+                publish_mode=publish_mode,
+            )
+        )
+
+    def list_social_calendar(self, *, month: str = "", profile: str = "", status: str = "all") -> list[dict[str, Any]]:
+        pid = _resolve_profile_id(self.client, profile) if profile else ""
+        return _call_social_calendar(lambda: self.client.list_social_calendar(month=month, profile_id=pid, status=status))
+
+    def run_social_calendar_task(self, task_id: str) -> dict[str, Any]:
+        return _call_social_calendar(lambda: self.client.run_social_calendar_task(task_id))
+
     def api_help(self, topic: str = "") -> str:
         text = format_api_help(topic)
         self.log(text)
@@ -1442,6 +1800,7 @@ class MoltskinBrowserSession:
             "session": self,
             "client": self.client,
             "list_profiles": self.list_profiles,
+            "use_default_browser": self.use_default_browser,
             "create_profile": self.create_profile,
             "use_profile": self.use_profile,
             "stop_profile": self.stop_profile,
@@ -1476,6 +1835,20 @@ class MoltskinBrowserSession:
             "set_input_mode": self.set_input_mode,
             "set_pace": self.set_pace,
             "site": self.site,
+            "get_totp": self.get_totp,
+            "autofill": self.autofill,
+            "autofill_email_otp": self.autofill_email_otp,
+            "autofill_sms_otp": self.autofill_sms_otp,
+            "paste_human": self.paste_human,
+            "warmup": self.warmup,
+            "broadcast": self.broadcast,
+            "arrange_windows": self.arrange_windows,
+            "stage_social_media": self.stage_social_media,
+            "schedule_social_post": self.schedule_social_post,
+            "fanout_social_post": self.fanout_social_post,
+            "batch_schedule_social_posts": self.batch_schedule_social_posts,
+            "list_social_calendar": self.list_social_calendar,
+            "run_social_calendar_task": self.run_social_calendar_task,
             "log": self.log,
             "help": self.api_help,
             "sleep": time.sleep,
@@ -1770,10 +2143,23 @@ def _cmd_status(args: argparse.Namespace) -> int:
             ]
         except Exception:  # noqa: BLE001
             pass
+        default_browser_info = None
+        try:
+            db_state = client.get_default_browser()
+            db_prof = db_state.get("profile") if isinstance(db_state, dict) else None
+            if isinstance(db_prof, dict):
+                default_browser_info = {
+                    "id": db_prof.get("id"),
+                    "name": db_prof.get("name"),
+                    "running": bool(db_prof.get("status") == "running" or db_prof.get("running")),
+                }
+        except Exception:  # noqa: BLE001
+            pass
         payload = {
             "service_url": client.base_url,
             "engine": engine.get("mode") or engine.get("version") or "ready",
             "caller_agent": detect_caller_agent(getattr(args, "agent", None)) or "cli",
+            "default_browser": default_browser_info,
             "profiles_total": len(profiles),
             "running_profiles": [
                 {
@@ -1798,6 +2184,7 @@ def _cmd_profiles(args: argparse.Namespace) -> int:
                 "id": p.get("id", ""),
                 "name": p.get("name", ""),
                 "running": bool(p.get("running") or p.get("status") == "running"),
+                "is_default_browser": bool(p.get("is_default_browser", False)),
                 "proxy_id": p.get("proxy_id") or "",
                 "kernel_version": (p.get("fingerprint") or {}).get("chromium_kernel_version", "")
                 if isinstance(p.get("fingerprint"), dict)
@@ -1892,6 +2279,278 @@ def _cmd_site(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_open(args: argparse.Namespace) -> int:
+    agent_src = detect_caller_agent(getattr(args, "agent", None)) or "cli"
+    with MoltskinClient(base_url=args.base_url, token=args.token, agent_source=agent_src) as client:
+        res = client.launch_default_browser(url=args.url or "", focus=not args.background, actor=agent_src)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_autofill(args: argparse.Namespace) -> int:
+    if args.email_otp and args.sms_otp:
+        raise ValueError("Cannot pass both --email-otp and --sms-otp.")
+    agent_src = detect_caller_agent(getattr(args, "agent", None)) or "cli"
+    with MoltskinClient(base_url=args.base_url, token=args.token, agent_source=agent_src) as client:
+        pid = _resolve_profile_id(client, args.profile)
+        if args.email_otp:
+            res = client.autofill_email_otp(
+                pid,
+                target_id=args.target_id or "",
+                submit=args.submit,
+                timeout_sec=args.timeout,
+            )
+        elif args.sms_otp:
+            res = client.autofill_sms_otp(
+                pid,
+                target_id=args.target_id or "",
+                submit=args.submit,
+                timeout_sec=args.timeout,
+            )
+        else:
+            res = client.autofill(
+                pid,
+                submit=args.submit,
+                target_id=args.target_id or "",
+                platform=args.platform or "",
+                speed=args.speed,
+            )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_totp(args: argparse.Namespace) -> int:
+    agent_src = detect_caller_agent(getattr(args, "agent", None)) or "cli"
+    with MoltskinClient(base_url=args.base_url, token=args.token, agent_source=agent_src) as client:
+        pid = _resolve_profile_id(client, args.profile)
+        res = client.get_totp(pid, platform=args.platform or "")
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_paste_human(args: argparse.Namespace) -> int:
+    text = _read_text_arg(args.text, args.text_file, allow_stdin=True)
+    if not text:
+        raise ValueError("Provide text via --text, --text-file, or stdin.")
+    agent_src = detect_caller_agent(getattr(args, "agent", None)) or "cli"
+    with MoltskinClient(base_url=args.base_url, token=args.token, agent_source=agent_src) as client:
+        pid = _resolve_profile_id(client, args.profile)
+        res = client.paste_human(
+            pid,
+            text,
+            selector=args.selector or "",
+            clear=args.clear,
+            submit=args.submit,
+            target_id=args.target_id or "",
+            speed=args.speed,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_warmup(args: argparse.Namespace) -> int:
+    agent_src = detect_caller_agent(getattr(args, "agent", None)) or "cli"
+    with MoltskinClient(base_url=args.base_url, token=args.token, agent_source=agent_src) as client:
+        pids = _resolve_profile_ids(client, args.profiles)
+        if not pids:
+            raise ValueError("Provide at least one profile via --profile / --profiles.")
+        urls = [u.strip() for u in (args.urls or []) if u and u.strip()] or None
+        if len(pids) == 1:
+            res = client.warmup_profile(
+                pids[0],
+                preset=args.preset,
+                urls=urls,
+                dwell_seconds=args.dwell,
+                scroll_rounds=args.scroll_rounds,
+            )
+        else:
+            res = client.warmup_batch(
+                pids,
+                preset=args.preset,
+                urls=urls,
+                dwell_seconds=args.dwell,
+                scroll_rounds=args.scroll_rounds,
+            )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_broadcast(args: argparse.Namespace) -> int:
+    texts: list[str] = list(args.window_text or [])
+    if args.texts_file:
+        raw_txt = Path(args.texts_file).expanduser().read_text(encoding="utf-8").strip()
+        if raw_txt.startswith("["):
+            parsed = json.loads(raw_txt)
+            if not isinstance(parsed, list):
+                raise ValueError("--texts-file JSON must be an array of strings.")
+            texts.extend(str(item) for item in parsed if str(item).strip())
+        else:
+            texts.extend(line.strip() for line in raw_txt.splitlines() if line.strip())
+    text = _read_text_arg(args.text, args.text_file, allow_stdin=False)
+    agent_src = detect_caller_agent(getattr(args, "agent", None)) or "cli"
+    with MoltskinClient(base_url=args.base_url, token=args.token, agent_source=agent_src) as client:
+        pids = _resolve_profile_ids(client, args.profiles) if args.profiles else None
+        res = client.broadcast_windows(
+            args.action,
+            profile_ids=pids,
+            url=args.url or "",
+            text=text,
+            texts_per_window=texts or None,
+            selector=args.selector or "",
+            delta_y=args.delta_y,
+            clear=args.clear,
+            submit=args.submit,
+            speed=args.speed,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_arrange(args: argparse.Namespace) -> int:
+    agent_src = detect_caller_agent(getattr(args, "agent", None)) or "cli"
+    with MoltskinClient(base_url=args.base_url, token=args.token, agent_source=agent_src) as client:
+        pids = _resolve_profile_ids(client, args.profiles) if args.profiles else None
+        res = client.arrange_windows(
+            layout=args.layout,
+            profile_ids=pids,
+            screen_width=args.screen_width,
+            screen_height=args.screen_height,
+            columns=args.columns,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_social(args: argparse.Namespace) -> int:
+    agent_src = detect_caller_agent(getattr(args, "agent", None)) or "cli"
+    action = args.social_action
+    with MoltskinClient(base_url=args.base_url, token=args.token, agent_source=agent_src) as client:
+        if action == "stage":
+            res = client.stage_social_media(args.file_path)
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+
+        if action == "schedule":
+            body = _read_text_arg(args.body, args.body_file, allow_stdin=False)
+            pid = _resolve_profile_id(client, args.profile) if args.profile else None
+            res = _call_social_calendar(
+                lambda: client.schedule_social_post(
+                    args.title,
+                    content_body=body,
+                    media_paths=args.media or None,
+                    media_urls=args.media_url or None,
+                    profile_id=pid,
+                    platform=args.platform,
+                    scheduled_at=args.at or "",
+                    target_url=args.target_url or "",
+                    jitter_minutes=args.jitter,
+                    slice_duration_min=args.slice_min,
+                    swap_out_after=not args.no_swap_out,
+                    publish_mode="draft" if args.draft else "auto",
+                    run_now=args.run_now,
+                )
+            )
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+
+        if action == "fanout":
+            body = _read_text_arg(args.body, args.body_file, allow_stdin=False)
+            pids = _resolve_profile_ids(client, args.profiles)
+            if not pids:
+                raise ValueError("Provide at least one profile via --profiles.")
+            res = _call_social_calendar(
+                lambda: client.fanout_social_post(
+                    args.title,
+                    pids,
+                    content_body=body,
+                    media_paths=args.media or None,
+                    media_urls=args.media_url or None,
+                    platform=args.platform or "",
+                    scheduled_at=args.at or "",
+                    target_url=args.target_url or "",
+                    stagger_minutes=args.stagger,
+                    jitter_minutes=args.jitter,
+                    auto_match_platform=not args.no_auto_match,
+                    slice_duration_min=args.slice_min,
+                    swap_out_after=not args.no_swap_out,
+                    publish_mode="draft" if args.draft else "auto",
+                )
+            )
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+
+        if action == "batch":
+            raw_json = (
+                Path(args.file).expanduser().read_text(encoding="utf-8")
+                if args.file and args.file != "-"
+                else sys.stdin.read()
+            )
+            if not raw_json.strip():
+                raise ValueError("Provide a JSON array of items via --file or stdin.")
+            parsed = json.loads(raw_json)
+            raw_items = parsed.get("items") if isinstance(parsed, dict) else parsed
+            if not isinstance(raw_items, list) or not raw_items:
+                raise ValueError("Batch input must be a non-empty JSON array (or {\"items\": [...]}).")
+            resolved_items: list[dict[str, Any]] = []
+            for raw in raw_items:
+                if not isinstance(raw, dict):
+                    raise ValueError("Each batch item must be a JSON object.")
+                entry = dict(raw)
+                prof_ref = str(entry.pop("profile", "") or "").strip()
+                if prof_ref and not entry.get("profile_id"):
+                    entry["profile_id"] = _resolve_profile_id(client, prof_ref)
+                resolved_items.append(entry)
+            default_pid = _resolve_profile_id(client, args.profile) if args.profile else None
+            res = _call_social_calendar(
+                lambda: client.batch_schedule_social_posts(
+                    resolved_items,
+                    profile_id=default_pid,
+                    platform=args.platform,
+                    start_at=args.start_at or "",
+                    interval_minutes=args.interval,
+                    jitter_minutes=args.jitter,
+                    swap_out_after=not args.no_swap_out,
+                    publish_mode="draft" if args.draft else "auto",
+                )
+            )
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+
+        if action == "list":
+            pid = _resolve_profile_id(client, args.profile) if args.profile else ""
+            tasks = _call_social_calendar(
+                lambda: client.list_social_calendar(month=args.month or "", profile_id=pid, status=args.status)
+            )
+            if args.format == "table":
+                print(_format_social_calendar_table(tasks))
+            else:
+                print(json.dumps(tasks, ensure_ascii=False, indent=2))
+            return 0
+
+        if action == "run":
+            res = _call_social_calendar(lambda: client.run_social_calendar_task(args.task_id))
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+
+        if action == "delete":
+            res = _call_social_calendar(lambda: client.delete_social_calendar_task(args.task_id))
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+
+        if action == "pause":
+            pid = _resolve_profile_id(client, args.profile) if args.profile else None
+            res = _call_social_calendar(lambda: client.emergency_pause_social_calendar(profile_id=pid))
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+
+        if action == "resume":
+            res = _call_social_calendar(lambda: client.resume_paused_social_calendar())
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+
+        raise ValueError(f"Unsupported social subcommand: {action}")
+
+
 def _cmd_install_skills(args: argparse.Namespace) -> int:
     targets = [t.strip().lower() for t in args.targets.split(",") if t.strip()] if args.targets else None
     result = install_skills(targets=targets, install_bin=not args.no_bin)
@@ -1909,15 +2568,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--agent", default=None, help="Override caller agent badge (antigravity|claude|codex|cursor|cli)")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_status = sub.add_parser("status", help="Check Moltskin daemon, kernels and running profiles")
+    p_status = sub.add_parser("status", help="Check Moltskin daemon, default browser, kernels and running profiles")
     p_status.set_defaults(func=_cmd_status)
+
+    p_open = sub.add_parser("open", help="Launch or focus the Default Main Browser (optionally opening a URL)")
+    p_open.add_argument("url", nargs="?", default="", help="Optional http(s) URL to open in a new tab")
+    p_open.add_argument("--background", action="store_true", help="Do not steal foreground focus")
+    p_open.set_defaults(func=_cmd_open)
 
     p_profiles = sub.add_parser("profiles", help="List existing fingerprint profiles in the control panel")
     p_profiles.add_argument("--running", action="store_true", help="Only show currently running profiles")
     p_profiles.set_defaults(func=_cmd_profiles)
 
     p_help = sub.add_parser("help", help="Print the compact batch helper API reference")
-    p_help.add_argument("topic", nargs="?", default="", help="Optional topic (profiles|tabs|inspect|interact|util)")
+    p_help.add_argument("topic", nargs="?", default="", help="Optional topic (profiles|tabs|inspect|interact|social|util)")
     p_help.set_defaults(func=lambda a: (print(format_api_help(a.topic)), 0)[1])
 
     p_run = sub.add_parser("run", help="Execute a batch browser script from stdin, -c, or -f")
@@ -1960,6 +2624,171 @@ def main(argv: list[str] | None = None) -> int:
     p_site.add_argument("--fast", action="store_true", help="Shorthand for --mode fast (direct CDP input + no inter-action pause)")
     p_site.add_argument("--human", action="store_true", help="Shorthand for --mode human (always use biometric trajectories, typing & pacing)")
     p_site.set_defaults(func=_cmd_site)
+
+    p_autofill = sub.add_parser("autofill", help="Human-type saved login credentials / 2FA / email or SMS OTP into the active page")
+    p_autofill.add_argument("--profile", "-p", required=True, help="Profile name or ID (must be running on the target page)")
+    p_autofill.add_argument("--submit", action="store_true", help="Press Enter / submit after filling")
+    p_autofill.add_argument("--platform", default="", help="Optional platform key when a profile binds multiple accounts")
+    p_autofill.add_argument("--target-id", default="", help="Optional specific tab target_id")
+    p_autofill.add_argument("--speed", type=float, default=1.15, help="Typing speed multiplier (default 1.15)")
+    p_autofill.add_argument("--email-otp", action="store_true", help="Fetch and fill the latest bound email OTP instead of password login")
+    p_autofill.add_argument("--sms-otp", action="store_true", help="Fetch and fill the latest bound SMS OTP instead of password login")
+    p_autofill.add_argument("--timeout", type=float, default=12.0, help="Seconds to wait for email/SMS OTP (default 12)")
+    p_autofill.set_defaults(func=_cmd_autofill)
+
+    p_totp = sub.add_parser("totp", help="Generate the current 6-digit RFC 6238 2FA TOTP code for a profile")
+    p_totp.add_argument("--profile", "-p", required=True, help="Profile name or ID")
+    p_totp.add_argument("--platform", default="", help="Optional platform key")
+    p_totp.set_defaults(func=_cmd_totp)
+
+    p_paste = sub.add_parser("paste-human", help="Type text character-by-character with biometric cadence (avoids Ctrl+V paste events)")
+    p_paste.add_argument("--profile", "-p", required=True, help="Profile name or ID")
+    p_paste.add_argument("--text", "-t", default=None, help="Text to type (or use --text-file / stdin)")
+    p_paste.add_argument("--text-file", default="", help="Read text to type from a UTF-8 file")
+    p_paste.add_argument("--selector", "-s", default="", help="Optional CSS selector to focus before typing")
+    p_paste.add_argument("--clear", action="store_true", help="Clear existing field value before typing")
+    p_paste.add_argument("--submit", action="store_true", help="Submit after typing")
+    p_paste.add_argument("--target-id", default="", help="Optional specific tab target_id")
+    p_paste.add_argument("--speed", type=float, default=1.2, help="Typing speed multiplier (default 1.2)")
+    p_paste.set_defaults(func=_cmd_paste_human)
+
+    p_warmup = sub.add_parser("warmup", help="Run Cookie Robot warm-up on one or more profiles to build organic browsing history")
+    p_warmup.add_argument(
+        "--profile",
+        "--profiles",
+        "-p",
+        dest="profiles",
+        action="append",
+        required=True,
+        help="Profile name(s) or ID(s) (repeatable or comma-separated)",
+    )
+    p_warmup.add_argument("--preset", default="social_global", help="Warm-up preset: social_global, ecommerce_us, tech_creator")
+    p_warmup.add_argument("--url", dest="urls", action="append", default=[], help="Custom http(s) URL to visit (repeatable; overrides preset)")
+    p_warmup.add_argument("--dwell", type=float, default=2.0, help="Seconds to dwell per URL (default 2.0)")
+    p_warmup.add_argument("--scroll-rounds", type=int, default=2, help="Scroll rounds per URL (default 2)")
+    p_warmup.set_defaults(func=_cmd_warmup)
+
+    p_broadcast = sub.add_parser("broadcast", help="Synchronize an action across multiple open windows")
+    p_broadcast.add_argument("action", choices=("navigate", "paste_same", "paste_unique", "scroll"), help="Synchronized action")
+    p_broadcast.add_argument(
+        "--profiles",
+        "--profile",
+        "-p",
+        dest="profiles",
+        action="append",
+        default=[],
+        help="Target profile name(s) or ID(s) (repeatable or comma-separated; defaults to all running windows)",
+    )
+    p_broadcast.add_argument("--url", default="", help="URL for action=navigate")
+    p_broadcast.add_argument("--text", "-t", default=None, help="Shared text for action=paste_same")
+    p_broadcast.add_argument("--text-file", default="", help="Read shared text from UTF-8 file for action=paste_same")
+    p_broadcast.add_argument("--window-text", action="append", default=[], help="Per-window text for action=paste_unique (repeatable)")
+    p_broadcast.add_argument("--texts-file", default="", help="JSON array or line-separated file of per-window texts for action=paste_unique")
+    p_broadcast.add_argument("--selector", "-s", default="", help="Optional CSS selector to focus before typing/scrolling")
+    p_broadcast.add_argument("--delta-y", type=float, default=500.0, help="Vertical scroll delta for action=scroll (default 500)")
+    p_broadcast.add_argument("--clear", action="store_true", help="Clear existing field before typing")
+    p_broadcast.add_argument("--submit", action="store_true", help="Submit after typing")
+    p_broadcast.add_argument("--speed", type=float, default=1.3, help="Typing speed multiplier (default 1.3)")
+    p_broadcast.set_defaults(func=_cmd_broadcast)
+
+    p_arrange = sub.add_parser("arrange", help="Tile or cascade open browser windows on screen")
+    p_arrange.add_argument("--layout", default="grid", choices=("grid", "horizontal", "cascade"), help="Window layout (default grid)")
+    p_arrange.add_argument(
+        "--profiles",
+        "--profile",
+        "-p",
+        dest="profiles",
+        action="append",
+        default=[],
+        help="Target profile name(s) or ID(s) (defaults to all running windows)",
+    )
+    p_arrange.add_argument("--screen-width", type=int, default=1728, help="Available screen width in px (default 1728)")
+    p_arrange.add_argument("--screen-height", type=int, default=1040, help="Available screen height in px (default 1040)")
+    p_arrange.add_argument("--columns", type=int, default=0, help="Grid column count (0 = auto)")
+    p_arrange.set_defaults(func=_cmd_arrange)
+
+    p_social = sub.add_parser("social", help="Social Operations Calendar: stage media, schedule, multi-window fanout, batch, list & run")
+    social_sub = p_social.add_subparsers(dest="social_action", required=True)
+
+    p_s_stage = social_sub.add_parser("stage", help="Ingest a local video/image into Moltskin's media vault")
+    p_s_stage.add_argument("file_path", help="Local path to .mp4/.mov/.webm/.png/.jpg/.webp/.gif")
+    p_s_stage.set_defaults(func=_cmd_social)
+
+    p_s_sched = social_sub.add_parser("schedule", help="Schedule a single social post in the Social Calendar")
+    p_s_sched.add_argument("--title", required=True, help="Post title / task summary")
+    p_s_sched.add_argument("--body", default=None, help="Post caption / hashtags")
+    p_s_sched.add_argument("--body-file", default="", help="Read caption / hashtags from UTF-8 file")
+    p_s_sched.add_argument("--media", action="append", default=[], help="Local media path to auto-stage (repeatable)")
+    p_s_sched.add_argument("--media-url", action="append", default=[], help="Already-staged /api/v1/social-ops/media/... URL (repeatable)")
+    p_s_sched.add_argument("--profile", "-p", default="", help="Target profile name or ID")
+    p_s_sched.add_argument("--platform", default="TikTok", help="Platform name (e.g. TikTok, Xiaohongshu, X, Instagram, YouTube, Douyin)")
+    p_s_sched.add_argument("--at", default="", help="Scheduled local time YYYY-MM-DDTHH:MM (defaults to now)")
+    p_s_sched.add_argument("--target-url", default="", help="Optional custom creator upload URL")
+    p_s_sched.add_argument("--jitter", type=int, default=12, help="Random schedule jitter in minutes (default 12)")
+    p_s_sched.add_argument("--slice-min", type=int, default=10, help="Time-slice duration in minutes (default 10)")
+    p_s_sched.add_argument("--draft", action="store_true", help="Save as draft instead of auto-publishing")
+    p_s_sched.add_argument("--no-swap-out", action="store_true", help="Keep window running after execution instead of swapping out")
+    p_s_sched.add_argument("--run-now", action="store_true", help="Immediately execute the scheduled post after creating it")
+    p_s_sched.set_defaults(func=_cmd_social)
+
+    p_s_fanout = social_sub.add_parser("fanout", help="Fan out one post across multiple windows with staggered timing")
+    p_s_fanout.add_argument("--title", required=True, help="Post title / task summary")
+    p_s_fanout.add_argument(
+        "--profiles",
+        "--profile",
+        "-p",
+        dest="profiles",
+        action="append",
+        required=True,
+        help="Target profile names or IDs (repeatable or comma-separated, max 30)",
+    )
+    p_s_fanout.add_argument("--body", default=None, help="Post caption / hashtags")
+    p_s_fanout.add_argument("--body-file", default="", help="Read caption / hashtags from UTF-8 file")
+    p_s_fanout.add_argument("--media", action="append", default=[], help="Local media path to auto-stage (repeatable)")
+    p_s_fanout.add_argument("--media-url", action="append", default=[], help="Already-staged media URL (repeatable)")
+    p_s_fanout.add_argument("--platform", default="", help="Fallback platform when a profile has no bound social_platform")
+    p_s_fanout.add_argument("--at", default="", help="First window start time YYYY-MM-DDTHH:MM (defaults to now)")
+    p_s_fanout.add_argument("--target-url", default="", help="Optional custom creator upload URL")
+    p_s_fanout.add_argument("--stagger", type=int, default=15, help="Minutes between consecutive windows (default 15)")
+    p_s_fanout.add_argument("--jitter", type=int, default=12, help="Random jitter in minutes (default 12)")
+    p_s_fanout.add_argument("--no-auto-match", action="store_true", help="Do not auto-match each window's bound social platform")
+    p_s_fanout.add_argument("--slice-min", type=int, default=10, help="Time-slice duration in minutes (default 10)")
+    p_s_fanout.add_argument("--draft", action="store_true", help="Save as draft instead of auto-publishing")
+    p_s_fanout.add_argument("--no-swap-out", action="store_true", help="Keep windows running after execution")
+    p_s_fanout.set_defaults(func=_cmd_social)
+
+    p_s_batch = social_sub.add_parser("batch", help="Batch-schedule up to 60 posts from a JSON file or stdin")
+    p_s_batch.add_argument("--file", "-f", default="-", help="JSON file path (array or {items:[...]}); '-' reads stdin")
+    p_s_batch.add_argument("--profile", "-p", default="", help="Default profile name or ID for items without profile/profile_id")
+    p_s_batch.add_argument("--platform", default="TikTok", help="Default platform (default TikTok)")
+    p_s_batch.add_argument("--start-at", default="", help="First slot time YYYY-MM-DDTHH:MM")
+    p_s_batch.add_argument("--interval", type=int, default=720, help="Minutes between items without scheduled_at (default 720)")
+    p_s_batch.add_argument("--jitter", type=int, default=12, help="Random jitter in minutes (default 12)")
+    p_s_batch.add_argument("--draft", action="store_true", help="Save as draft instead of auto-publishing")
+    p_s_batch.add_argument("--no-swap-out", action="store_true", help="Keep windows running after execution")
+    p_s_batch.set_defaults(func=_cmd_social)
+
+    p_s_list = social_sub.add_parser("list", help="List scheduled or completed Social Calendar tasks")
+    p_s_list.add_argument("--month", default="", help="Filter by month YYYY-MM")
+    p_s_list.add_argument("--profile", "-p", default="", help="Filter by profile name or ID")
+    p_s_list.add_argument("--status", default="all", help="Filter by status (all|scheduled|completed|failed|paused|draft)")
+    p_s_list.add_argument("--format", "-f", choices=("json", "table"), default="json", help="Output format (default json)")
+    p_s_list.set_defaults(func=_cmd_social)
+
+    p_s_run = social_sub.add_parser("run", help="Immediately execute a scheduled Social Calendar task")
+    p_s_run.add_argument("task_id", help="Calendar task ID")
+    p_s_run.set_defaults(func=_cmd_social)
+
+    p_s_del = social_sub.add_parser("delete", help="Delete a Social Calendar task")
+    p_s_del.add_argument("task_id", help="Calendar task ID")
+    p_s_del.set_defaults(func=_cmd_social)
+
+    p_s_pause = social_sub.add_parser("pause", help="Emergency-pause all scheduled posts (optionally for one profile)")
+    p_s_pause.add_argument("--profile", "-p", default="", help="Optional profile name or ID to pause")
+    p_s_pause.set_defaults(func=_cmd_social)
+
+    p_s_resume = social_sub.add_parser("resume", help="Resume emergency-paused Social Calendar tasks")
+    p_s_resume.set_defaults(func=_cmd_social)
 
     p_inst = sub.add_parser("install-skills", help="Install moltskin-browser skill for Claude Code, Codex, Antigravity & Cursor")
     p_inst.add_argument("--targets", default="", help="Comma-separated subset: claude,codex,antigravity,cursor")
