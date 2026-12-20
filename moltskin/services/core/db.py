@@ -1340,12 +1340,30 @@ DEFAULT_STARTER_ECOMMERCE_PROFILES: tuple[dict[str, Any], ...] = (
 
 
 PROFILE_MODULES: tuple[str, ...] = ("social", "ai_web", "ecommerce", "scraper", "sales")
+
+
+def valid_profile_modules() -> tuple[str, ...]:
+    """Return core profile module keys plus any keys declared by active loadable plugins."""
+    mods: list[str] = list(PROFILE_MODULES)
+    try:
+        from . import extensions_loader
+
+        for ext in extensions_loader.discover_extensions():
+            for mod in getattr(ext, "profile_modules", ()) or ():
+                key = str(mod.get("key") or "").strip().lower()
+                if key and key not in mods:
+                    mods.append(key)
+    except Exception:  # noqa: BLE001
+        pass
+    return tuple(mods)
+
+
 _MODULE_SOCIAL = {
     "x", "tiktok", "instagram", "facebook", "reddit", "youtube", "discord",
     "linkedin", "telegram", "pinterest", "xiaohongshu", "douyin", "bilibili", "threads",
     "gmail", "outlook", "protonmail", "yahoo", "email",
 }
-_MODULE_AI = {"chatgpt", "claude", "gemini", "grok", "perplexity", "deepseek"}
+_MODULE_AI = {"chatgpt", "claude", "gemini", "grok", "perplexity", "deepseek", "muse", "cue", "hark", "doubao"}
 _MODULE_SHOP = {"amazon", "tiktok_shop", "shopify", "shopee", "temu", "ebay", "etsy", "walmart"}
 
 
@@ -1362,11 +1380,12 @@ def parse_profile_modules(raw: str | Iterable[str] | None) -> list[str]:
                 tok = part.strip().lower()
                 if tok:
                     tokens.append(tok)
-    invalid = [tok for tok in tokens if tok not in PROFILE_MODULES]
+    allowed = valid_profile_modules()
+    invalid = [tok for tok in tokens if tok not in allowed]
     if invalid:
-        raise ValueError(f"所属模块只能包含 {', '.join(PROFILE_MODULES)}，无效值：{', '.join(invalid)}")
+        raise ValueError(f"所属模块只能包含 {', '.join(allowed)}，无效值：{', '.join(invalid)}")
     chosen = set(tokens)
-    return [m for m in PROFILE_MODULES if m in chosen]
+    return [m for m in allowed if m in chosen]
 
 
 def format_profile_modules(raw: str | Iterable[str] | None) -> str:

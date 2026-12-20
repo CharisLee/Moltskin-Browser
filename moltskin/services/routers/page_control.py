@@ -445,6 +445,8 @@ def create_profile_live_ws_session(profile_id: str, payload: dict[str, Any] | No
     target_id = str(body.get("target_id") or "")
     stage_width = int(body.get("width") or 0)
     stage_height = int(body.get("height") or 0)
+    dpr = float(body.get("dpr") or 1.0)
+    quality = int(body.get("quality") or 78)
     passive = bool(body.get("passive", False))
     try:
         data = live_view.live_manager.create_ws_session(
@@ -453,6 +455,8 @@ def create_profile_live_ws_session(profile_id: str, payload: dict[str, Any] | No
             target_id=target_id,
             stage_width=stage_width,
             stage_height=stage_height,
+            dpr=dpr,
+            quality=quality,
             passive=passive,
         )
         return {"data": data}

@@ -148,15 +148,17 @@ class LiveViewportRelay:
         *,
         max_width: int = 1600,
         max_height: int = 1080,
-        quality: int = 72,
+        quality: int = 78,
         stage_width: int = 0,
         stage_height: int = 0,
+        dpr: float = 1.0,
         passive: bool = False,
     ) -> None:
         self.profile_id = profile_id
         self.profile_dir = Path(profile_dir)
-        self.max_width = max(320, min(1920, int(max_width)))
-        self.max_height = max(240, min(1440, int(max_height)))
+        self.dpr = max(1.0, min(2.0, float(dpr or 1.0)))
+        self.max_width = max(320, min(2880, int(max_width)))
+        self.max_height = max(240, min(1800, int(max_height)))
         self.quality = max(35, min(92, int(quality)))
 
         port, ws_path = cdp.read_devtools_endpoint(self.profile_dir, timeout=5.0)
@@ -183,6 +185,7 @@ class LiveViewportRelay:
         self._current_title = ""
         self._viewport_w = 1280
         self._viewport_h = 800
+        self._last_fit_request: tuple[int, int] = (int(stage_width or 0), int(stage_height or 0))
         self._last_activity = time.monotonic()
         self._last_user_click_ts = 0.0
         self._pending_switch_target = ""
@@ -741,8 +744,9 @@ class LiveViewportRelay:
         chrome_dx = max(0, min(40, cur_ww - cur_vw))
         chrome_dy = max(60, min(150, cur_wh - cur_vh)) if cur_wh > cur_vh else 87
 
-        self.max_width = max(self.max_width, vp_w)
-        self.max_height = max(self.max_height, vp_h)
+        self._last_fit_request = (vp_w, vp_h)
+        self.max_width = max(self.max_width, min(2880, int(round(vp_w * self.dpr))))
+        self.max_height = max(self.max_height, min(1800, int(round(vp_h * self.dpr))))
         self._call(
             "Browser.setWindowBounds",
             {"windowId": wid, "bounds": {"windowState": "normal", "width": vp_w + chrome_dx, "height": vp_h + chrome_dy}},
@@ -854,9 +858,11 @@ class LiveViewportRelay:
                     vk = int(ev["windowsVirtualKeyCode"])
                     params["windowsVirtualKeyCode"] = vk
                     params["nativeVirtualKeyCode"] = vk
+                if isinstance(ev.get("commands"), list) and ev["commands"]:
+                    params["commands"] = [str(c) for c in ev["commands"][:4]]
                 self._send_async("Input.dispatchKeyEvent", params, session_id=sid)
                 sent += 1
-            elif kind == "insertText":
+            elif kind in ("insertText", "text"):
                 text = str(ev.get("text") or "")
                 if text:
                     self._send_async("Input.insertText", {"text": text}, session_id=sid)
@@ -941,6 +947,10 @@ class LiveViewportRelay:
             elif action == "fit_viewport":
                 w = int(body.get("width") or 1280)
                 h = int(body.get("height") or 800)
+                if body.get("dpr") is not None:
+                    self.dpr = max(1.0, min(2.0, float(body["dpr"] or 1.0)))
+                if body.get("quality") is not None:
+                    self.quality = max(35, min(92, int(body["quality"] or self.quality)))
                 self._fit_stage_locked(w, h, keep_minimized=True)
             else:
                 raise cdp.CDPError("UNSUPPORTED_ACTION", f"不支持的控制动作：{action}", 422)
@@ -1125,6 +1135,8 @@ class LiveViewportManager:
         *,
         stage_width: int = 0,
         stage_height: int = 0,
+        dpr: float = 1.0,
+        quality: int = 78,
         passive: bool = False,
     ) -> LiveViewportRelay:
         with self._lock:
@@ -1139,8 +1151,10 @@ class LiveViewportManager:
                 profile_id,
                 profile_dir,
                 target_id=target_id,
+                quality=quality,
                 stage_width=stage_width,
                 stage_height=stage_height,
+                dpr=dpr,
                 passive=passive,
             )
             self._relays[profile_id] = relay
@@ -1154,8 +1168,12 @@ class LiveViewportManager:
         *,
         stage_width: int = 0,
         stage_height: int = 0,
+        dpr: float = 1.0,
+        quality: int = 78,
         passive: bool = False,
     ) -> dict[str, Any]:
+        eff_dpr = max(1.0, min(2.0, float(dpr or 1.0)))
+        eff_quality = max(35, min(92, int(quality or 78)))
         existed = self.get(profile_id) is not None
         relay = self.get_or_create(
             profile_id,
@@ -1163,13 +1181,33 @@ class LiveViewportManager:
             target_id=target_id,
             stage_width=stage_width,
             stage_height=stage_height,
+            dpr=eff_dpr,
+            quality=eff_quality,
             passive=passive,
         )
         if existed and not passive and stage_width >= 400 and stage_height >= 300:
             relay._host_minimized = True
-            if abs(relay._viewport_w - stage_width) > 12 or abs(relay._viewport_h - stage_height) > 12:
+            prev_req_w, prev_req_h = getattr(relay, "_last_fit_request", (0, 0))
+            same_as_last_req = (
+                abs(prev_req_w - stage_width) <= 16 and abs(prev_req_h - stage_height) <= 16
+            )
+            cur_dpr = float(getattr(relay, "dpr", 1.0))
+            cur_quality = int(getattr(relay, "quality", 78))
+            dpr_changed = abs(cur_dpr - eff_dpr) > 0.1
+            quality_changed = cur_quality != eff_quality
+            needs_fit = (
+                (not same_as_last_req and (abs(relay._viewport_w - stage_width) > 16 or abs(relay._viewport_h - stage_height) > 16))
+                or dpr_changed
+                or quality_changed
+            )
+            if needs_fit:
+                fit_payload: dict[str, Any] = {"width": stage_width, "height": stage_height}
+                if dpr_changed:
+                    fit_payload["dpr"] = eff_dpr
+                if quality_changed:
+                    fit_payload["quality"] = eff_quality
                 try:
-                    relay.control("fit_viewport", {"width": stage_width, "height": stage_height})
+                    relay.control("fit_viewport", fit_payload)
                 except Exception:
                     pass
             else:

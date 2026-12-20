@@ -268,13 +268,13 @@ _ECOM_SLUGS = ("amazon", "shopify", "tiktok_shop", "ebay", "etsy", "temu", "shop
 _NON_ECOM_PRIMARY_SLUGS = (
     "x", "twitter", "tiktok", "instagram", "facebook", "reddit",
     "youtube", "discord", "linkedin", "telegram", "pinterest",
-    "chatgpt", "claude", "gemini", "grok", "perplexity", "deepseek",
+    "chatgpt", "claude", "gemini", "grok", "perplexity", "deepseek", "muse", "cue", "hark", "doubao",
     "gmail", "outlook", "protonmail", "yahoo", "email",
 )
 _SOCIAL_NAME_PREFIXES = (
     "x ·", "twitter", "tiktok ·", "instagram", "facebook", "reddit",
     "youtube", "discord", "linkedin", "telegram", "pinterest",
-    "chatgpt", "claude", "gemini", "grok", "perplexity", "deepseek",
+    "chatgpt", "claude", "gemini", "grok", "perplexity", "deepseek", "muse", "cue", "hark", "doubao",
     "gmail", "outlook", "proton", "yahoo", "邮箱", "企业邮箱",
 )
 

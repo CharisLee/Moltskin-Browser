@@ -97,6 +97,7 @@
       </div>
     </div>
     <div class="foot">
+      <button class="btn" type="button" id="aiaEditFullProfileBtn" style="margin-inline-end:auto">完整窗口与指纹设置</button>
       <button class="btn" type="button" data-close="aiaEditMask">取消</button>
       <button class="btn primary" type="button" id="aiaEditSaveBtn">保存修改</button>
     </div>
@@ -158,6 +159,18 @@
     </div>
     <div class="body single">
       <div class="field">
+        <label for="aiaSetWarmPoolLimit">内嵌网页后台热保活上限（秒切池 · 不影响其他模块窗口）</label>
+        <select class="select" id="aiaSetWarmPoolLimit">
+          <option value="1">1 个（最省内存，切号即休眠旧号）</option>
+          <option value="2">2 个（轻量秒切）</option>
+          <option value="3">3 个（推荐，兼顾秒切与内存）</option>
+          <option value="4">4 个</option>
+          <option value="5">5 个</option>
+          <option value="6">6 个</option>
+          <option value="8">8 个（高频多号矩阵）</option>
+        </select>
+      </div>
+      <div class="field" style="margin-top:12px">
         <label for="aiaSetSyncInterval">后台静默刷额度间隔（分钟，0 = 仅手动刷新）</label>
         <select class="select" id="aiaSetSyncInterval">
           <option value="0">0 分钟（仅手动点击「刷额度」）</option>

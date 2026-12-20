@@ -145,7 +145,7 @@ def _tool_create_profile(args: dict[str, Any]) -> dict[str, Any]:
 
     base_name = str(args.get("name") or "AI 采集窗口").strip()[:80] or "AI 采集窗口"
     mod = str(args.get("module") or "scraper").strip().lower()
-    if mod not in db.PROFILE_MODULES:
+    if mod not in db.valid_profile_modules():
         mod = "scraper"
     startup_url = str(args.get("startup_url") or "").strip()
     allow_collect = bool(args.get("allow_collect", True))

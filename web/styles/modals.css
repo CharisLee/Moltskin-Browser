@@ -835,8 +835,14 @@ p, .empty p, .agent-bot-text, .panel-empty span { text-wrap: pretty; }
 }
 .social-pill:hover { opacity: .88; }
 svg.brand-ico { width: 12px; height: 12px; fill: currentColor; stroke: none; flex: none; display: block; }
+img.brand-ico-img { width: 13px; height: 13px; border-radius: 50%; object-fit: cover; flex: none; display: block; }
 .agent-avatar svg.brand-ico { width: 13px; height: 13px; }
+.agent-avatar img.brand-ico-img { width: 15px; height: 15px; }
 .agent-avatar.sm svg.brand-ico { width: 10px; height: 10px; }
+.agent-avatar.sm img.brand-ico-img { width: 12px; height: 12px; }
+.profile-row-ico img.brand-ico-img { width: 16px; height: 16px; }
+.mem-row-ico.is-bare img.brand-ico-img, .vault-brand-ico.aiw-bare-mark img.brand-ico-img { width: 19px; height: 19px; }
+.aiw-plat-ico.aiw-bare-mark img.brand-ico-img { width: 17px; height: 17px; }
 .social-pill-group { display: inline-flex; align-items: center; gap: 3px; flex-wrap: wrap; vertical-align: middle; }
 .social-pill.ico-only { padding: 3px 5px; gap: 0; }
 .social-acct-chip {
@@ -860,9 +866,10 @@ svg.brand-ico { width: 12px; height: 12px; fill: currentColor; stroke: none; fle
   box-shadow: 0 0 0 1px var(--accent);
 }
 .social-opt-ico {
-  width: 18px; height: 18px; border-radius: 4px; display: grid; place-items: center; flex: none; color: #fff;
+  width: 18px; height: 18px; border-radius: 4px; display: grid; place-items: center; flex: none; color: #fff; overflow: hidden;
 }
 .social-opt-ico svg.brand-ico { width: 11px; height: 11px; }
+.social-opt-ico img.brand-ico-img { width: 18px; height: 18px; border-radius: 4px; }
 .social-opt-btn span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-avatar-mosaic {
   width: 26px; height: 26px; display: grid; grid-template-columns: repeat(2, 1fr); gap: 2px; flex: none;

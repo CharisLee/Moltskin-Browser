@@ -114,6 +114,17 @@ def _saved_plugin_states() -> dict[str, bool]:
     return {str(k): bool(v) for k, v in raw.items() if isinstance(k, str)}
 
 
+def _is_safe_user_plugin_dir(resolved: Path) -> bool:
+    """Reject local plugin dirs located inside ``config.DATA_DIR`` (e.g. untrusted backup/extension uploads)."""
+    try:
+        data_root = config.DATA_DIR.resolve()
+        if resolved == data_root or resolved.is_relative_to(data_root):
+            return False
+    except OSError:
+        return False
+    return True
+
+
 def _saved_user_plugin_dirs() -> list[str]:
     raw = _read_db_setting_safe(_PLUGIN_DIRS_SETTING, [])
     out: list[str] = []
@@ -122,9 +133,19 @@ def _saved_user_plugin_dirs() -> list[str]:
         if not isinstance(item, str):
             continue
         clean = item.strip()
-        if clean and clean not in seen:
-            seen.add(clean)
-            out.append(clean)
+        if not clean:
+            continue
+        try:
+            resolved = Path(clean).expanduser().resolve()
+        except OSError:
+            continue
+        if not _is_safe_user_plugin_dir(resolved):
+            logger.warning("Skipping untrusted user plugin directory inside DATA_DIR: %s", resolved)
+            continue
+        res_str = str(resolved)
+        if res_str not in seen:
+            seen.add(res_str)
+            out.append(res_str)
     return out
 
 
@@ -504,6 +525,8 @@ def load_user_extension_dir(app: FastAPI, raw_path: str) -> dict[str, Any]:
     if not target.is_dir():
         raise ValueError(f"插件目录不存在：{clean}")
     resolved = target.resolve()
+    if not _is_safe_user_plugin_dir(resolved):
+        raise ValueError("不允许从数据目录（DATA_DIR）加载本地应用插件，请放置到独立的受信任目录")
     shim = resolved / "moltskin_extension.py"
     if not shim.is_file():
         raise ValueError("该目录缺少 moltskin_extension.py 入口文件")

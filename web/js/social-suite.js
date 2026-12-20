@@ -28,6 +28,10 @@ const SOCIAL_META = {
   grok: { label: "Grok", icon: "grok", color: "#09090b", url: "https://grok.com/" },
   perplexity: { label: "Perplexity", icon: "perplexity", color: "#20808d", url: "https://www.perplexity.ai/" },
   deepseek: { label: "DeepSeek", icon: "deepseek", color: "#4d6bfe", url: "https://chat.deepseek.com/" },
+  muse: { label: "Muse", icon: "muse", color: "#0064E0", url: "https://muse.ai/" },
+  cue: { label: "Cue", icon: "cue", color: "#429DFA", url: "https://cue.im/" },
+  hark: { label: "Hark", icon: "hark", color: "#18181b", url: "https://app.hark.com/" },
+  doubao: { label: "豆包", icon: "doubao", color: "#3b82f6", url: "https://www.doubao.com/" },
   gmail: { label: "Gmail", icon: "gmail", color: "#EA4335", url: "https://mail.google.com/" },
   outlook: { label: "Outlook", icon: "outlook", color: "#0078D4", url: "https://outlook.live.com/mail/" },
   protonmail: { label: "Proton", icon: "protonmail", color: "#6D4AFF", url: "https://mail.proton.me/" },
@@ -37,6 +41,9 @@ const SOCIAL_META = {
 };
 
 function brandIcon(key, cls = "") {
+  if (key === "doubao") {
+    return `<img class="brand-ico brand-ico-img ${cls}" src="/assets/brands/doubao.png" alt="">`;
+  }
   return key ? `<svg class="brand-ico ${cls}" aria-hidden="true"><use href="#b-${key}"/></svg>` : icon("globe");
 }
 

@@ -17,11 +17,18 @@
     grok: "#09090b",
     perplexity: "#20808D",
     deepseek: "#4D6BFE",
+    muse: "#0064E0",
+    cue: "#429DFA",
+    hark: "#18181b",
+    doubao: "#3b82f6",
   };
 
   function renderAiBrandMark(platformKey, meta, sizeClass) {
     const key = String(platformKey || meta?.icon || "").toLowerCase();
-    const sym = key === "gemini" ? "gemini-color" : (meta?.icon || key || "web");
+    const sym = key === "gemini" ? "gemini-color"
+      : key === "muse" ? "muse-color"
+      : key === "cue" ? "cue-color"
+      : (meta?.icon || key || "web");
     const ink = AI_BRAND_INK[key] || "#0f172a";
     return `<span class="${sizeClass} aiw-bare-mark" style="color:${ink}">${brandIcon(sym)}</span>`;
   }

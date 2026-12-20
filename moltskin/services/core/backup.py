@@ -809,6 +809,12 @@ def _restore_locked(archive: bytes, *, passphrase: str | None = None) -> dict[st
                                     "UPDATE trashed_profiles SET profile_json=? WHERE id=?",
                                     (json.dumps(prof, ensure_ascii=False), ident),
                                 )
+                    # Never auto-execute local Python plugin directories imported from a backup
+                    # archive: strip `moltskin_plugin_dirs` so untrusted backups cannot achieve RCE.
+                    if conn.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'"
+                    ).fetchone():
+                        conn.execute("DELETE FROM settings WHERE key = 'moltskin_plugin_dirs'")
             except Exception as exc:
                 rollback_ok = True
                 for live_dst, rb_slot in reversed(undo):

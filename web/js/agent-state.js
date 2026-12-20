@@ -42,6 +42,10 @@ const AGENT_PLATFORMS = {
   grok: ["grok", "#09090b"],
   perplexity: ["perplexity", "#20808d"],
   deepseek: ["deepseek", "#4d6bfe"],
+  muse: ["muse", "#0064E0"],
+  cue: ["cue", "#429DFA"],
+  hark: ["hark", "#18181b"],
+  doubao: ["doubao", "#3b82f6"],
   gmail: ["gmail", "#EA4335"],
   outlook: ["outlook", "#0078D4"],
   protonmail: ["protonmail", "#6D4AFF"],
@@ -54,6 +58,7 @@ const AGENT_PLATFORM_NAMES = {
   amazon: "Amazon", tiktok_shop: "TikTok Shop", shopify: "Shopify", shopee: "Shopee", temu: "Temu",
   ebay: "eBay", etsy: "Etsy", walmart: "Walmart",
   chatgpt: "ChatGPT", claude: "Claude", gemini: "Gemini", grok: "Grok", perplexity: "Perplexity", deepseek: "DeepSeek",
+  muse: "Muse", cue: "Cue", hark: "Hark", doubao: "豆包",
   gmail: "Gmail", outlook: "Outlook", protonmail: "Proton", yahoo: "Yahoo", email: "企业邮箱",
 };
 

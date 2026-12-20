@@ -844,9 +844,9 @@ function updateEditLock(id, status) {
   setEngineFields("f");
 }
 
-async function openProfileModal(id = null, {engine = "chromium", section = "profileBasics", autoPreset = false, credPlatform = ""} = {}) {
+async function openProfileModal(id = null, {engine = "chromium", section = "profileBasics", autoPreset = false, credPlatform = "", onCreated = null, onSaved = null, onClose = null, beforeOpen = null} = {}) {
   clearPlatformPreview();
-  const form = { id, saving: false, generatingPreset: false, generatedBundle: null };
+  const form = { id, saving: false, generatingPreset: false, generatedBundle: null, onCreated, onSaved, onClose };
   profileForm = form;
   state.editingId = id;
   const isEdit = Boolean(id);
@@ -942,6 +942,9 @@ async function openProfileModal(id = null, {engine = "chromium", section = "prof
       await applyTemplateHardwarePreset(templateRandomOs, pd);
       if (profileForm !== form) return;
     }
+  }
+  if (typeof beforeOpen === "function") {
+    beforeOpen(form);
   }
   $(section).open = true;
   openModal("profileMask", section === "profileBasics" ? $("fName") : $(section).querySelector("summary"));
@@ -1141,13 +1144,21 @@ $("confirmProfile").onclick = async () => {
         .then(() => { refreshProxies(); refresh({ silent: true }); })
         .catch(() => {});
     }
-    if (state.editingId) {
-      const saved = await api(`/profiles/${state.editingId}`, { method: "PATCH", body: JSON.stringify(payload) });
-      state.profiles = state.profiles.map(profile => profile.id === saved.id ? saved : profile);
+    let savedProfile = null;
+    const isEditing = Boolean(state.editingId);
+    if (isEditing) {
+      savedProfile = await api(`/profiles/${state.editingId}`, { method: "PATCH", body: JSON.stringify(payload) });
+      state.profiles = state.profiles.map(profile => profile.id === savedProfile.id ? savedProfile : profile);
       toast("已保存");
     } else {
-      await api("/profiles", { method: "POST", body: JSON.stringify(payload) });
-      toast("创建成功");
+      savedProfile = await api("/profiles", { method: "POST", body: JSON.stringify(payload) });
+      if (typeof form.onCreated !== "function") toast("创建成功");
+    }
+    if (!isEditing && typeof form.onCreated === "function" && savedProfile) {
+      await form.onCreated(savedProfile);
+    }
+    if (isEditing && typeof form.onSaved === "function" && savedProfile) {
+      await form.onSaved(savedProfile);
     }
     if (profileForm === form) closeModal("profileMask");
     await refreshProxies();

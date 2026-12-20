@@ -318,6 +318,16 @@ def agent_icon_png(name: str):
     return FileResponse(path, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
 
+@router.get("/assets/brands/{name}.png")
+def brand_icon_png(name: str):
+    if name not in ("doubao",):
+        raise HTTPException(404)
+    path = config.WEB_DIR / "assets" / "brands" / f"{name}.png"
+    if not path.is_file():
+        raise HTTPException(404)
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+
 _SAFE_FONT_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _FONT_MIME_TYPES: dict[str, str] = {
     ".woff2": "font/woff2",

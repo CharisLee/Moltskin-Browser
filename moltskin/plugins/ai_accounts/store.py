@@ -4,10 +4,13 @@ for the ``ai_accounts`` Moltskin plugin.
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import os
+from pathlib import Path
 import sqlite3
+import threading
 import time
 from typing import Any
 from urllib.parse import urlparse
@@ -22,6 +25,7 @@ from moltskin.services.core import (
     live_view,
     recycle,
     social_accounts,
+    window_manager,
 )
 
 from . import providers as provider_catalog
@@ -32,7 +36,15 @@ DEFAULT_PLUGIN_SETTINGS: dict[str, Any] = {
     "sync_interval_mins": 0,
     "default_run_mode": "web",
     "auto_launch_on_smart_switch": False,
+    "warm_pool_limit": 3,
 }
+
+# Track only accounts launched via the AI Accounts hub so LRU eviction NEVER
+# touches browser profiles opened by other Moltskin modules.
+_WARM_POOL_LOCK = threading.Lock()
+_WARM_POOL_LRU: OrderedDict[str, float] = OrderedDict()
+# Cache last applied docked bounds per profile_id so warm switches skip CDP completely (~5ms).
+_DOCKED_BOUNDS_CACHE: dict[str, tuple[int, int, int, int]] = {}
 
 
 def ensure_tables(conn: sqlite3.Connection) -> None:
@@ -92,6 +104,7 @@ def get_plugin_settings() -> dict[str, Any]:
     merged["sync_interval_mins"] = max(0, min(120, int(merged.get("sync_interval_mins") or 0)))
     merged["default_run_mode"] = "protocol" if merged.get("default_run_mode") == "protocol" else "web"
     merged["auto_launch_on_smart_switch"] = bool(merged.get("auto_launch_on_smart_switch", False))
+    merged["warm_pool_limit"] = max(1, min(8, int(merged.get("warm_pool_limit") or 3)))
     return merged
 
 
@@ -103,8 +116,358 @@ def update_plugin_settings(payload: dict[str, Any]) -> dict[str, Any]:
         cur["default_run_mode"] = payload["default_run_mode"]
     if "auto_launch_on_smart_switch" in payload:
         cur["auto_launch_on_smart_switch"] = bool(payload["auto_launch_on_smart_switch"])
+    if "warm_pool_limit" in payload:
+        cur["warm_pool_limit"] = max(1, min(8, int(payload["warm_pool_limit"] or 3)))
     db.set_setting(PLUGIN_SETTINGS_KEY, cur)
     return cur
+
+
+def _stop_profile_sessions(profile_id: str) -> bool:
+    """Gracefully stop live viewport + active Chromium session(s) for ``profile_id``."""
+    with _WARM_POOL_LOCK:
+        _DOCKED_BOUNDS_CACHE.pop(profile_id, None)
+    with db.session() as conn:
+        sess_rows = conn.execute(
+            "SELECT id FROM sessions WHERE profile_id=? AND state IN ('starting','running','stopping') "
+            "ORDER BY started_at DESC",
+            (profile_id,),
+        ).fetchall()
+    live_view.live_manager.stop(profile_id)
+    stopped = False
+    for row in sess_rows:
+        try:
+            launcher.stop(str(row["id"]))
+            stopped = True
+        except Exception:  # noqa: BLE001
+            pass
+    return stopped
+
+
+def _prepare_warm_pool_slot(
+    account_id: str,
+    *,
+    allowed_profile_ids: frozenset[str] | None = None,
+) -> tuple[sqlite3.Row, bool, list[dict[str, str]], int]:
+    """Validate account ACL, update AI Hub LRU, and evict oldest AI-Hub session if at cap."""
+    settings = get_plugin_settings()
+    pool_limit = int(settings["warm_pool_limit"])
+
+    with db.session() as conn:
+        ensure_tables(conn)
+        rows = _fetch_account_rows(conn, account_id=account_id)
+        if not rows:
+            raise KeyError("AI 账号不存在")
+        target_row = rows[0]
+        target_profile_id = str(target_row["profile_id"])
+        if allowed_profile_ids is not None and target_profile_id not in allowed_profile_ids:
+            raise PermissionError("无权操作该账号对应的浏览器窗口")
+        all_rows = _fetch_account_rows(conn, provider_id="all")
+
+    by_id = {str(r["id"]): r for r in all_rows}
+    already_running = str(target_row["profile_status"] or "") == "running"
+    evicted: list[dict[str, str]] = []
+
+    with _WARM_POOL_LOCK:
+        for aid in list(_WARM_POOL_LRU.keys()):
+            r = by_id.get(aid)
+            if r is None or (aid != account_id and str(r["profile_status"] or "") != "running"):
+                _WARM_POOL_LRU.pop(aid, None)
+                if r is not None:
+                    _DOCKED_BOUNDS_CACHE.pop(str(r["profile_id"]), None)
+        _WARM_POOL_LRU[account_id] = time.monotonic()
+        _WARM_POOL_LRU.move_to_end(account_id)
+
+        to_evict_ids: list[str] = []
+        if not already_running:
+            active_others = [
+                aid
+                for aid in _WARM_POOL_LRU.keys()
+                if aid != account_id
+                and aid in by_id
+                and str(by_id[aid]["profile_status"] or "") == "running"
+                and (allowed_profile_ids is None or str(by_id[aid]["profile_id"]) in allowed_profile_ids)
+            ]
+            while len(active_others) >= pool_limit and active_others:
+                victim = active_others.pop(0)
+                _WARM_POOL_LRU.pop(victim, None)
+                to_evict_ids.append(victim)
+
+    for victim_id in to_evict_ids:
+        vrow = by_id.get(victim_id)
+        if vrow is None:
+            continue
+        vpid = str(vrow["profile_id"])
+        if _stop_profile_sessions(vpid):
+            evicted.append(
+                {
+                    "account_id": victim_id,
+                    "profile_id": vpid,
+                    "display_name": str(vrow["alias"] or vrow["email"] or vrow["profile_name"] or victim_id),
+                }
+            )
+
+    return target_row, already_running, evicted, pool_limit
+
+
+def _normalize_dock_bounds(raw: dict[str, Any] | None) -> dict[str, int] | None:
+    if not isinstance(raw, dict):
+        return None
+    try:
+        return {
+            "left": max(-7680, min(7680, int(round(float(raw["left"]))))),
+            "top": max(-4320, min(4320, int(round(float(raw["top"]))))),
+            "width": max(480, min(7680, int(round(float(raw["width"]))))),
+            "height": max(360, min(4320, int(round(float(raw["height"]))))),
+        }
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def activate_embed_session(
+    account_id: str,
+    *,
+    allowed_profile_ids: frozenset[str] | None = None,
+) -> dict[str, Any]:
+    """Ensure ``account_id`` is running in background while enforcing AI Hub's warm-pool cap.
+
+    Only evicts least-recently-used sessions previously launched through AI Hub so
+    other Moltskin modules' browser windows and memory quota are never disrupted.
+    """
+    target_row, already_running, evicted, pool_limit = _prepare_warm_pool_slot(
+        account_id,
+        allowed_profile_ids=allowed_profile_ids,
+    )
+    target_profile_id = str(target_row["profile_id"])
+
+    launched_now = False
+    if not already_running:
+        try:
+            launcher.launch(target_profile_id, background=True)
+            launched_now = True
+        except launcher.LaunchError as exc:
+            if exc.code != "PROFILE_LOCKED":
+                raise
+
+    with db.session() as conn:
+        prov_map = {p.id: p for p in provider_catalog.list_all_providers(conn)}
+        refreshed = _fetch_account_rows(conn, account_id=account_id)[0]
+        acc_data = _serialize_account_row(refreshed, prov_map)
+
+    return {
+        "account": acc_data,
+        "already_running": already_running,
+        "launched": launched_now,
+        "evicted": evicted,
+        "warm_pool_limit": pool_limit,
+    }
+
+
+def try_fast_dock_focus(
+    account_id: str,
+    bounds: dict[str, Any] | None = None,
+    *,
+    force_bounds: bool = False,
+    allowed_profile_ids: frozenset[str] | None = None,
+) -> dict[str, Any] | None:
+    """Ultra-fast (<5ms) main-thread path when switching to an already-docked warm profile.
+
+    Calling macOS AppKit ``NSRunningApplication.activateWithOptions:`` on a worker thread
+    incurs a 1000ms RunLoop stall, whereas on the main asyncio thread it completes in <1ms.
+    Returns ``None`` if cold launch or CDP bounds alignment is needed.
+    """
+    if force_bounds:
+        return None
+    t0 = time.monotonic()
+    norm_bounds = _normalize_dock_bounds(bounds)
+    bounds_key = (
+        (norm_bounds["left"], norm_bounds["top"], norm_bounds["width"], norm_bounds["height"])
+        if norm_bounds
+        else None
+    )
+
+    with db.session() as conn:
+        ensure_tables(conn)
+        rows = _fetch_account_rows(conn, account_id=account_id)
+        if not rows:
+            raise KeyError("AI 账号不存在")
+        target_row = rows[0]
+        target_profile_id = str(target_row["profile_id"])
+        if allowed_profile_ids is not None and target_profile_id not in allowed_profile_ids:
+            raise PermissionError("无权操作该账号对应的浏览器窗口")
+        if str(target_row["profile_status"] or "") != "running":
+            return None
+        with _WARM_POOL_LOCK:
+            cached_key = _DOCKED_BOUNDS_CACHE.get(target_profile_id)
+            if norm_bounds and cached_key != bounds_key:
+                return None
+            _WARM_POOL_LRU[account_id] = time.monotonic()
+            _WARM_POOL_LRU.move_to_end(account_id)
+        prov_map = {p.id: p for p in provider_catalog.list_all_providers(conn)}
+        acc_data = _serialize_account_row(target_row, prov_map)
+
+    profile_dir = config.stored_profile_directory(target_profile_id, str(target_row["user_data_dir"]))
+    pos_res = window_manager.position_and_focus_profile_window(
+        profile_dir,
+        norm_bounds,
+        apply_bounds=False,
+    )
+    settings = get_plugin_settings()
+    return {
+        "account": acc_data,
+        "already_running": True,
+        "launched": False,
+        "evicted": [],
+        "warm_pool_limit": int(settings["warm_pool_limit"]),
+        "bounds_applied": False,
+        "focused": bool(pos_res.get("focused")),
+        "bounds": norm_bounds,
+        "elapsed_ms": round((time.monotonic() - t0) * 1000, 1),
+    }
+
+
+def get_account_profile_dir(account_id: str) -> Path | None:
+    """Resolve the stored profile directory path for ``account_id``."""
+    with db.session() as conn:
+        ensure_tables(conn)
+        row = conn.execute(
+            "SELECT a.profile_id, p.user_data_dir FROM ext_ai_accounts a "
+            "JOIN profiles p ON p.id = a.profile_id WHERE a.id = ?",
+            (account_id,),
+        ).fetchone()
+    if row is None:
+        return None
+    return config.stored_profile_directory(str(row["profile_id"]), str(row["user_data_dir"]))
+
+
+def dock_account_window(
+    account_id: str,
+    bounds: dict[str, Any] | None = None,
+    *,
+    force_bounds: bool = False,
+    defer_focus: bool = False,
+    allowed_profile_ids: frozenset[str] | None = None,
+) -> dict[str, Any]:
+    """Launch (if needed), snap to the docked right-pane rectangle, and raise a true Chromium window.
+
+    Warm switches to an already-docked profile skip CDP entirely and invoke fast in-process
+    OS activation (<5ms on the main thread), giving zero-latency native rendering and input.
+    """
+    t0 = time.monotonic()
+    norm_bounds = _normalize_dock_bounds(bounds)
+    bounds_key = (
+        (norm_bounds["left"], norm_bounds["top"], norm_bounds["width"], norm_bounds["height"])
+        if norm_bounds
+        else None
+    )
+
+    target_row, already_running, evicted, pool_limit = _prepare_warm_pool_slot(
+        account_id,
+        allowed_profile_ids=allowed_profile_ids,
+    )
+    target_profile_id = str(target_row["profile_id"])
+    profile_dir = config.stored_profile_directory(target_profile_id, str(target_row["user_data_dir"]))
+
+    # Stop any live screencast relay on this profile so docked true-window mode uses zero projection CPU.
+    live_view.live_manager.stop(target_profile_id)
+
+    launched_now = False
+    if not already_running:
+        with _WARM_POOL_LOCK:
+            _DOCKED_BOUNDS_CACHE.pop(target_profile_id, None)
+        try:
+            launcher.launch(target_profile_id, background=False)
+            launched_now = True
+        except launcher.LaunchError as exc:
+            if exc.code != "PROFILE_LOCKED":
+                raise
+        if norm_bounds:
+            # Wait briefly for Chromium's DevToolsActivePort so first-launch bounds snap cleanly.
+            deadline = time.monotonic() + 6.0
+            port_file = profile_dir / "DevToolsActivePort"
+            while time.monotonic() < deadline and not port_file.is_file():
+                time.sleep(0.1)
+
+    with _WARM_POOL_LOCK:
+        cached_key = _DOCKED_BOUNDS_CACHE.get(target_profile_id)
+    need_bounds = bool(norm_bounds) and (launched_now or force_bounds or cached_key != bounds_key)
+
+    pos_kwargs: dict[str, Any] = {"apply_bounds": need_bounds, "timeout": 4.0}
+    if defer_focus:
+        pos_kwargs["focus"] = False
+    pos_res = window_manager.position_and_focus_profile_window(
+        profile_dir,
+        norm_bounds,
+        **pos_kwargs,
+    )
+    # On a fresh launch, the first page target can appear a few hundred ms after DevToolsActivePort.
+    if need_bounds and launched_now and not pos_res.get("bounds_applied"):
+        for _ in range(3):
+            time.sleep(0.25)
+            retry_kwargs: dict[str, Any] = {"apply_bounds": True, "timeout": 3.0}
+            if defer_focus:
+                retry_kwargs["focus"] = False
+            pos_res = window_manager.position_and_focus_profile_window(
+                profile_dir,
+                norm_bounds,
+                **retry_kwargs,
+            )
+            if pos_res.get("bounds_applied"):
+                break
+
+    if pos_res.get("bounds_applied") and bounds_key is not None:
+        with _WARM_POOL_LOCK:
+            _DOCKED_BOUNDS_CACHE[target_profile_id] = bounds_key
+
+    with db.session() as conn:
+        prov_map = {p.id: p for p in provider_catalog.list_all_providers(conn)}
+        refreshed = _fetch_account_rows(conn, account_id=account_id)[0]
+        acc_data = _serialize_account_row(refreshed, prov_map)
+
+    return {
+        "account": acc_data,
+        "already_running": already_running,
+        "launched": launched_now,
+        "evicted": evicted,
+        "warm_pool_limit": pool_limit,
+        "bounds_applied": bool(pos_res.get("bounds_applied")),
+        "focused": bool(pos_res.get("focused")),
+        "bounds": pos_res.get("bounds") or norm_bounds,
+        "elapsed_ms": round((time.monotonic() - t0) * 1000, 1),
+    }
+
+
+def release_warm_pool(
+    *,
+    keep_account_id: str = "",
+    allowed_profile_ids: frozenset[str] | None = None,
+) -> dict[str, Any]:
+    """Gracefully stop running background sessions belonging to AI Hub accounts."""
+    with db.session() as conn:
+        ensure_tables(conn)
+        rows = _fetch_account_rows(conn, provider_id="all")
+
+    stopped_items: list[dict[str, str]] = []
+    for r in rows:
+        aid = str(r["id"])
+        pid = str(r["profile_id"])
+        if keep_account_id and aid == keep_account_id:
+            continue
+        if allowed_profile_ids is not None and pid not in allowed_profile_ids:
+            continue
+        if str(r["profile_status"] or "") != "running":
+            continue
+        if _stop_profile_sessions(pid):
+            stopped_items.append(
+                {
+                    "account_id": aid,
+                    "profile_id": pid,
+                    "display_name": str(r["alias"] or r["email"] or r["profile_name"] or aid),
+                }
+            )
+        with _WARM_POOL_LOCK:
+            _WARM_POOL_LRU.pop(aid, None)
+
+    return {"released": len(stopped_items), "items": stopped_items}
 
 
 # ---------------------------------------------------------------------------
@@ -159,6 +522,20 @@ def _parse_cookie_input(raw: Any, provider: provider_catalog.ProviderSpec) -> tu
 # ---------------------------------------------------------------------------
 # Serialization & Availability Scoring (Smart Switch & Quota Sort)
 # ---------------------------------------------------------------------------
+
+
+def _effective_probe_auth_state(probe: quota_probes.ProbeResult, previous_auth_state: str | None = None) -> str:
+    """Resolve persisted auth_state without falsely marking never-logged-in accounts as logged_out.
+
+    - Brand-new / never-logged-in 0-Cookie accounts stay in ``unknown`` ("待登录").
+    - Previously ``authenticated`` or already ``logged_out`` accounts that now have 0 cookies
+      transition to (or remain in) ``logged_out`` ("登录已失效").
+    """
+    if probe.cookie_count == 0 and probe.auth_state in ("unknown", "logged_out"):
+        if previous_auth_state in ("authenticated", "logged_out"):
+            return "logged_out"
+        return "unknown"
+    return probe.auth_state
 
 
 def _format_cookie_expiry_meta(expires_at: float | None, session_only: bool, cookie_count: int, now_ts: float) -> dict[str, Any]:
@@ -445,30 +822,31 @@ def _collect_alerts(accounts: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 }
             )
         ce = acc.get("cookie_expiry") or {}
-        if ce.get("expired"):
-            alerts.append(
-                {
-                    "account_id": acc["id"],
-                    "provider_id": acc["provider_id"],
-                    "provider_short": acc["provider_short"],
-                    "display_name": acc["display_name"],
-                    "severity": "danger",
-                    "kind": "cookie_expired",
-                    "message": "Cookie 已过期",
-                }
-            )
-        elif ce.get("expiring_soon"):
-            alerts.append(
-                {
-                    "account_id": acc["id"],
-                    "provider_id": acc["provider_id"],
-                    "provider_short": acc["provider_short"],
-                    "display_name": acc["display_name"],
-                    "severity": "warn",
-                    "kind": "cookie_expiring",
-                    "message": str(ce.get("short") or "Cookie 即将过期"),
-                }
-            )
+        if acc["auth_state"] != "unknown":
+            if ce.get("expired"):
+                alerts.append(
+                    {
+                        "account_id": acc["id"],
+                        "provider_id": acc["provider_id"],
+                        "provider_short": acc["provider_short"],
+                        "display_name": acc["display_name"],
+                        "severity": "danger",
+                        "kind": "cookie_expired",
+                        "message": "Cookie 已过期",
+                    }
+                )
+            elif ce.get("expiring_soon"):
+                alerts.append(
+                    {
+                        "account_id": acc["id"],
+                        "provider_id": acc["provider_id"],
+                        "provider_short": acc["provider_short"],
+                        "display_name": acc["display_name"],
+                        "severity": "warn",
+                        "kind": "cookie_expiring",
+                        "message": str(ce.get("short") or "Cookie 即将过期"),
+                    }
+                )
         if acc["cooldown_remaining_secs"] > 0:
             mins = max(1, (acc["cooldown_remaining_secs"] + 59) // 60)
             alerts.append(
@@ -485,13 +863,29 @@ def _collect_alerts(accounts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return alerts
 
 
-def list_workspace_state(provider_id: str = "all", query: str = "") -> dict[str, Any]:
+def get_account_profile_id(account_id: str) -> str | None:
+    """Return the bound Moltskin ``profile_id`` for an AI account, or ``None`` if absent."""
+    with db.session() as conn:
+        ensure_tables(conn)
+        row = conn.execute("SELECT profile_id FROM ext_ai_accounts WHERE id = ?", (account_id,)).fetchone()
+    return str(row["profile_id"]) if row is not None else None
+
+
+def list_workspace_state(
+    provider_id: str = "all",
+    query: str = "",
+    *,
+    allowed_profile_ids: frozenset[str] | None = None,
+) -> dict[str, Any]:
     now = time.time()
     with db.session() as conn:
         ensure_tables(conn)
         provs = provider_catalog.list_all_providers(conn)
         prov_map = {p.id: p for p in provs}
         all_rows = _fetch_account_rows(conn, provider_id="all")
+
+    if allowed_profile_ids is not None:
+        all_rows = [r for r in all_rows if str(r["profile_id"]) in allowed_profile_ids]
 
     all_accounts = [_serialize_account_row(r, prov_map, now_ts=now) for r in all_rows]
     counts: dict[str, int] = {p.id: 0 for p in provs}
@@ -541,8 +935,8 @@ def list_workspace_state(provider_id: str = "all", query: str = "") -> dict[str,
     }
 
 
-def get_overview() -> dict[str, Any]:
-    state = list_workspace_state(provider_id="all", query="")
+def get_overview(*, allowed_profile_ids: frozenset[str] | None = None) -> dict[str, Any]:
+    state = list_workspace_state(provider_id="all", query="", allowed_profile_ids=allowed_profile_ids)
     by_provider: list[dict[str, Any]] = []
     for prov in state["providers"]:
         accs = [a for a in state["accounts"] if a["provider_id"] == prov["id"]]
@@ -753,7 +1147,7 @@ def create_account(payload: dict[str, Any]) -> dict[str, Any]:
                 alias if "@" in alias else "",
                 run_mode,
                 next_sort,
-                init_probe.auth_state,
+                _effective_probe_auth_state(init_probe, None),
                 init_probe.cookie_expires_at,
                 1 if init_probe.cookie_session_only else 0,
                 init_probe.cookie_count,
@@ -769,7 +1163,7 @@ def create_account(payload: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def discover_existing_profiles() -> dict[str, Any]:
+def discover_existing_profiles(*, allowed_profile_ids: frozenset[str] | None = None) -> dict[str, Any]:
     """Scan existing Moltskin profiles tagged with AI platforms/URLs and link unlinked ones."""
     ts = db.now()
     linked: list[dict[str, Any]] = []
@@ -783,6 +1177,9 @@ def discover_existing_profiles() -> dict[str, Any]:
         }
         profiles = conn.execute("SELECT * FROM profiles ORDER BY sort_order ASC, created_at ASC").fetchall()
         for prof in profiles:
+            pid = str(prof["id"])
+            if allowed_profile_ids is not None and pid not in allowed_profile_ids:
+                continue
             urls: list[str] = []
             try:
                 raw_urls = json.loads(prof["startup_urls"] or "[]")
@@ -793,7 +1190,6 @@ def discover_existing_profiles() -> dict[str, Any]:
             inferred = provider_catalog.infer_provider_from_url_or_platform(str(prof["social_platform"] or ""), urls)
             if not inferred or inferred not in prov_map:
                 continue
-            pid = str(prof["id"])
             if (pid, inferred) in existing_pairs:
                 continue
             prov = prov_map[inferred]
@@ -821,7 +1217,7 @@ def discover_existing_profiles() -> dict[str, Any]:
                     alias,
                     alias if "@" in alias else "",
                     next_sort,
-                    init_probe.auth_state,
+                    _effective_probe_auth_state(init_probe, None),
                     init_probe.cookie_expires_at,
                     1 if init_probe.cookie_session_only else 0,
                     init_probe.cookie_count,
@@ -897,7 +1293,7 @@ def update_account(account_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         if cookie_updated:
             prof_dict = dict(conn.execute("SELECT * FROM profiles WHERE id = ?", (profile_id,)).fetchone())
             probe = quota_probes.probe_account(prof_dict, None, prov, allow_network=False)
-            auth_state = probe.auth_state
+            auth_state = _effective_probe_auth_state(probe, auth_state)
             cookie_exp = probe.cookie_expires_at
             cookie_sess = 1 if probe.cookie_session_only else 0
             cookie_cnt = probe.cookie_count
@@ -948,7 +1344,7 @@ def remove_account(account_id: str, *, trash_profile: bool = False) -> dict[str,
     trashed = False
     if trash_profile:
         try:
-            recycle.move_to_trash(profile_id, actor="ai-accounts-plugin")
+            recycle.archive(profile_id)
             trashed = True
         except Exception:  # noqa: BLE001
             trashed = False
@@ -1077,15 +1473,16 @@ def refresh_account_quota(account_id: str, *, allow_network: bool = True) -> dic
         if probe.email and (not alias or alias == str(prof_row.get("name") or "") or alias == prov.short_name):
             alias = probe.email
         avatar = probe.avatar_url or str(cur_row["avatar_url"] or "")
+        eff_auth_state = _effective_probe_auth_state(probe, str(cur_row["auth_state"] or "unknown"))
         detail_json = (
             json.dumps(probe.quota_detail.to_dict(), ensure_ascii=False)
             if probe.quota_detail is not None
-            else (str(cur_row["quota_detail_json"] or "{}") if probe.auth_state != "logged_out" else "{}")
+            else (str(cur_row["quota_detail_json"] or "{}") if eff_auth_state != "logged_out" else "{}")
         )
-        quota_text = probe.quota_text if probe.quota_text else ("" if probe.auth_state == "logged_out" else str(cur_row["quota_text"] or ""))
-        used_pct = probe.quota_used_percent if probe.quota_detail is not None else (None if probe.auth_state == "logged_out" else cur_row["quota_used_percent"])
-        rem_pct = probe.quota_remaining_percent if probe.quota_detail is not None else (None if probe.auth_state == "logged_out" else cur_row["quota_remaining_percent"])
-        reset_text = probe.reset_text if probe.quota_detail is not None else ("" if probe.auth_state == "logged_out" else str(cur_row["reset_text"] or ""))
+        quota_text = probe.quota_text if probe.quota_text else ("" if eff_auth_state == "logged_out" else str(cur_row["quota_text"] or ""))
+        used_pct = probe.quota_used_percent if probe.quota_detail is not None else (None if eff_auth_state == "logged_out" else cur_row["quota_used_percent"])
+        rem_pct = probe.quota_remaining_percent if probe.quota_detail is not None else (None if eff_auth_state == "logged_out" else cur_row["quota_remaining_percent"])
+        reset_text = probe.reset_text if probe.quota_detail is not None else ("" if eff_auth_state == "logged_out" else str(cur_row["reset_text"] or ""))
 
         conn.execute(
             """
@@ -1111,7 +1508,7 @@ def refresh_account_quota(account_id: str, *, allow_network: bool = True) -> dic
                 alias,
                 email,
                 avatar,
-                probe.auth_state,
+                eff_auth_state,
                 quota_text,
                 used_pct,
                 rem_pct,
@@ -1131,9 +1528,16 @@ def refresh_account_quota(account_id: str, *, allow_network: bool = True) -> dic
         return _serialize_account_row(updated, prov_map)
 
 
-def refresh_all_quotas(provider_id: str = "all", *, allow_network: bool = True) -> dict[str, Any]:
+def refresh_all_quotas(
+    provider_id: str = "all",
+    *,
+    allow_network: bool = True,
+    allowed_profile_ids: frozenset[str] | None = None,
+) -> dict[str, Any]:
     with db.session() as conn:
         rows = _fetch_account_rows(conn, provider_id=provider_id)
+    if allowed_profile_ids is not None:
+        rows = [r for r in rows if str(r["profile_id"]) in allowed_profile_ids]
     ids = [str(r["id"]) for r in rows]
     if not ids:
         return {"refreshed": 0, "failed": 0, "accounts": []}
@@ -1161,6 +1565,7 @@ def smart_switch(
     *,
     exclude_account_id: str = "",
     open_browser: bool = False,
+    allowed_profile_ids: frozenset[str] | None = None,
 ) -> dict[str, Any]:
     """Select the highest-remaining-quota healthy account for ``provider_id``."""
     if not provider_id or provider_id == "all":
@@ -1171,6 +1576,9 @@ def smart_switch(
         provs = provider_catalog.list_all_providers(conn)
         prov_map = {p.id: p for p in provs}
         rows = _fetch_account_rows(conn, provider_id=provider_id)
+
+    if allowed_profile_ids is not None:
+        rows = [r for r in rows if str(r["profile_id"]) in allowed_profile_ids]
 
     accounts = [_serialize_account_row(r, prov_map, now_ts=now) for r in rows]
     if not accounts:
@@ -1213,7 +1621,11 @@ def smart_switch(
     }
 
 
-def sort_by_quota(provider_id: str = "all") -> dict[str, Any]:
+def sort_by_quota(
+    provider_id: str = "all",
+    *,
+    allowed_profile_ids: frozenset[str] | None = None,
+) -> dict[str, Any]:
     """Sort accounts by remaining quota & availability descending and persist ``sort_order``."""
     now = time.time()
     ts = db.now()
@@ -1222,6 +1634,8 @@ def sort_by_quota(provider_id: str = "all") -> dict[str, Any]:
         provs = provider_catalog.list_all_providers(conn)
         prov_map = {p.id: p for p in provs}
         rows = _fetch_account_rows(conn, provider_id=provider_id)
+        if allowed_profile_ids is not None:
+            rows = [r for r in rows if str(r["profile_id"]) in allowed_profile_ids]
         accounts = [_serialize_account_row(r, prov_map, now_ts=now) for r in rows]
 
         by_prov: dict[str, list[dict[str, Any]]] = {}

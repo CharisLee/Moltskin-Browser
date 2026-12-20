@@ -36,6 +36,8 @@ WM_CLOSE = 0x0010
 SW_RESTORE = 9
 SWP_NOSIZE = 0x0001
 SWP_NOMOVE = 0x0002
+SWP_NOZORDER = 0x0004
+SWP_NOACTIVATE = 0x0010
 SWP_SHOWWINDOW = 0x0040
 HWND_TOP = 0
 GENERIC_READ = 0x80000000
@@ -285,6 +287,44 @@ def bring_process_windows_to_front(pids: list[int]) -> None:
             bring_process_to_front(pid)
         except OSError:
             continue
+
+
+def set_process_window_bounds(
+    pid: int,
+    left: int,
+    top: int,
+    width: int,
+    height: int,
+) -> dict[str, int] | None:
+    """Move and resize the primary visible top-level window of ``pid`` on Windows."""
+    if sys.platform != "win32" or not isinstance(pid, int) or pid <= 0:
+        return None
+    user32 = _user32_lib()
+    handles = visible_windows(pid)
+    if not handles:
+        return None
+    main = max(handles, key=lambda hwnd: _window_area(user32, hwnd))
+    user32.ShowWindow(main, SW_RESTORE)
+    ok = user32.SetWindowPos(
+        main,
+        HWND_TOP,
+        int(left),
+        int(top),
+        int(width),
+        int(height),
+        SWP_NOZORDER | SWP_NOACTIVATE,
+    )
+    if not ok:
+        return None
+    rect = wintypes.RECT()
+    if user32.GetWindowRect(main, ctypes.byref(rect)):
+        return {
+            "left": int(rect.left),
+            "top": int(rect.top),
+            "width": max(1, int(rect.right - rect.left)),
+            "height": max(1, int(rect.bottom - rect.top)),
+        }
+    return {"left": int(left), "top": int(top), "width": int(width), "height": int(height)}
 
 
 def _query_command_line(pid: int) -> str | None:

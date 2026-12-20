@@ -122,6 +122,10 @@ const BARE_BRAND_RULES = [
   [/\bgrok\b/, "b-grok", "#09090b"],
   [/\bperplexity\b/, "b-perplexity", "#20808D"],
   [/\bdeepseek\b/, "b-deepseek", "#4D6BFE"],
+  [/\bmuse\b/, "b-muse-color", "#0064E0"],
+  [/\bcue\b|\bmanus\b/, "b-cue-color", "#429DFA"],
+  [/\bhark\b/, "b-hark", "#18181b"],
+  [/\bdoubao\b|\bxiaodou\b|豆包|小豆/, "img:/assets/brands/doubao.png", "#3b82f6"],
   [/\b(cli-x|twitter)\b|^x$|^x\s*[·\-]/, "b-x", "#09090b"],
   [/\bshopify\b/, "b-shopify", "#5E8E3E"],
   [/\bshopee\b/, "b-shopee", "#EE4D2D"],
@@ -163,6 +167,9 @@ const _DARK_MONO_COLORS = new Set(["#000", "#000000", "#09090b", "#0f172a", "#11
 window.bareBrandMarkHtml = function bareBrandMarkHtml(input, cls = "mem-row-ico is-bare", fallbackNeutral = true) {
   const hit = matchBareBrandSpec(input);
   if (hit?.kind === "brand") {
+    if (String(hit.sym || "").startsWith("img:")) {
+      return `<span class="${cls}" aria-hidden="true"><img class="brand-ico brand-ico-img" src="${hit.sym.slice(4)}" alt=""></span>`;
+    }
     const monoCls = _DARK_MONO_COLORS.has(String(hit.color || "").trim().toLowerCase()) ? " is-dark-mono" : "";
     return `<span class="${cls}${monoCls}" style="color:${hit.color}" aria-hidden="true"><svg class="brand-ico"><use href="#${hit.sym}"/></svg></span>`;
   }

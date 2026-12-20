@@ -11,14 +11,16 @@
     accounts: [],
     allAccounts: [],
     stats: { total: 0, running: 0, authenticated: 0, healthy: 0, exhausted: 0, alerts: 0 },
-    settings: { sync_interval_mins: 0, default_run_mode: "web", auto_launch_on_smart_switch: false },
+    settings: { sync_interval_mins: 0, default_run_mode: "web", auto_launch_on_smart_switch: false, warm_pool_limit: 3 },
     activeProviderFilter: "all",
     searchQuery: "",
     activeAccountId: localStorage.getItem("moltskin.aia.activeId") || "",
-    stageMode: localStorage.getItem("moltskin.aia.stageMode") || "embed", // embed | window
+    stageMode: localStorage.getItem("moltskin.aia.stageMode") || "dock", // dock | embed | window
+    stageView: localStorage.getItem("moltskin.aia.stageView") === "web" ? "web" : "quota", // dock | web | quota
     detailOpen: false,
     sortByQuota: false,
     embedAccountId: "",
+    activateSeq: 0,
     refreshing: new Set(),
     addTab: "new",
     pageOpen: false,
@@ -26,12 +28,29 @@
     busyIds: new Set(),
   };
 
+  /* ---- Side-by-Side Docked True Chromium 159 Workspace State ---- */
+  const dock = {
+    active: false,
+    savedBounds: null,
+    panelBounds: null,
+    watchTimer: null,
+    resizeTimer: null,
+    lastWatchKey: "",
+  };
+
   /* ---- Embedded Live Chromium Viewport State (reuses Moltskin binary WS bridge) ---- */
   const embed = {
     profileId: "",
+    lastStreamProfileId: "",
     targetId: "",
     ws: null,
+    connectSeq: 0,
+    connectedAt: 0,
     reconnectTimer: null,
+    resizeTimer: null,
+    resizeObserver: null,
+    lastFitW: 0,
+    lastFitH: 0,
     decoding: false,
     latestBuf: null,
     deviceWidth: 1280,
@@ -41,8 +60,36 @@
     wheelAcc: null,
     wheelRaf: 0,
     composing: false,
+    frameCache: new Map(), // profileId -> ImageBitmap (0ms instant switch preview)
+    touchedProfiles: new Set(), // relays to release cleanly when leaving AI Accounts page
     decoder: new TextDecoder("utf-8"),
   };
+
+  const PROVIDER_UI_ORDER = [
+    "chatgpt", "claude", "gemini", "muse", "cue", "hark",
+    "deepseek", "grok", "xiaodou", "perplexity", "instinct",
+  ];
+  const QUICK_CREATE_PROVIDERS = [
+    "chatgpt", "claude", "gemini",
+    "muse", "cue", "hark",
+    "deepseek", "grok", "xiaodou",
+  ];
+
+  function sortProvidersForUi(list) {
+    return [...(list || [])].sort((a, b) => {
+      if (Boolean(a.is_custom) !== Boolean(b.is_custom)) return a.is_custom ? 1 : -1;
+      const ra = PROVIDER_UI_ORDER.indexOf(a.id || a.provider_id);
+      const rb = PROVIDER_UI_ORDER.indexOf(b.id || b.provider_id);
+      const ka = ra >= 0 ? ra : PROVIDER_UI_ORDER.length + 1;
+      const kb = rb >= 0 ? rb : PROVIDER_UI_ORDER.length + 1;
+      if (ka !== kb) return ka - kb;
+      return String(a.name || "").localeCompare(String(b.name || ""));
+    });
+  }
+
+  function providerById(pid) {
+    return aia.providers.find((p) => p.id === pid) || null;
+  }
 
   function getActiveAccount() {
     return aia.accounts.find((x) => x.id === aia.activeAccountId) || null;
@@ -66,11 +113,15 @@
   }
 
   function accountStatusText(acc) {
-    if (acc.auth_state === "logged_out" || acc.cookie_expiry?.expired) return { text: "登录已失效", tone: "err" };
+    if (acc.auth_state === "logged_out" || (acc.auth_state === "authenticated" && acc.cookie_expiry?.expired)) {
+      return { text: "登录已失效", tone: "err" };
+    }
     if (acc.auth_state === "error" || acc.last_error) return { text: "同步失败", tone: "err" };
     if (acc.cooldown_remaining_secs > 0) return { text: "冷却中", tone: "warn" };
     if (acc.exhausted) return { text: "已用尽", tone: "err" };
-    if (acc.auth_state !== "authenticated") return { text: "待同步", tone: "" };
+    if (acc.auth_state !== "authenticated") {
+      return { text: Number(acc.cookie_count || 0) > 0 ? "待同步" : "待登录", tone: "" };
+    }
     const left = remaining(acc);
     if (left === 0 && acc.has_extra_quota) return { text: "额外额度可用", tone: "ok" };
     if (quotaTone(left) === "warn") return { text: "额度偏低", tone: "warn" };
@@ -90,7 +141,10 @@
   }
 
   function providerIcon(acc) {
-    const color = ["chatgpt", "grok"].includes(acc.provider_id) ? "var(--text)" : acc.provider_color;
+    if (acc.provider_id === "xiaodou" || acc.provider_id === "doubao") {
+      return `<span class="aia-brand aia-brand-img"><img src="/assets/brands/doubao.png" alt=""></span>`;
+    }
+    const color = ["chatgpt", "grok", "hark"].includes(acc.provider_id) ? "var(--text)" : acc.provider_color;
     return `<span class="aia-brand" style="color:${esc(color)}">
       <svg aria-hidden="true"><use href="${esc(iconHref(acc.provider_icon))}"/></svg>
     </span>`;
@@ -108,6 +162,50 @@
     $("aiaProviderFilter").value = "all";
   }
 
+  function renderPlatformRail() {
+    const rail = $("aiaRail");
+    if (!rail) return;
+    const total = aia.allAccounts.length;
+    const withAccounts = aia.providers.filter((p) => p.count > 0);
+    const activeIds = new Set(withAccounts.map((p) => p.id));
+    const quickOthers = QUICK_CREATE_PROVIDERS
+      .map((id) => providerById(id))
+      .filter((p) => p && !activeIds.has(p.id));
+
+    const allBtn = `<button type="button" class="aia-rail-btn ${aia.activeProviderFilter === "all" ? "active" : ""}" data-aia-rail="all" title="全部 AI 平台 (${total})">
+      <svg class="i" aria-hidden="true"><use href="#i-aia-overview"/></svg>
+      ${total > 0 ? `<span class="aia-rail-cnt">${total > 99 ? "99+" : total}</span>` : ""}
+    </button>`;
+
+    const activeBtns = withAccounts.map((p) => `
+      <button type="button" class="aia-rail-btn ${aia.activeProviderFilter === p.id ? "active" : ""}" data-aia-rail="${esc(p.id)}" title="${esc(p.name)} (${p.count} 个账号)">
+        ${providerIcon({ provider_id: p.id, provider_color: p.color, provider_icon: p.icon })}
+        <span class="aia-rail-cnt">${p.count > 99 ? "99+" : p.count}</span>
+      </button>`).join("");
+
+    const quickBtns = quickOthers.map((p) => `
+      <button type="button" class="aia-rail-btn" data-aia-rail-add="${esc(p.id)}" title="快速添加 ${esc(p.name)} 账号" style="opacity:.62">
+        ${providerIcon({ provider_id: p.id, provider_color: p.color, provider_icon: p.icon })}
+      </button>`).join("");
+
+    rail.innerHTML = [
+      allBtn,
+      activeBtns ? `<span class="aia-rail-sep" aria-hidden="true"></span>${activeBtns}` : "",
+      quickBtns ? `<span class="aia-rail-sep" aria-hidden="true"></span>${quickBtns}` : "",
+    ].join("");
+  }
+
+  function renderPoolBar() {
+    const bar = $("aiaPoolBar");
+    if (!bar) return;
+    const running = aia.allAccounts.filter((x) => x.profile_status === "running").length;
+    const limit = Number(aia.settings?.warm_pool_limit || 3);
+    bar.hidden = running === 0;
+    if (running > 0 && $("aiaPoolText")) {
+      $("aiaPoolText").textContent = `热驻留 ${running}/${limit} · 秒切就绪`;
+    }
+  }
+
   // The state endpoint already returns all accounts. Filter immediately so
   // an earlier search cannot undo a subsequent account switch.
   function applyFilters() {
@@ -123,6 +221,8 @@
       aia.embedAccountId = "";
       setDetails(false);
     }
+    renderPlatformRail();
+    renderPoolBar();
     renderAccountList();
     renderStageHeaderAndBody();
     if (aia.detailOpen) renderDetailDrawer();
@@ -134,7 +234,7 @@
     try {
       const data = await api(`${EXT_API}/state`);
       if (version !== loadVersion) return;
-      aia.providers = data.providers || [];
+      aia.providers = sortProvidersForUi(data.providers || []);
       const order = new Map(aia.providers.map((p, index) => [p.id, index]));
       // Preserve the server's order within each provider, with pinned accounts first.
       aia.allAccounts = (data.accounts || []).sort((a, b) =>
@@ -165,32 +265,53 @@
     $("aiaCount").textContent = String(aia.accounts.length);
     $("aiaSortQuotaBtn").setAttribute("aria-pressed", String(aia.sortByQuota));
     $("aiaSortQuotaBtn").querySelector("span").textContent = aia.sortByQuota ? "恢复默认" : "额度排序";
-    host.innerHTML = visibleAccounts().map((acc) => {
+    const listHtml = visibleAccounts().map((acc) => {
       const active = acc.id === aia.activeAccountId;
       const left = remaining(acc);
       const state = accountStatusText(acc);
-      const label = acc.exhausted ? "已用尽" : left === null ? "待同步" : `剩 ${left}%`;
+      const label = acc.exhausted
+        ? "已用尽"
+        : left === null
+          ? (acc.auth_state === "unknown" && !acc.cookie_count ? "待登录" : "待同步")
+          : `剩 ${left}%`;
       const title = `${acc.provider_short} · ${acc.display_name}`;
-      const flag = acc.profile_status === "running" ? "运行中" : "";
+      const isRunning = acc.profile_status === "running";
+      const flag = isRunning ? "运行中" : "";
       const alert = state.tone === "err" || acc.cooldown_remaining_secs > 0;
       const tag = alert && state.text !== label ? state.text : flag;
-      return `<button type="button" class="aia-row ${active ? "active" : ""}" data-aia-account="${esc(acc.id)}" aria-pressed="${active}" title="${esc(title)}">
-        ${providerIcon(acc)}
+      const shortReset = String(acc.reset_text || "")
+        .replace(/^Weekly limit resets on\s+/i, "")
+        .replace(/^Resets\s+/i, "")
+        .replace(/\s*重置$/, "")
+        .trim();
+      const rowHint = aia.stageView === "dock"
+        ? "点击秒切右侧真窗 · 再次点击对齐窗口"
+        : "双击进入贴合真窗";
+      return `<button type="button" class="aia-row ${active ? "active" : ""}" data-aia-account="${esc(acc.id)}" aria-pressed="${active}" title="${esc(title)}（${rowHint}）">
+        <span class="aia-brand-wrap">
+          ${providerIcon(acc)}
+          ${isRunning ? '<i class="aia-live-dot" title="后台热驻留 · 秒切就绪"></i>' : ""}
+        </span>
         <span class="aia-row-main">
           <span class="aia-row-top">
             <strong data-no-i18n>${esc(title)}</strong>
             ${acc.pinned ? '<svg class="i"><use href="#i-pin"/></svg>' : ""}
-            ${tag ? `<small class="${state.tone}">${esc(tag)}</small>` : ""}
+            ${tag ? `<small class="${alert ? state.tone : "ok"}">${esc(tag)}</small>` : ""}
             ${active ? '<svg class="i"><use href="#i-check"/></svg>' : ""}
           </span>
           <span class="aia-row-quota ${quotaTone(left)}">
             <span class="aia-mini-bar"><span style="width:${left ?? 0}%"></span></span>
             <span>${esc(label)}</span>
+            ${shortReset ? `<span class="aia-row-reset" title="${esc(acc.reset_text)}">${esc(shortReset)}</span>` : ""}
           </span>
         </span>
       </button>`;
     }).join("");
-    if (focused) Array.from(host.children).find((el) => el.dataset.aiaAccount === focused)?.focus({ preventScroll: true });
+    if (host.dataset.sig !== listHtml) {
+      host.dataset.sig = listHtml;
+      host.innerHTML = listHtml;
+      if (focused) Array.from(host.children).find((el) => el.dataset.aiaAccount === focused)?.focus({ preventScroll: true });
+    }
   }
 
   /* ---------------- Hover Quota Detail Card ---------------- */
@@ -250,22 +371,58 @@
     if (card) card.hidden = true;
   }
 
+  function syncViewToggleUi() {
+    const seg = $("aiaViewSeg");
+    if (!seg) return;
+    seg.querySelectorAll("[data-aia-view]").forEach((btn) => {
+      const act = btn.dataset.aiaView === aia.stageView;
+      btn.classList.toggle("active", act);
+      btn.setAttribute("aria-selected", String(act));
+    });
+    $("aiaStageCol")?.classList.toggle("is-web-view", aia.stageView === "web");
+  }
+
   function renderStageHeaderAndBody() {
     const acc = getActiveAccount();
-    const live = !!acc && acc.id === aia.embedAccountId && acc.profile_status === "running" && aia.pageOpen;
+    const inWebView = !!acc && aia.pageOpen && (aia.stageView === "web" || acc.id === aia.embedAccountId);
+    const liveReady = inWebView && acc.profile_status === "running" && acc.id === aia.embedAccountId;
+    syncViewToggleUi();
     $("aiaStageHead").hidden = !acc;
-    $("aiaStagePlaceholder").hidden = live;
-    $("aiaEmbedChrome").hidden = !live;
-    $("aiaEmbedCanvasWrap").hidden = !live;
-    $("aiaDashboard").hidden = !acc;
+    $("aiaStagePlaceholder").hidden = inWebView;
+    $("aiaEmbedChrome").hidden = !inWebView;
+    $("aiaEmbedCanvasWrap").hidden = !inWebView;
+    $("aiaDashboard").hidden = !acc || inWebView;
     $("aiaEmpty").hidden = !!acc;
-    if (!live) teardownEmbedStream();
+    if (!inWebView) teardownEmbedStream();
     if (!acc) {
-      const filtered = aia.searchQuery || aia.activeProviderFilter !== "all";
-      $("aiaEmpty").innerHTML = `<svg class="i"><use href="#i-ai-hub"/></svg>
-        <h2>${filtered ? "未找到匹配的账号" : "暂无账号"}</h2>
-        ${filtered ? '<button type="button" class="btn" data-aia-clear>清除筛选</button>'
-          : '<button type="button" class="btn primary" data-aia-empty-add>添加账号</button><button type="button" class="aia-tool" data-aia-empty-discover>导入已有窗</button>'}`;
+      const filtered = Boolean(aia.searchQuery || aia.activeProviderFilter !== "all");
+      const emptyEl = $("aiaEmpty");
+      if (filtered) {
+        emptyEl.classList.remove("has-quick");
+        emptyEl.innerHTML = `<svg class="i"><use href="#i-ai-hub"/></svg>
+          <h2>未找到匹配的账号</h2>
+          <button type="button" class="btn" data-aia-clear>清除筛选</button>`;
+      } else {
+        const quickList = QUICK_CREATE_PROVIDERS.map((id) => providerById(id)).filter(Boolean);
+        const quickHtml = quickList.length
+          ? `<div class="aia-quick-grid">${quickList.map((p) => `
+              <button type="button" class="aia-quick-tile" data-aia-quick-prov="${esc(p.id)}">
+                ${providerIcon({ provider_id: p.id, provider_color: p.color, provider_icon: p.icon })}
+                <span class="aia-quick-name" data-no-i18n>${esc(p.short_name)}</span>
+                <svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>
+              </button>`).join("")}</div>`
+          : "";
+        emptyEl.classList.toggle("has-quick", Boolean(quickHtml));
+        emptyEl.innerHTML = `<svg class="i"><use href="#i-ai-hub"/></svg>
+          <h2>暂无账号</h2>
+          <p class="aia-empty-sub">优先选择同平台剩余额度最多的可用账号</p>
+          ${quickHtml}
+          <div class="aia-empty-actions">
+            <button type="button" class="btn primary" data-aia-empty-add>添加账号</button>
+            <button type="button" class="aia-tool" data-aia-empty-discover><svg class="i"><use href="#i-import"/></svg>导入已有窗</button>
+            <button type="button" class="aia-tool" data-aia-empty-custom><svg class="i"><use href="#i-globe"/></svg>自定义站点</button>
+          </div>`;
+      }
       return;
     }
 
@@ -273,13 +430,26 @@
     const label = acc.quota_window_label;
     const plan = label && label !== acc.provider_short ? `${acc.provider_short} · ${label}` : acc.provider_short;
     const status = accountStatusText(acc);
-    $("aiaIdentity").innerHTML = `${providerIcon(acc)}<div><strong data-no-i18n title="${esc(acc.display_name)}">${esc(acc.display_name)}</strong>
-      <span title="${esc(plan)}">${esc(plan)}</span></div>`;
+    const identityEl = $("aiaIdentity");
+    const idSig = `${acc.id}|${acc.provider_id}|${acc.display_name}|${plan}`;
+    if (identityEl.dataset.sig !== idSig) {
+      identityEl.dataset.sig = idSig;
+      identityEl.innerHTML = `${providerIcon(acc)}<div><strong data-no-i18n title="${esc(acc.display_name)}">${esc(acc.display_name)}</strong>
+        <span title="${esc(plan)}">${esc(plan)}</span></div>`;
+    }
     $("aiaStatus").className = status.tone;
-    $("aiaStatus").textContent = status.text;
+    $("aiaStatus").textContent = inWebView && left !== null
+      ? `${status.text} · 剩 ${left}%`
+      : status.text;
     $("aiaStageRefreshQuotaBtn").disabled = aia.refreshing.has(acc.id);
-    if (live) {
-      if (embed.profileId !== acc.profile_id || embed.ws?.readyState > WebSocket.OPEN) connectEmbedStream(acc.profile_id);
+    if (inWebView) {
+      if (liveReady) {
+        if (embed.profileId !== acc.profile_id || embed.ws?.readyState > WebSocket.OPEN) {
+          connectEmbedStream(acc.profile_id);
+        }
+      } else if (!aia.busyIds.has(acc.id)) {
+        activateAccountForEmbed(acc);
+      }
       return;
     }
 
@@ -289,7 +459,9 @@
     ring.setAttribute("class", quotaTone(left));
     $("aiaRemainingPct").innerHTML = left === null ? "—" : `${left}<small>%</small>`;
     $("aiaUsageLabel").textContent = left === null ? "额度信息" : "已用额度";
-    $("aiaUsed").textContent = left === null ? acc.quota_detail?.plan_value || acc.quota_text || "待同步" : `${100 - left}%`;
+    $("aiaUsed").textContent = left === null
+      ? acc.quota_detail?.plan_value || acc.quota_text || (acc.auth_state === "unknown" && !acc.cookie_count ? "请先打开网页登录" : "待同步")
+      : `${100 - left}%`;
     $("aiaReset").textContent = acc.reset_text?.replace(/\s*重置$/, "") || "未提供";
     $("aiaExpiry").textContent = acc.cookie_expiry?.short?.replace(/^Cookie\s*/, "") || "未提供";
     const notice = $("aiaQuotaNotice");
@@ -302,10 +474,67 @@
   }
 
   /* ---------------- Embedded Binary WebSocket LiveView Client ---------------- */
-  function teardownEmbedStream() {
+  function clearFrameCache() {
+    for (const bmp of embed.frameCache.values()) {
+      try { bmp.close(); } catch (_) {}
+    }
+    embed.frameCache.clear();
+  }
+
+  function storeCachedFrame(profileId, bmp) {
+    if (!profileId || !bmp) return;
+    const prev = embed.frameCache.get(profileId);
+    if (prev && prev !== bmp) {
+      try { prev.close(); } catch (_) {}
+    }
+    embed.frameCache.delete(profileId);
+    embed.frameCache.set(profileId, bmp);
+    while (embed.frameCache.size > 10) {
+      const oldestKey = embed.frameCache.keys().next().value;
+      const oldBmp = embed.frameCache.get(oldestKey);
+      embed.frameCache.delete(oldestKey);
+      try { oldBmp?.close(); } catch (_) {}
+    }
+  }
+
+  function paintCachedFrame(profileId) {
+    const bmp = embed.frameCache.get(profileId);
+    const canvas = $("aiaEmbedCanvas");
+    if (!bmp || !canvas) return false;
+    try {
+      if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+        canvas.width = bmp.width;
+        canvas.height = bmp.height;
+      }
+      const ctx = canvas.getContext("2d", { alpha: false });
+      ctx.drawImage(bmp, 0, 0);
+      return true;
+    } catch (_) {
+      embed.frameCache.delete(profileId);
+      return false;
+    }
+  }
+
+  function releaseAllEmbedRelays() {
+    const pids = new Set(embed.touchedProfiles);
+    if (embed.profileId) pids.add(embed.profileId);
+    if (embed.lastStreamProfileId) pids.add(embed.lastStreamProfileId);
+    embed.touchedProfiles.clear();
+    embed.lastStreamProfileId = "";
+    for (const pid of pids) {
+      api(`/profiles/${encodeURIComponent(pid)}/live`, { method: "DELETE" }).catch(() => {});
+    }
+  }
+
+  function teardownEmbedStream({ releaseIdleRelay = false } = {}) {
+    embed.connectSeq += 1;
     if (embed.reconnectTimer) {
       clearTimeout(embed.reconnectTimer);
       embed.reconnectTimer = null;
+    }
+    if (embed.resizeTimer) {
+      clearTimeout(embed.resizeTimer);
+      embed.resizeTimer = null;
     }
     if (embed.moveRaf) {
       cancelAnimationFrame(embed.moveRaf);
@@ -326,6 +555,9 @@
     }
     embed.profileId = "";
     embed.targetId = "";
+    if (releaseIdleRelay) {
+      releaseAllEmbedRelays();
+    }
   }
 
   function setEmbedStatus(text, isLive = false) {
@@ -347,10 +579,19 @@
       urlInput.value = meta.url;
     }
     if (Array.isArray(meta.tabs) && $("aiaEmbedTabs")) {
-      $("aiaEmbedTabs").innerHTML = meta.tabs.map((t) => {
-        const label = String(t.title || t.url || "新标签页").slice(0, 24);
-        return `<button type="button" class="aia-embed-tab ${t.active ? "active" : ""}" data-aia-tab="${esc(t.target_id)}" title="${esc(t.url || label)}"><span>${esc(label)}</span></button>`;
-      }).join("");
+      const tabsEl = $("aiaEmbedTabs");
+      const sig = meta.tabs.map((t) => `${t.target_id}:${t.active ? 1 : 0}:${t.title || t.url || ""}`).join("|");
+      if (tabsEl.dataset.sig !== sig) {
+        tabsEl.dataset.sig = sig;
+        const tabsHtml = meta.tabs.map((t) => {
+          const label = String(t.title || t.url || "新标签页").slice(0, 26);
+          return `<div class="aia-embed-tab ${t.active ? "active" : ""}" role="tab" aria-selected="${t.active ? "true" : "false"}" data-aia-tab="${esc(t.target_id)}" title="${esc(t.url || label)}">
+            <span class="aia-embed-tab-title">${esc(label)}</span>
+            <button type="button" class="aia-embed-tab-x" data-aia-tab-close="${esc(t.target_id)}" title="关闭标签页" aria-label="关闭标签页"><svg class="i"><use href="#i-x"/></svg></button>
+          </div>`;
+        }).join("");
+        tabsEl.innerHTML = `${tabsHtml}<button type="button" class="aia-embed-tab-add" data-aia-tab-new="1" title="新建标签页" aria-label="新建标签页"><svg class="i"><use href="#i-plus"/></svg></button>`;
+      }
     }
   }
 
@@ -382,19 +623,27 @@
         const blob = new Blob([new Uint8Array(buf, 4 + metaLen)], { type: "image/jpeg" });
         if (typeof createImageBitmap === "function") {
           const source = embed.ws;
+          const pidAtDecode = embed.profileId;
           const bmp = await createImageBitmap(blob);
           if (source !== embed.ws) {
             bmp.close();
             continue;
           }
-          if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+          const needResize = canvas.width === 0 || canvas.height === 0
+            || Math.abs((bmp.width / bmp.height) - (canvas.width / canvas.height)) > 0.015
+            || bmp.width > canvas.width;
+          if (needResize) {
             canvas.width = bmp.width;
             canvas.height = bmp.height;
           }
-          ctx.drawImage(bmp, 0, 0);
-          bmp.close();
+          ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+          storeCachedFrame(pidAtDecode, bmp);
         }
-        $("aiaEmbedOverlay").hidden = true;
+        const overlay = $("aiaEmbedOverlay");
+        if (overlay) {
+          overlay.hidden = true;
+          overlay.classList.remove("subtle");
+        }
         setEmbedStatus("实时投屏", true);
       }
     } catch (_) {
@@ -405,27 +654,67 @@
     }
   }
 
+  function ensureEmbedResizeObserver() {
+    if (embed.resizeObserver || typeof ResizeObserver !== "function") return;
+    const wrap = $("aiaEmbedCanvasWrap");
+    if (!wrap) return;
+    embed.resizeObserver = new ResizeObserver(() => {
+      if (!aia.pageOpen || !embed.profileId || !embed.ws || embed.ws.readyState !== WebSocket.OPEN) return;
+      if (performance.now() - embed.connectedAt < 800) return;
+      const w = Math.max(500, Math.round(wrap.clientWidth || 0));
+      const h = Math.max(360, Math.round(wrap.clientHeight || 0));
+      if (!w || !h) return;
+      if (Math.abs(w - embed.lastFitW) <= 28 && Math.abs(h - embed.lastFitH) <= 28) return;
+      clearTimeout(embed.resizeTimer);
+      embed.resizeTimer = setTimeout(() => {
+        if (!aia.pageOpen || !embed.profileId || !embed.ws || embed.ws.readyState !== WebSocket.OPEN) return;
+        embed.lastFitW = w;
+        embed.lastFitH = h;
+        const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+        embedControl("fit_viewport", { width: w, height: h, dpr, quality: 85 });
+      }, 350);
+    });
+    embed.resizeObserver.observe(wrap);
+  }
+
   async function connectEmbedStream(profileId) {
     teardownEmbedStream();
+    const cseq = ++embed.connectSeq;
     embed.profileId = profileId;
-    $("aiaEmbedUrlInput").value = "";
-    $("aiaEmbedTabs").replaceChildren();
-    $("aiaEmbedCanvas").width = 0;
+    embed.lastStreamProfileId = profileId;
+    embed.touchedProfiles.add(profileId);
+    embed.connectedAt = performance.now();
+    ensureEmbedResizeObserver();
+
+    const hadCached = paintCachedFrame(profileId);
+    if (!hadCached) {
+      $("aiaEmbedCanvas").width = 0;
+      $("aiaEmbedUrlInput").value = "";
+      const tabsEl = $("aiaEmbedTabs");
+      if (tabsEl) {
+        tabsEl.dataset.sig = "";
+        tabsEl.replaceChildren();
+      }
+    }
     const overlay = $("aiaEmbedOverlay");
     if (overlay) {
       overlay.hidden = false;
-      $("aiaEmbedOverlayText").textContent = "正在连接隔离浏览器实时视口…";
+      overlay.classList.toggle("subtle", hadCached);
+      $("aiaEmbedOverlayText").textContent = hadCached ? "秒切同步实时画面…" : "正在连接隔离浏览器实时视口…";
     }
-    setEmbedStatus("连接中…", false);
+    setEmbedStatus(hadCached ? "秒切中…" : "连接中…", false);
     try {
       const wrap = $("aiaEmbedCanvasWrap");
       const sw = Math.max(640, Math.round(wrap?.clientWidth || 1080));
       const sh = Math.max(420, Math.round(wrap?.clientHeight || 720));
+      const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+      embed.lastFitW = sw;
+      embed.lastFitH = sh;
       const sess = await api(`/profiles/${encodeURIComponent(profileId)}/live/session`, {
         method: "POST",
-        body: JSON.stringify({ width: sw, height: sh }),
+        body: JSON.stringify({ width: sw, height: sh, dpr, quality: 85 }),
       });
-      if (!aia.pageOpen || embed.profileId !== profileId) return;
+      if (cseq !== embed.connectSeq || !aia.pageOpen || embed.profileId !== profileId) return;
       applyEmbedMeta(sess);
       const wsUrl = sess.ws_url || "";
       if (!wsUrl) {
@@ -433,11 +722,21 @@
         setEmbedStatus("投屏不可用", false);
         return;
       }
+      if (embed.ws) {
+        const stale = embed.ws;
+        embed.ws = null;
+        stale.onopen = stale.onmessage = stale.onerror = stale.onclose = null;
+        try { stale.close(); } catch (_) {}
+      }
       const ws = new WebSocket(wsUrl);
       ws.binaryType = "arraybuffer";
       embed.ws = ws;
-      ws.onopen = () => setEmbedStatus("已连接", true);
+      embed.connectedAt = performance.now();
+      ws.onopen = () => {
+        if (embed.ws === ws) setEmbedStatus("已连接", true);
+      };
       ws.onmessage = (ev) => {
+        if (embed.ws !== ws) return;
         if (ev.data instanceof ArrayBuffer) {
           embed.latestBuf = ev.data;
           pumpEmbedFrames();
@@ -456,9 +755,10 @@
         }
       };
     } catch (err) {
-      if (embed.profileId !== profileId) return;
+      if (cseq !== embed.connectSeq || embed.profileId !== profileId) return;
       embed.profileId = "";
       setEmbedStatus("连接失败", false);
+      if (overlay) overlay.classList.remove("subtle");
       if ($("aiaEmbedOverlayText")) $("aiaEmbedOverlayText").textContent = err.message || "无法连接实时视口";
     }
   }
@@ -554,31 +854,78 @@
 
     const onKeyDown = (ev) => {
       if (embed.composing || ev.isComposing || ev.keyCode === 229) return;
-      if ((ev.metaKey || ev.ctrlKey) && /^[1-9\[\]]$/.test(ev.key)) return;
-      ev.preventDefault();
+      // Preserve global quick-switch shortcuts (Cmd/Ctrl + 1..9 / [ / ]) even while inside embedded browser
+      if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && /^[1-9\[\]]$/.test(ev.key)) return;
       const key = ev.key;
+      const lower = key.toLowerCase();
+      // Let browser fire native paste event on IME sink so clipboard text flows via insertText
+      if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && lower === "v") return;
+
+      const vk = ev.keyCode || ev.which;
+      const m = mods(ev);
+      if ((ev.metaKey || ev.ctrlKey) && !ev.altKey) {
+        const cmdMap = {
+          a: "selectAll",
+          c: "copy",
+          x: "cut",
+          z: ev.shiftKey ? "redo" : "undo",
+          y: "redo",
+        };
+        const cmd = cmdMap[lower];
+        if (cmd) {
+          ev.preventDefault();
+          embedSendInput([{
+            kind: "key",
+            type: "rawKeyDown",
+            key,
+            code: ev.code,
+            windowsVirtualKeyCode: vk,
+            modifiers: m,
+            commands: [cmd],
+          }]);
+          return;
+        }
+      }
+
+      ev.preventDefault();
       const isPrintable = key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey;
       if (isPrintable) {
-        embedSendInput([{ kind: "text", text: key }]);
+        embedSendInput([
+          { kind: "key", type: "rawKeyDown", key, code: ev.code, windowsVirtualKeyCode: vk, modifiers: m },
+          { kind: "key", type: "char", key, code: ev.code, text: key, unmodifiedText: key, windowsVirtualKeyCode: vk, modifiers: m },
+        ]);
       } else {
-        embedSendInput([{ kind: "key", type: "rawKeyDown", key, code: ev.code, windowsVirtualKeyCode: ev.keyCode, modifiers: mods(ev) }]);
+        const batch = [{ kind: "key", type: "rawKeyDown", key, code: ev.code, windowsVirtualKeyCode: vk, modifiers: m }];
+        if (key === "Enter") {
+          batch.push({ kind: "key", type: "char", text: "\r", unmodifiedText: "\r", key: "Enter", windowsVirtualKeyCode: 13, modifiers: m });
+        }
+        embedSendInput(batch);
       }
     };
     const onKeyUp = (ev) => {
       if (embed.composing || ev.isComposing) return;
-      embedSendInput([{ kind: "key", type: "keyUp", key: ev.key, code: ev.code, windowsVirtualKeyCode: ev.keyCode, modifiers: mods(ev) }]);
+      embedSendInput([{ kind: "key", type: "keyUp", key: ev.key, code: ev.code, windowsVirtualKeyCode: ev.keyCode || ev.which, modifiers: mods(ev) }]);
+    };
+    const onPaste = (ev) => {
+      const txt = ev.clipboardData?.getData("text");
+      if (txt) {
+        ev.preventDefault();
+        embedSendInput([{ kind: "insertText", text: txt }]);
+      }
     };
 
     canvas.addEventListener("keydown", onKeyDown);
     canvas.addEventListener("keyup", onKeyUp);
+    canvas.addEventListener("paste", onPaste);
     if (ime) {
       ime.addEventListener("compositionstart", () => { embed.composing = true; });
       ime.addEventListener("compositionend", (ev) => {
         embed.composing = false;
         const txt = ev.data || ime.value;
         ime.value = "";
-        if (txt) embedSendInput([{ kind: "text", text: txt }]);
+        if (txt) embedSendInput([{ kind: "insertText", text: txt }]);
       });
+      ime.addEventListener("paste", onPaste);
       ime.addEventListener("keydown", onKeyDown);
       ime.addEventListener("keyup", onKeyUp);
     }
@@ -638,53 +985,432 @@
       : "直连网络";
     const tzText = acc.browser_timezone || "跟随系统";
     const fpText = acc.fp_mode === "isolated_persona" ? "微噪隔离 · 防关联" : "纯净真机 · 防降智";
-    const modeLabel = aia.stageMode === "embed" ? "网页隔离模式（内嵌）" : "独立桌面窗口模式";
+    const modeLabel = aia.stageMode === "dock" ? "贴合真窗" : (aia.stageMode === "embed" ? "投影内嵌" : "独立窗口");
     const isCooling = acc.cooldown_remaining_secs > 0;
 
     body.innerHTML = `
       <div class="aia-card">
-        <div class="aia-card-head">
-          <strong data-no-i18n class="aia-card-title" title="${esc(acc.display_name)}">${esc(acc.display_name)}</strong>
-          <span class="aia-plat-pill">${esc(acc.provider_short)}</span>
+        <div class="aia-detail-hero">
+          ${providerIcon(acc)}
+          <div class="aia-detail-hero-info">
+            <div data-no-i18n class="aia-detail-hero-name" title="${esc(acc.display_name)}">${esc(acc.display_name)}</div>
+            <div class="aia-detail-hero-sub">
+              <span>${esc(acc.provider_short)}</span>
+              <span>·</span>
+              <span class="${st.tone ? `aia-kv-v ${st.tone}` : ""}" title="${esc(st.text)}">${esc(st.text)}</span>
+            </div>
+          </div>
+          <button type="button" class="aia-pin-btn ${acc.pinned ? "pinned" : ""}" data-aia-act="pin" title="${acc.pinned ? "取消置顶该账号" : "置顶该账号"}">
+            <svg class="i"><use href="#i-pin"/></svg>
+          </button>
         </div>
-        <div class="aia-kv"><span class="aia-kv-k">运行模式</span><span class="aia-kv-v">${esc(modeLabel)}</span></div>
-        <div class="aia-kv"><span class="aia-kv-k">账号状态</span><span class="aia-kv-v ${st.tone}">${esc(st.text)}</span></div>
-        <div class="aia-kv"><span class="aia-kv-k">Cookie</span><span class="aia-kv-v ${ceTone}">${esc(ce.short)}</span></div>
+        <div class="aia-kv-list">
+          <div class="aia-kv"><span class="aia-kv-k">运行模式</span><span class="aia-kv-v">${esc(modeLabel)}</span></div>
+          <div class="aia-kv"><span class="aia-kv-k">Cookie</span><span class="aia-kv-v ${ceTone}">${esc(ce.short)}</span></div>
+        </div>
       </div>
 
-      <div class="aia-sec-title">额度与套餐</div>
+      <div class="aia-sec-head">
+        <span class="aia-sec-title">额度与套餐</span>
+        <button type="button" class="aia-sec-mini-btn" data-aia-act="refresh-quota" title="刷新额度">
+          <svg class="i"><use href="#i-refresh"/></svg><span>刷新额度</span>
+        </button>
+      </div>
       <div class="aia-card">
         ${quotaCardInner}
-        <div class="aia-kv"><span class="aia-kv-k">最近同步</span><span class="aia-kv-v">${esc(acc.last_sync_at ? relTime(acc.last_sync_at) : "未同步")}</span></div>
+        <div class="aia-kv" style="border-top:1px solid var(--border-soft);padding-top:7px"><span class="aia-kv-k">最近同步</span><span class="aia-kv-v">${esc(acc.last_sync_at ? relTime(acc.last_sync_at) : "未同步")}</span></div>
       </div>
 
-      <div class="aia-sec-title">网络与环境隔离</div>
+      <div class="aia-sec-head"><span class="aia-sec-title">网络与环境隔离</span></div>
       <div class="aia-card">
-        <div class="aia-kv"><span class="aia-kv-k">代理路由</span><span class="aia-kv-v" title="${esc(proxyText)}">${esc(proxyText)}</span></div>
-        <div class="aia-kv"><span class="aia-kv-k">伪装时区</span><span class="aia-kv-v">${esc(tzText)}</span></div>
-        <div class="aia-kv"><span class="aia-kv-k">指纹画像</span><span class="aia-kv-v">${esc(fpText)}</span></div>
-        <div class="aia-kv"><span class="aia-kv-k">WebRTC</span><span class="aia-kv-v ${acc.webrtc_policy === "proxy" || acc.webrtc_policy === "disabled" ? "ok" : "warn"}">${acc.webrtc_policy === "proxy" ? "仅走代理" : (acc.webrtc_policy === "disabled" ? "已禁用" : "标准")}</span></div>
+        <div class="aia-kv-list">
+          <div class="aia-kv"><span class="aia-kv-k">代理路由</span><span class="aia-kv-v" title="${esc(proxyText)}">${esc(proxyText)}</span></div>
+          <div class="aia-kv"><span class="aia-kv-k">伪装时区</span><span class="aia-kv-v">${esc(tzText)}</span></div>
+          <div class="aia-kv"><span class="aia-kv-k">指纹画像</span><span class="aia-kv-v">${esc(fpText)}</span></div>
+          <div class="aia-kv"><span class="aia-kv-k">WebRTC</span><span class="aia-kv-v ${acc.webrtc_policy === "proxy" || acc.webrtc_policy === "disabled" ? "ok" : "warn"}">${acc.webrtc_policy === "proxy" ? "仅走代理" : (acc.webrtc_policy === "disabled" ? "已禁用" : "标准")}</span></div>
+        </div>
       </div>
 
-      <div class="aia-sec-title">快捷操作</div>
-      <div class="aia-action-stack">
-        <button type="button" class="aia-action-btn" data-aia-act="pin"><span>${acc.pinned ? "取消置顶该账号" : "置顶该账号"}</span><span>${acc.pinned ? "★" : "☆"}</span></button>
-        <button type="button" class="aia-action-btn" data-aia-act="edit"><span>编辑名称 / 代理 / Cookie</span></button>
-        <button type="button" class="aia-action-btn" data-aia-act="toggle-mode"><span>${aia.stageMode === "embed" ? "切换独立桌面窗口" : "切换内嵌实时网页"}</span></button>
-        <button type="button" class="aia-action-btn" data-aia-act="copy-cookie"><span>复制 Cookie</span></button>
-        <button type="button" class="aia-action-btn" data-aia-act="refresh-quota"><span>刷新额度与状态</span></button>
-        <button type="button" class="aia-action-btn" data-aia-act="reload-page"><span>刷新账号页面</span></button>
-        <button type="button" class="aia-action-btn" data-aia-act="cooldown"><span>${isCooling ? "解除限流冷却" : "标记冷却（15 分钟）"}</span></button>
-        <button type="button" class="aia-action-btn" data-aia-act="clear-session"><span>清理会话并重登</span></button>
-        <button type="button" class="aia-action-btn danger" data-aia-act="remove"><span>移除该账号</span></button>
+      <div class="aia-sec-head"><span class="aia-sec-title">快捷操作</span></div>
+      <div class="aia-action-grid">
+        <button type="button" class="aia-act-tile" data-aia-act="edit" title="编辑名称 / 代理 / Cookie">
+          <svg class="i"><use href="#i-edit"/></svg><span>编辑配置</span>
+        </button>
+        <button type="button" class="aia-act-tile" data-aia-act="copy-cookie" title="复制 Cookie">
+          <svg class="i"><use href="#i-copy"/></svg><span>复制 Cookie</span>
+        </button>
+        <button type="button" class="aia-act-tile" data-aia-act="toggle-mode" title="贴合真窗无缝打开">
+          <svg class="i"><use href="#i-columns"/></svg><span>贴合真窗</span>
+        </button>
+        <button type="button" class="aia-act-tile" data-aia-act="reload-page" title="刷新账号页面">
+          <svg class="i"><use href="#i-refresh"/></svg><span>刷新页面</span>
+        </button>
+        <button type="button" class="aia-act-tile ${isCooling ? "active-warn" : ""}" data-aia-act="cooldown" title="${isCooling ? "解除限流冷却" : "标记冷却（15 分钟）"}">
+          <svg class="i"><use href="#i-clock"/></svg><span>${isCooling ? "解除冷却" : "冷却 15m"}</span>
+        </button>
+        <button type="button" class="aia-act-tile" data-aia-act="refresh-quota" title="刷新额度与状态">
+          <svg class="i"><use href="#i-bolt"/></svg><span>刷新额度</span>
+        </button>
+      </div>
+      <div class="aia-danger-pair">
+        <button type="button" class="aia-act-tile subtle-warn" data-aia-act="clear-session" title="清理会话并重登">
+          <svg class="i"><use href="#i-cookie"/></svg><span>清理重登</span>
+        </button>
+        <button type="button" class="aia-act-tile danger" data-aia-act="remove" title="移除该账号">
+          <svg class="i"><use href="#i-trash"/></svg><span>移除账号</span>
+        </button>
       </div>
     `;
   }
 
+  /* ---------------- Side-by-Side Docked True-Window Mode ---------------- */
+  function setDockBanner(text, title = "") {
+    const el = $("aiaDockBannerText");
+    if (!el) return;
+    el.textContent = text;
+    if (title) el.title = title;
+  }
+
+  function computeTargetPanelRect() {
+    const availLeft = Math.round(typeof window.screen?.availLeft === "number" ? window.screen.availLeft : 0);
+    const availTop = Math.round(typeof window.screen?.availTop === "number" ? window.screen.availTop : 25);
+    const availW = Math.round(window.screen?.availWidth || window.innerWidth || 1440);
+    const availH = Math.round(window.screen?.availHeight || window.innerHeight || 900);
+    const width = Math.min(400, Math.max(360, Math.round(availW * 0.24)));
+    return { left: availLeft, top: availTop, width, height: availH, availLeft, availTop, availW, availH };
+  }
+
+  function computeRightWindowBounds(actualPanel = null) {
+    const spec = computeTargetPanelRect();
+    let pLeft = spec.left;
+    let pTop = spec.top;
+    let pW = spec.width;
+    let pH = spec.height;
+
+    if (actualPanel && Number.isFinite(actualPanel.width) && actualPanel.width <= spec.availW * 0.55) {
+      pLeft = Math.round(actualPanel.left);
+      pTop = Math.round(actualPanel.top);
+      pW = Math.round(actualPanel.width);
+      pH = Math.round(actualPanel.height);
+    } else if (window.outerWidth > 0 && window.outerWidth <= spec.availW * 0.52) {
+      pLeft = Math.round(window.screenX);
+      pTop = Math.round(window.screenY);
+      pW = Math.round(window.outerWidth);
+      pH = Math.round(window.outerHeight);
+    }
+
+    const rightLeft = Math.round(pLeft + pW);
+    const rightWidth = Math.max(600, Math.round(spec.availLeft + spec.availW - rightLeft));
+    const rightHeight = Math.max(480, Math.round(pH));
+    return { left: rightLeft, top: pTop, width: rightWidth, height: rightHeight };
+  }
+
+  async function applyPanelBounds(bounds) {
+    if (!bounds) return null;
+    try {
+      const res = await api(`${EXT_API}/dock/panel`, {
+        method: "POST",
+        body: JSON.stringify({
+          bounds: {
+            left: Math.round(bounds.left),
+            top: Math.round(bounds.top),
+            width: Math.round(bounds.width),
+            height: Math.round(bounds.height),
+          },
+        }),
+      });
+      if (res?.ok && res?.bounds) return res.bounds;
+    } catch (_) {
+      /* fallback to DOM moveTo/resizeTo below */
+    }
+    try {
+      window.moveTo(Math.round(bounds.left), Math.round(bounds.top));
+      window.resizeTo(Math.round(bounds.width), Math.round(bounds.height));
+    } catch (_) {}
+    return null;
+  }
+
+  function stopDockWatch() {
+    if (dock.watchTimer) {
+      clearInterval(dock.watchTimer);
+      dock.watchTimer = null;
+    }
+    if (dock.resizeTimer) {
+      clearTimeout(dock.resizeTimer);
+      dock.resizeTimer = null;
+    }
+    dock.lastWatchKey = "";
+  }
+
+  function scheduleDockRealign() {
+    if (!dock.active || !aia.pageOpen) return;
+    clearTimeout(dock.resizeTimer);
+    dock.resizeTimer = setTimeout(() => {
+      if (!dock.active || !aia.pageOpen) return;
+      const spec = computeTargetPanelRect();
+      if (window.outerWidth <= 0 || window.outerWidth > spec.availW * 0.55) return;
+      dock.panelBounds = {
+        left: Math.round(window.screenX),
+        top: Math.round(window.screenY),
+        width: Math.round(window.outerWidth),
+        height: Math.round(window.outerHeight),
+      };
+      const acc = getActiveAccount();
+      if (acc) dockActiveAccount(acc, { forceBounds: true });
+    }, 320);
+  }
+
+  function startDockWatch() {
+    stopDockWatch();
+    const snapshotKey = () => `${Math.round(window.screenX / 12)},${Math.round(window.screenY / 12)},${Math.round(window.outerWidth / 12)},${Math.round(window.outerHeight / 12)}`;
+    dock.lastWatchKey = snapshotKey();
+    dock.watchTimer = setInterval(() => {
+      if (!dock.active || !aia.pageOpen || document.visibilityState !== "visible") return;
+      const key = snapshotKey();
+      if (key !== dock.lastWatchKey) {
+        dock.lastWatchKey = key;
+        scheduleDockRealign();
+      }
+    }, 1100);
+  }
+
+  async function dockActiveAccount(acc, { forceBounds = false } = {}) {
+    if (!acc || !aia.pageOpen) return;
+    const seq = ++aia.activateSeq;
+    const isWarm = acc.profile_status === "running";
+    setDockBanner(isWarm ? `秒切中 · ${acc.display_name}` : `正在拉起真窗 · ${acc.display_name}`);
+    aia.busyIds.add(acc.id);
+    try {
+      const rightBounds = computeRightWindowBounds(dock.panelBounds);
+      const res = await api(`${EXT_API}/accounts/${encodeURIComponent(acc.id)}/dock`, {
+        method: "POST",
+        body: JSON.stringify({ bounds: rightBounds, force_bounds: Boolean(forceBounds) }),
+      });
+      if (seq !== aia.activateSeq || !aia.pageOpen || !dock.active) return;
+      const updatedAcc = res?.account;
+      if (updatedAcc) {
+        const row = aia.allAccounts.find((x) => x.id === updatedAcc.id);
+        if (row) Object.assign(row, updatedAcc);
+      }
+      if (Array.isArray(res?.evicted) && res.evicted.length) {
+        const names = res.evicted.map((x) => x.display_name).join("、");
+        for (const ev of res.evicted) {
+          const r = aia.allAccounts.find((x) => x.id === ev.account_id);
+          if (r) r.profile_status = "ready";
+        }
+        toast(`已自动休眠旧后台号（${names}）以遵守热池上限 ${res.warm_pool_limit || 3}`);
+      }
+      const ms = Number.isFinite(res?.elapsed_ms) ? `${Math.round(res.elapsed_ms)}ms` : "";
+      setDockBanner(`已贴合 · ${acc.display_name}`, ms ? `原生真窗切换耗时 ${ms}` : "");
+      renderPoolBar();
+      renderAccountList();
+      if (typeof refresh === "function") refresh({ silent: true, background: true }).catch(() => {});
+    } catch (err) {
+      if (seq !== aia.activateSeq) return;
+      setDockBanner("贴合失败，点击重试");
+      toast(err.message, true);
+    } finally {
+      aia.busyIds.delete(acc.id);
+    }
+  }
+
+  async function enterDockMode(accOverride = null) {
+    if (!aia.pageOpen) return;
+    const target = accOverride || getActiveAccount();
+    if (!target) return toast("请先添加一个 AI 账号", true);
+
+    const spec = computeTargetPanelRect();
+    if (spec.availW < 960) {
+      toast("当前屏幕宽度不足以分屏贴合，已为您切换为投影内嵌模式");
+      return setStageView("web");
+    }
+
+    teardownEmbedStream({ releaseIdleRelay: true });
+    aia.embedAccountId = "";
+    setDetails(false);
+    hideHoverCard();
+
+    if (!dock.active) {
+      dock.savedBounds = {
+        left: Math.round(window.screenX),
+        top: Math.round(window.screenY),
+        width: Math.round(window.outerWidth),
+        height: Math.round(window.outerHeight),
+      };
+    }
+
+    dock.active = true;
+    aia.stageView = "dock";
+    aia.stageMode = "dock";
+    localStorage.setItem("moltskin.aia.stageMode", "dock");
+    document.body.classList.add("aia-docked-shell");
+    renderAccountList();
+    renderStageHeaderAndBody();
+    setDockBanner(`正在贴合 · ${target.display_name}`);
+
+    const actualPanel = await applyPanelBounds(spec);
+    if (!dock.active || !aia.pageOpen) return;
+    dock.panelBounds = actualPanel || {
+      left: Math.round(window.screenX),
+      top: Math.round(window.screenY),
+      width: Math.round(window.outerWidth),
+      height: Math.round(window.outerHeight),
+    };
+    startDockWatch();
+    await dockActiveAccount(target, { forceBounds: true });
+  }
+
+  async function exitDockMode({ restoreWindow = true, nextView = "quota" } = {}) {
+    const wasActive = dock.active;
+    stopDockWatch();
+    dock.active = false;
+    dock.panelBounds = null;
+    document.body.classList.remove("aia-docked-shell");
+    const saved = dock.savedBounds;
+    dock.savedBounds = null;
+
+    if (aia.stageView === "dock") {
+      aia.stageView = nextView === "web" ? "web" : "quota";
+      localStorage.setItem("moltskin.aia.stageView", aia.stageView);
+    }
+    if (wasActive && restoreWindow && saved && saved.width >= 640 && saved.height >= 480) {
+      await applyPanelBounds(saved);
+    }
+    if (aia.pageOpen) {
+      renderAccountList();
+      renderStageHeaderAndBody();
+    }
+  }
+
   /* ---------------- Actions ---------------- */
-  async function selectAccount(accountId) {
+  async function setStageView(view) {
+    if (view === "dock") {
+      await enterDockMode();
+      return;
+    }
+    const next = view === "web" ? "web" : "quota";
+    if (dock.active) {
+      await exitDockMode({ restoreWindow: true, nextView: next });
+    }
+    aia.stageView = next;
+    localStorage.setItem("moltskin.aia.stageView", next);
+    if (next === "quota") {
+      aia.embedAccountId = "";
+      teardownEmbedStream({ releaseIdleRelay: true });
+      renderStageHeaderAndBody();
+    } else {
+      renderStageHeaderAndBody();
+    }
+  }
+
+  async function activateAccountForEmbed(acc) {
+    if (!acc || !aia.pageOpen) return;
+    if (embed.profileId === acc.profile_id && embed.ws && embed.ws.readyState <= WebSocket.OPEN) {
+      aia.embedAccountId = acc.id;
+      return;
+    }
+    const seq = ++aia.activateSeq;
+    aia.stageView = "web";
+    localStorage.setItem("moltskin.aia.stageView", "web");
+    aia.stageMode = "embed";
+    localStorage.setItem("moltskin.aia.stageMode", "embed");
+    aia.embedAccountId = acc.id;
+    syncViewToggleUi();
+
+    // Paint cached preview immediately (0ms perceived switch) while activating & connecting WS
+    const overlay = $("aiaEmbedOverlay");
+    const hadCached = paintCachedFrame(acc.profile_id);
+    if (!hadCached) {
+      $("aiaEmbedCanvas").width = 0;
+    }
+    if (overlay) {
+      overlay.hidden = false;
+      overlay.classList.toggle("subtle", hadCached);
+      $("aiaEmbedOverlayText").textContent = acc.profile_status === "running"
+        ? (hadCached ? "秒切同步实时画面…" : "正在接管已驻留的隔离视口…")
+        : `正在热启动 ${acc.display_name} 的反检测隔离会话…`;
+    }
+    setEmbedStatus(acc.profile_status === "running" ? "秒切中…" : "启动中…", false);
+
+    aia.busyIds.add(acc.id);
+    try {
+      if (acc.profile_status === "running") {
+        // Already warm in background: touch LRU asynchronously and attach WS immediately (<100ms switch!)
+        api(`${EXT_API}/accounts/${encodeURIComponent(acc.id)}/activate`, {
+          method: "POST",
+          body: "{}",
+        }).catch(() => {});
+        await connectEmbedStream(acc.profile_id);
+        return;
+      }
+      const res = await api(`${EXT_API}/accounts/${encodeURIComponent(acc.id)}/activate`, {
+        method: "POST",
+        body: "{}",
+      });
+      if (seq !== aia.activateSeq || !aia.pageOpen || aia.activeAccountId !== acc.id || aia.stageView !== "web") {
+        return;
+      }
+      const updatedAcc = res?.account;
+      if (updatedAcc) {
+        const row = aia.allAccounts.find((x) => x.id === updatedAcc.id);
+        if (row) Object.assign(row, updatedAcc);
+      }
+      if (Array.isArray(res?.evicted) && res.evicted.length) {
+        const names = res.evicted.map((x) => x.display_name).join("、");
+        for (const ev of res.evicted) {
+          const r = aia.allAccounts.find((x) => x.id === ev.account_id);
+          if (r) r.profile_status = "ready";
+        }
+        toast(`已自动休眠旧后台号（${names}）以遵守热池上限 ${res.warm_pool_limit || 3}`);
+      }
+      renderPoolBar();
+      renderAccountList();
+      await connectEmbedStream(acc.profile_id);
+      if (typeof refresh === "function") refresh({ silent: true, background: true }).catch(() => {});
+    } catch (err) {
+      if (seq !== aia.activateSeq) return;
+      setEmbedStatus("启动失败", false);
+      if (overlay) overlay.classList.remove("subtle");
+      if ($("aiaEmbedOverlayText")) $("aiaEmbedOverlayText").textContent = err.message || "无法启动隔离会话";
+      toast(err.message, true);
+    } finally {
+      aia.busyIds.delete(acc.id);
+    }
+  }
+
+  async function releaseWarmPool() {
+    const btn = $("aiaReleasePoolBtn");
+    if (btn) btn.disabled = true;
+    try {
+      teardownEmbedStream({ releaseIdleRelay: true });
+      aia.embedAccountId = "";
+      if (dock.active) {
+        await exitDockMode({ restoreWindow: true, nextView: "quota" });
+      } else if (aia.stageView === "web") {
+        aia.stageView = "quota";
+        localStorage.setItem("moltskin.aia.stageView", "quota");
+      }
+      const res = await api(`${EXT_API}/warm-pool/release`, { method: "POST", body: "{}" });
+      clearFrameCache();
+      toast(res?.released ? `已释放 ${res.released} 个后台热驻留账号并持久化 Cookie` : "当前没有运行中的后台账号");
+      await loadState({ silent: true });
+      if (typeof refresh === "function") refresh({ silent: true, background: true }).catch(() => {});
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function selectAccount(accountId, { forceWeb = false, forceDock = false } = {}) {
     if (!accountId) return;
-    if (accountId !== aia.activeAccountId) {
+    if (forceWeb) {
+      if (dock.active) await exitDockMode({ restoreWindow: true, nextView: "web" });
+      aia.stageView = "web";
+      localStorage.setItem("moltskin.aia.stageView", "web");
+    }
+    const changed = accountId !== aia.activeAccountId;
+    if (changed && aia.stageView !== "web" && aia.stageView !== "dock") {
       aia.embedAccountId = "";
       setDetails(false);
     }
@@ -698,8 +1424,22 @@
     } else {
       renderAccountList();
       renderStageHeaderAndBody();
+      if (aia.detailOpen) renderDetailDrawer();
     }
     $("aiaAccountGroups").querySelector(".active")?.scrollIntoView({ block: "nearest" });
+    const active = getActiveAccount();
+    if (!active) return;
+    if (forceDock) {
+      await enterDockMode(active);
+      return;
+    }
+    if (aia.stageView === "dock" && dock.active) {
+      dockActiveAccount(active, { forceBounds: !changed });
+      return;
+    }
+    if (aia.stageView === "web" && !aia.busyIds.has(active.id) && (changed || forceWeb || embed.profileId !== active.profile_id)) {
+      activateAccountForEmbed(active);
+    }
   }
 
   async function launchActiveAccount(mode) {
@@ -708,24 +1448,24 @@
     setDetails(false);
     aia.stageMode = mode;
     localStorage.setItem("moltskin.aia.stageMode", mode);
+    if (mode === "dock") {
+      await enterDockMode(acc);
+      return;
+    }
+    if (mode === "embed") {
+      if (dock.active) await exitDockMode({ restoreWindow: true, nextView: "web" });
+      await activateAccountForEmbed(acc);
+      return;
+    }
     aia.busyIds.add(acc.id);
     renderStageHeaderAndBody();
     try {
-      if (mode === "embed") {
-        if (acc.profile_status !== "running") {
-          await api(`/profiles/${encodeURIComponent(acc.profile_id)}/launch`, {
-            method: "POST",
-            body: JSON.stringify({ background: true }),
-          });
-        }
-      } else {
-        await api(`/profiles/${encodeURIComponent(acc.profile_id)}/focus`, {
-          method: "POST",
-          body: JSON.stringify({ url: acc.entry_url || "", launch_if_stopped: true }),
-        });
-      }
+      await api(`/profiles/${encodeURIComponent(acc.profile_id)}/focus`, {
+        method: "POST",
+        body: JSON.stringify({ url: acc.entry_url || "", launch_if_stopped: true }),
+      });
       if (aia.activeAccountId === acc.id && aia.pageOpen) {
-        aia.embedAccountId = mode === "embed" ? acc.id : "";
+        aia.embedAccountId = "";
       }
       await loadState({ silent: true });
       if (typeof refresh === "function") refresh({ silent: true, background: true }).catch(() => {});
@@ -741,11 +1481,16 @@
     const acc = getActiveAccount();
     if (!acc) return;
     aia.embedAccountId = "";
-    teardownEmbedStream();
+    teardownEmbedStream({ releaseIdleRelay: true });
+    if (aia.stageView === "web") {
+      aia.stageView = "quota";
+      localStorage.setItem("moltskin.aia.stageView", "quota");
+    }
     try {
       await api(`/profiles/${encodeURIComponent(acc.profile_id)}/stop`, { method: "POST" });
       toast("已关闭隔离会话并保存登录态");
       await loadState({ silent: true });
+      if (typeof refresh === "function") refresh({ silent: true, background: true }).catch(() => {});
     } catch (err) {
       toast(err.message, true);
     }
@@ -770,7 +1515,9 @@
       if (!aia.pageOpen || aia.activeAccountId !== chosen.id || !getActiveAccount()) return;
       if (chosen.id === active?.id) return toast("当前账号已是最优选择");
       toast(res.reason || `已切换至 ${chosen.display_name}`);
-      if (aia.settings.auto_launch_on_smart_switch) await launchActiveAccount(aia.stageMode);
+      if (aia.stageView !== "web" && aia.stageView !== "dock" && aia.settings.auto_launch_on_smart_switch) {
+        await launchActiveAccount(aia.stageMode);
+      }
     } catch (err) {
       toast(err.message, true);
     } finally {
@@ -808,7 +1555,9 @@
     $("aiaStageRefreshQuotaBtn").disabled = true;
     try {
       const updated = await api(`${EXT_API}/accounts/${encodeURIComponent(accountId)}/refresh`, { method: "POST", body: "{}" });
-      toast(updated.last_error || "已更新账号额度与状态", !!updated.last_error);
+      const msg = updated.last_error
+        || (updated.auth_state === "unknown" && !updated.cookie_count ? "尚未检测到登录 Cookie，请先打开「内嵌网页」或「独立窗口」登录" : "已更新账号额度与状态");
+      toast(msg, !!updated.last_error);
       await loadState({ silent: true });
     } catch (err) {
       toast(err.message, true);
@@ -839,9 +1588,252 @@
     return opts.join("");
   }
 
-  function openAddAccountModal(defaultProviderId = "") {
-    const provSel = $("aiaAddProvider");
+  function applyProviderToProfileEditor(providerId) {
+    const prov = providerById(providerId);
+    if (!prov) return;
+    if (typeof renderModuleCheckboxes === "function") {
+      renderModuleCheckboxes("fModule", ["ai_accounts"]);
+    }
+    if (typeof setSelectedSocialPlatforms === "function" && typeof SOCIAL_META === "object" && SOCIAL_META) {
+      const socialKey = prov.id === "xiaodou" ? "doubao" : prov.id;
+      if (SOCIAL_META[socialKey]) {
+        setSelectedSocialPlatforms([socialKey], socialKey);
+      } else {
+        setSelectedSocialPlatforms([], "");
+      }
+    }
+    const fName = $("fName");
+    if (fName && !fName.value.trim()) {
+      fName.placeholder = `例如：${prov.short_name} · 主力号（留空将自动随机命名）`;
+    }
+    if ($("fStartupPage") && $("fStartupUrls") && prov.entry_url) {
+      $("fStartupPage").value = "custom";
+      $("fStartupUrls").value = prov.entry_url;
+      if (typeof renderStartupHint === "function") renderStartupHint("f");
+    }
+    if (typeof renderEditorSettings === "function") renderEditorSettings();
+  }
+
+  function renderBindProfileSelect(providerId) {
+    const sel = $("aiaProfBindSelect");
+    if (!sel) return;
+    const boundProfileIds = new Set(
+      aia.allAccounts.filter((x) => x.provider_id === providerId).map((x) => x.profile_id)
+    );
+    const profs = state.profiles || [];
+    if (!profs.length) {
+      sel.innerHTML = '<option value="">暂无已有窗口，请切换「新建隔离窗口」</option>';
+      return;
+    }
+    sel.innerHTML = profs.map((p) => {
+      const boundTag = boundProfileIds.has(p.id) ? "（已绑定该平台）" : "";
+      const platTag = p.social_platform ? ` · ${p.social_platform}` : "";
+      return `<option value="${esc(p.id)}">#${profileSeq(p.id)} ${esc(p.name)}${esc(platTag)}${esc(boundTag)}</option>`;
+    }).join("");
+  }
+
+  function teardownProfileModalExtension() {
+    $("aiaProfBar")?.remove();
+    $("aiaProfBindPane")?.remove();
+    $("aiaProfBindSubmitBtn")?.remove();
+    const mask = $("profileMask");
+    if (mask) {
+      const layout = mask.querySelector(".editor-layout");
+      if (layout) layout.hidden = false;
+    }
+    if ($("previewPreset")) $("previewPreset").hidden = false;
+    if ($("confirmProfile")) {
+      $("confirmProfile").hidden = false;
+      $("confirmProfile").textContent = "创建窗口";
+    }
+    if ($("fName")) $("fName").placeholder = "例如：店铺-菲律宾-01";
+  }
+
+  async function openAddAccountModal(defaultProviderId = "", { initialMode = "new" } = {}) {
     const targetProv = defaultProviderId || (aia.activeProviderFilter !== "all" ? aia.activeProviderFilter : (aia.providers[0]?.id || "chatgpt"));
+
+    // Reuse Moltskin's native full-featured Create Window modal (#profileMask) when available!
+    if (typeof openProfileModal === "function" && $("profileMask")) {
+      let currentMode = initialMode === "bind" ? "bind" : "new";
+      let selectedProvId = targetProv;
+      const provOptionsHtml = aia.providers.map((p) =>
+        `<option value="${esc(p.id)}" ${p.id === targetProv ? "selected" : ""}>${esc(p.name)}</option>`
+      ).join("");
+
+      const syncModeUi = () => {
+        const mask = $("profileMask");
+        if (!mask) return;
+        const isBind = currentMode === "bind";
+        const layout = mask.querySelector(".editor-layout");
+        if (layout) layout.hidden = isBind;
+        if ($("aiaProfBindPane")) $("aiaProfBindPane").hidden = !isBind;
+        if ($("aiaProfCkToggle")) $("aiaProfCkToggle").hidden = isBind;
+        if ($("aiaProfCookiesWrap") && isBind) $("aiaProfCookiesWrap").hidden = true;
+        if ($("previewPreset")) $("previewPreset").hidden = isBind;
+        if ($("confirmProfile")) $("confirmProfile").hidden = isBind;
+        if ($("aiaProfBindSubmitBtn")) $("aiaProfBindSubmitBtn").hidden = !isBind;
+        $("aiaProfBar")?.querySelectorAll("[data-aia-prof-mode]").forEach((b) => {
+          const act = b.dataset.aiaProfMode === currentMode;
+          b.classList.toggle("active", act);
+          b.setAttribute("aria-selected", String(act));
+        });
+        if (isBind) renderBindProfileSelect(selectedProvId);
+      };
+
+      await openProfileModal(null, {
+        engine: "chromium",
+        section: "profileBasics",
+        beforeOpen() {
+          teardownProfileModalExtension();
+          const modalEl = $("profileMask")?.querySelector(".modal.profile-editor");
+          const headEl = modalEl?.querySelector(".head");
+          const layoutEl = modalEl?.querySelector(".editor-layout");
+          const footEl = modalEl?.querySelector(".foot");
+          if (!modalEl || !headEl || !layoutEl || !footEl) return;
+
+          $("profileModalTitle").textContent = "添加 AI 隔离账号 · 创建窗口";
+          $("confirmProfile").textContent = "创建并接入叠号台";
+
+          const bar = document.createElement("div");
+          bar.id = "aiaProfBar";
+          bar.className = "aia-prof-bar";
+          bar.innerHTML = `
+            <div class="aia-prof-bar-row">
+              <div class="aia-prof-seg" role="tablist" aria-label="添加方式">
+                <button type="button" class="active" data-aia-prof-mode="new" role="tab" aria-selected="true">新建防封隔离窗口</button>
+                <button type="button" data-aia-prof-mode="bind" role="tab" aria-selected="false">绑定已有浏览器窗口</button>
+              </div>
+              <div class="aia-prof-plat-wrap">
+                <label for="aiaProfProvider">AI 平台</label>
+                <select class="select" id="aiaProfProvider">${provOptionsHtml}</select>
+              </div>
+              <button type="button" class="aia-prof-ck-btn" id="aiaProfCkToggle" aria-expanded="false">
+                <svg class="i"><use href="#i-cookie"/></svg><span>初始 Cookie</span>
+              </button>
+            </div>
+            <div class="aia-prof-ck-wrap" id="aiaProfCookiesWrap" hidden>
+              <textarea class="input mono" id="aiaProfCookies" rows="2" placeholder="可选：粘贴 JSON / Netscape / Cookie 请求头，创建后可直接免密同步额度与登录态"></textarea>
+            </div>
+          `;
+          headEl.insertAdjacentElement("afterend", bar);
+
+          const bindPane = document.createElement("div");
+          bindPane.id = "aiaProfBindPane";
+          bindPane.className = "aia-prof-bind-pane";
+          bindPane.hidden = true;
+          bindPane.innerHTML = `
+            <p class="aia-prof-bind-hint">直接把 Moltskin 中已有的独立浏览器窗口接入 AI 叠号台，保留原有指纹、代理和已登录 Cookie，不重复创建环境。</p>
+            <div class="field">
+              <label for="aiaProfBindSelect">选择已有 Moltskin 窗口</label>
+              <div class="aia-prof-bind-row">
+                <select class="select" id="aiaProfBindSelect"></select>
+                <button type="button" class="btn small" id="aiaProfBindDiscoverBtn"><svg class="i"><use href="#i-import"/></svg><span>自动扫描 AI 窗口</span></button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="aiaProfBindAlias">账号备注 / 邮箱（可选，留空沿用窗口名称）</label>
+              <input class="input" id="aiaProfBindAlias" placeholder="例如 alice@example.com 或 Plus 主号">
+            </div>
+            <div class="field">
+              <label for="aiaProfBindCookies">补充或更新 Cookie（可选 · 支持 JSON / Netscape / Cookie 请求头）</label>
+              <textarea class="input mono" id="aiaProfBindCookies" rows="3" placeholder="留空直接复用该窗口已有登录态"></textarea>
+            </div>
+          `;
+          layoutEl.insertAdjacentElement("afterend", bindPane);
+
+          const bindSubmit = document.createElement("button");
+          bindSubmit.type = "button";
+          bindSubmit.id = "aiaProfBindSubmitBtn";
+          bindSubmit.className = "btn primary";
+          bindSubmit.textContent = "绑定到叠号台";
+          bindSubmit.hidden = true;
+          footEl.appendChild(bindSubmit);
+
+          bar.addEventListener("click", (ev) => {
+            const tabBtn = ev.target.closest("[data-aia-prof-mode]");
+            if (tabBtn) {
+              currentMode = tabBtn.dataset.aiaProfMode === "bind" ? "bind" : "new";
+              syncModeUi();
+              return;
+            }
+            if (ev.target.closest("#aiaProfCkToggle")) {
+              const wrap = $("aiaProfCookiesWrap");
+              const btn = $("aiaProfCkToggle");
+              if (wrap && btn) {
+                const open = wrap.hidden;
+                wrap.hidden = !open;
+                btn.classList.toggle("active", open);
+                btn.setAttribute("aria-expanded", String(open));
+                if (open) $("aiaProfCookies")?.focus();
+              }
+            }
+          });
+          $("aiaProfProvider")?.addEventListener("change", (ev) => {
+            selectedProvId = ev.target.value;
+            applyProviderToProfileEditor(selectedProvId);
+            if (currentMode === "bind") renderBindProfileSelect(selectedProvId);
+          });
+          $("aiaProfBindDiscoverBtn")?.addEventListener("click", async () => {
+            closeModal("profileMask");
+            await doDiscoverProfiles();
+          });
+          bindSubmit.addEventListener("click", async () => {
+            const profileId = $("aiaProfBindSelect")?.value;
+            if (!profileId) return toast("请先选择一个已有浏览器窗口", true);
+            bindSubmit.disabled = true;
+            try {
+              const created = await api(`${EXT_API}/accounts`, {
+                method: "POST",
+                body: JSON.stringify({
+                  provider_id: selectedProvId,
+                  profile_id: profileId,
+                  alias: $("aiaProfBindAlias")?.value.trim() || "",
+                  cookies: $("aiaProfBindCookies")?.value.trim() || undefined,
+                }),
+              });
+              closeModal("profileMask");
+              toast(`已绑定到 AI 叠号台：${created.display_name}`);
+              await selectAccount(created.id);
+              await loadState({ silent: true });
+            } catch (err) {
+              toast(err.message, true);
+            } finally {
+              bindSubmit.disabled = false;
+            }
+          });
+
+          applyProviderToProfileEditor(selectedProvId);
+          syncModeUi();
+        },
+        async onCreated(createdProfile) {
+          const provId = $("aiaProfProvider")?.value || selectedProvId || "chatgpt";
+          const rawCookies = $("aiaProfCookies")?.value.trim() || undefined;
+          try {
+            const bound = await api(`${EXT_API}/accounts`, {
+              method: "POST",
+              body: JSON.stringify({
+                provider_id: provId,
+                profile_id: createdProfile.id,
+                alias: createdProfile.name || "",
+                cookies: rawCookies,
+              }),
+            });
+            toast(`已创建并接入 AI 叠号台：${bound.display_name}`);
+            await selectAccount(bound.id);
+            await loadState({ silent: true });
+          } catch (err) {
+            toast(`窗口已创建，但接入叠号台失败：${err.message}`, true);
+          }
+        },
+        onClose() {
+          teardownProfileModalExtension();
+        },
+      });
+      return;
+    }
+
+    // Fallback: standalone lightweight modal (#aiaAddMask)
+    const provSel = $("aiaAddProvider");
     if (provSel) {
       provSel.innerHTML = aia.providers.map((p) =>
         `<option value="${esc(p.id)}" ${p.id === targetProv ? "selected" : ""}>${esc(p.name)}</option>`
@@ -857,7 +1849,7 @@
     if ($("aiaAddAlias")) $("aiaAddAlias").value = "";
     if ($("aiaAddTimezone")) $("aiaAddTimezone").value = "";
     if ($("aiaAddCookies")) $("aiaAddCookies").value = "";
-    setAddModalTab("new");
+    setAddModalTab(initialMode);
     openModal("aiaAddMask");
   }
 
@@ -887,19 +1879,26 @@
     try {
       const ov = await api(`${EXT_API}/overview`);
       const st = ov?.stats || {};
-      const plats = Array.isArray(ov?.by_provider) ? ov.by_provider : [];
+      const plats = sortProvidersForUi(Array.isArray(ov?.by_provider) ? ov.by_provider : []);
       const alerts = Array.isArray(ov?.alerts) ? ov.alerts : [];
 
       const platsHtml = plats.length
         ? `<div class="aia-ov-grid">${plats.map((p) => {
-            const avg = typeof p.avg_remaining_percent === "number" ? `均余 ${p.avg_remaining_percent}%` : "待同步";
+            const pid = p.provider_id || p.id;
+            const spec = providerById(pid);
+            const hasAvg = typeof p.avg_remaining_percent === "number";
+            const rem = hasAvg ? Math.max(0, Math.min(100, p.avg_remaining_percent)) : null;
+            const avg = hasAvg ? `均余 ${rem}%` : "待同步";
+            const barTone = quotaTone(rem);
             return `<div class="aia-ov-plat">
-              <div style="display:flex;justify-content:space-between;align-items:center">
-                <strong style="font-size:13px">${esc(p.name)}</strong>
+              <div class="aia-ov-plat-head">
+                ${providerIcon({ provider_id: pid, provider_color: spec?.color || p.color, provider_icon: spec?.icon || p.icon })}
+                <strong style="font-size:13px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.name)}</strong>
                 <span class="aia-plat-pill">${p.total} 号</span>
               </div>
               <div style="font-size:11.5px;color:var(--muted)">在线 ${p.authenticated} · 运行 ${p.running} · 限额 ${p.exhausted}</div>
-              <div style="font-size:11.5px;font-weight:600;color:var(--accent-strong)">${esc(avg)}</div>
+              ${rem !== null ? `<div class="aia-qbar-track"><div class="aia-qbar-fill ${barTone}" style="width:${rem}%"></div></div>` : ""}
+              <div style="font-size:11.5px;font-weight:600;color:${barTone === "err" ? "var(--err)" : (barTone === "warn" ? "var(--warn)" : "var(--accent-strong)")}">${esc(avg)}</div>
             </div>`;
           }).join("")}</div>`
         : '<div class="muted" style="font-size:12.5px;margin-bottom:12px">暂无已添加的平台账号</div>';
@@ -954,6 +1953,35 @@
       aia.activeProviderFilter = event.target.value;
       applyFilters();
     });
+    $("aiaRail")?.addEventListener("click", (event) => {
+      const addBtn = event.target.closest("[data-aia-rail-add]");
+      if (addBtn) {
+        openAddAccountModal(addBtn.dataset.aiaRailAdd);
+        return;
+      }
+      const btn = event.target.closest("[data-aia-rail]");
+      if (!btn) return;
+      aia.activeProviderFilter = btn.dataset.aiaRail || "all";
+      if ($("aiaProviderFilter")) $("aiaProviderFilter").value = aia.activeProviderFilter;
+      applyFilters();
+    });
+    $("aiaViewSeg")?.addEventListener("click", (event) => {
+      const btn = event.target.closest("[data-aia-view]");
+      if (btn) setStageView(btn.dataset.aiaView);
+    });
+    $("aiaExitDockBtn")?.addEventListener("click", () => exitDockMode({ restoreWindow: true, nextView: "quota" }));
+    $("aiaDockAlignBtn")?.addEventListener("click", () => {
+      const acc = getActiveAccount();
+      if (acc) dockActiveAccount(acc, { forceBounds: true });
+    });
+    $("aiaDockSmartBtn")?.addEventListener("click", () => doSmartSwitch());
+    $("aiaDockRefreshBtn")?.addEventListener("click", () => {
+      if (aia.activeAccountId) doRefreshSingle(aia.activeAccountId);
+    });
+    $("aiaReleasePoolBtn")?.addEventListener("click", () => releaseWarmPool());
+    window.addEventListener("resize", () => {
+      if (dock.active && aia.pageOpen) scheduleDockRealign();
+    });
 
     // Search input
     $("aiaSearchInput")?.addEventListener("input", (e) => {
@@ -975,6 +2003,7 @@
     });
     $("aiaDiscoverBtn")?.addEventListener("click", () => doDiscoverProfiles());
     $("aiaSettingsBtn")?.addEventListener("click", () => {
+      if ($("aiaSetWarmPoolLimit")) $("aiaSetWarmPoolLimit").value = String(aia.settings.warm_pool_limit || 3);
       $("aiaSetSyncInterval").value = String(aia.settings.sync_interval_mins || 0);
       $("aiaSetAutoLaunch").checked = Boolean(aia.settings.auto_launch_on_smart_switch);
       openModal("aiaSettingsMask");
@@ -984,6 +2013,15 @@
     list.addEventListener("click", (e) => {
       const row = e.target.closest("[data-aia-account]");
       if (row) selectAccount(row.dataset.aiaAccount);
+    });
+    list.addEventListener("dblclick", (e) => {
+      const row = e.target.closest("[data-aia-account]");
+      if (!row) return;
+      if (aia.stageView === "web") selectAccount(row.dataset.aiaAccount, { forceWeb: true });
+      else if (aia.stageView === "dock" && dock.active) {
+        const acc = aia.allAccounts.find((x) => x.id === row.dataset.aiaAccount);
+        if (acc) dockActiveAccount(acc, { forceBounds: true });
+      } else selectAccount(row.dataset.aiaAccount, { forceDock: true });
     });
     list.addEventListener("mouseover", (e) => {
       const row = e.target.closest("[data-aia-account]");
@@ -995,24 +2033,24 @@
     });
     list.addEventListener("mouseleave", hideHoverCard);
     list.addEventListener("scroll", hideHoverCard);
+    $("aiaStageSmartBtn")?.addEventListener("click", () => doSmartSwitch());
     $("aiaStageRefreshQuotaBtn").addEventListener("click", () => {
       if (aia.activeAccountId) doRefreshSingle(aia.activeAccountId);
     });
+    $("aiaStagePopoutBtn")?.addEventListener("click", () => launchActiveAccount("window"));
     $("aiaToggleDetailBtn").addEventListener("click", () => setDetails(!aia.detailOpen));
     $("aiaDetailCloseBtn").addEventListener("click", () => {
       setDetails(false);
       $("aiaToggleDetailBtn").focus();
     });
-    $("aiaBackToQuota").addEventListener("click", () => {
-      aia.embedAccountId = "";
-      renderStageHeaderAndBody();
-    });
+    $("aiaBackToQuota")?.addEventListener("click", () => setStageView("quota"));
 
     // Embed toolbar buttons
     $("aiaEmbedBackBtn")?.addEventListener("click", () => embedControl("back"));
     $("aiaEmbedFwdBtn")?.addEventListener("click", () => embedControl("forward"));
     $("aiaEmbedReloadBtn")?.addEventListener("click", () => embedControl("reload"));
     $("aiaPopoutBtn")?.addEventListener("click", () => launchActiveAccount("window"));
+    $("aiaEmbedStopBtn")?.addEventListener("click", () => stopActiveAccount());
     $("aiaEmbedUrlInput")?.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.isComposing) {
         e.preventDefault();
@@ -1021,14 +2059,28 @@
       }
     });
     $("aiaEmbedTabs")?.addEventListener("click", (e) => {
+      const closeBtn = e.target.closest("[data-aia-tab-close]");
+      if (closeBtn) {
+        e.stopPropagation();
+        embedControl("close_tab", { target_id: closeBtn.dataset.aiaTabClose });
+        return;
+      }
+      if (e.target.closest("[data-aia-tab-new]")) {
+        const acc = getActiveAccount();
+        embedControl("new_tab", { url: acc?.entry_url || "https://www.google.com" });
+        return;
+      }
       const tab = e.target.closest("[data-aia-tab]");
       if (tab) embedControl("switch_tab", { target_id: tab.dataset.aiaTab });
     });
 
     // Stage placeholder buttons
     $("aiaStagePlaceholder")?.addEventListener("click", (e) => {
+      const quickProv = e.target.closest("[data-aia-quick-prov]");
+      if (quickProv) return openAddAccountModal(quickProv.dataset.aiaQuickProv);
       if (e.target.closest("[data-aia-empty-add]")) return openAddAccountModal();
       if (e.target.closest("[data-aia-empty-discover]")) return doDiscoverProfiles();
+      if (e.target.closest("[data-aia-empty-custom]")) return $("aiaCustomSiteBtn")?.click();
       if (e.target.closest("[data-aia-clear]")) {
         clearFilters();
         return applyFilters();
@@ -1056,14 +2108,7 @@
         } else if (act === "edit") {
           openEditAccountModal(acc);
         } else if (act === "toggle-mode") {
-          const nextMode = aia.stageMode === "embed" ? "window" : "embed";
-          if (acc.profile_status === "running") await launchActiveAccount(nextMode);
-          else {
-            aia.stageMode = nextMode;
-            localStorage.setItem("moltskin.aia.stageMode", nextMode);
-            renderStageHeaderAndBody();
-            renderDetailDrawer();
-          }
+          await launchActiveAccount("dock");
         } else if (act === "copy-cookie") {
           const res = await api(`${EXT_API}/accounts/${encodeURIComponent(acc.id)}/cookies?format=header`);
           if (!res?.text) return toast("该账号暂无可复制的平台 Cookie", true);
@@ -1151,6 +2196,19 @@
       }
     });
 
+    // Edit Account modal -> jump to full native #profileMask editor
+    $("aiaEditFullProfileBtn")?.addEventListener("click", () => {
+      const id = $("aiaEditId")?.value;
+      const acc = aia.allAccounts.find((x) => x.id === id) || getActiveAccount();
+      if (!acc?.profile_id || typeof openProfileModal !== "function") return;
+      closeModal("aiaEditMask");
+      openProfileModal(acc.profile_id, {
+        onSaved() {
+          loadState({ silent: true });
+        },
+      });
+    });
+
     // Edit Account modal
     $("aiaEditSaveBtn")?.addEventListener("click", async () => {
       const id = $("aiaEditId").value;
@@ -1228,10 +2286,12 @@
         aia.settings = await api(`${EXT_API}/settings`, {
           method: "PUT",
           body: JSON.stringify({
+            warm_pool_limit: Number($("aiaSetWarmPoolLimit")?.value || 3),
             sync_interval_mins: Number($("aiaSetSyncInterval").value || 0),
             auto_launch_on_smart_switch: Boolean($("aiaSetAutoLaunch").checked),
           }),
         });
+        renderPoolBar();
         closeModal("aiaSettingsMask");
         toast("已保存插件偏好设置");
       } catch (err) {
@@ -1283,11 +2343,14 @@
       leave() {
         if (!aia.pageOpen) return;
         aia.pageOpen = false;
+        aia.activateSeq += 1;
         aia.embedAccountId = "";
+        if (dock.active) exitDockMode({ restoreWindow: true, nextView: "quota" });
         $("aiaTools").open = false;
         setDetails(false);
         hideHoverCard();
-        teardownEmbedStream();
+        teardownEmbedStream({ releaseIdleRelay: true });
+        clearFrameCache();
         if (aia.restoredAgentDock && typeof toggleSideAgent === "function" && typeof agentState === "object" && !agentState?.open) {
           toggleSideAgent(true);
         }

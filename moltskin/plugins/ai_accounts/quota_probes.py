@@ -21,7 +21,7 @@ import math
 import re
 import time
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 
@@ -382,7 +382,7 @@ def extract_muse_sub_action_id(js_text: str) -> str | None:
     window = js_text[max(0, idx - 240) : idx]
     ref_idx = window.rfind("createServerReference")
     segment = window[ref_idx:] if ref_idx >= 0 else window
-    matches = re.findall(r'"([0-9a-fA-F]{32,64})"', segment)
+    matches = re.findall(r'["\']([0-9a-fA-F]{32,64})["\']', segment)
     return matches[-1] if matches else None
 
 
@@ -814,12 +814,52 @@ def _make_client(proxy_url: str | None, user_agent: str = "", timeout: float = 1
     ua = (user_agent or "").strip() or _DEFAULT_UA
     kwargs: dict[str, Any] = {
         "timeout": httpx.Timeout(timeout, connect=min(8.0, timeout)),
-        "follow_redirects": True,
+        "follow_redirects": False,
+        "trust_env": False,
         "headers": {"User-Agent": ua, "Accept": "application/json, text/plain, */*"},
     }
     if proxy_url:
         kwargs["proxy"] = proxy_url
     return httpx.Client(**kwargs)
+
+
+def _safe_request(
+    client: httpx.Client,
+    method: str,
+    url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    content: str | bytes | None = None,
+    max_redirects: int = 3,
+) -> httpx.Response:
+    """Issue an HTTP probe request that ONLY follows same-host HTTPS redirects.
+
+    Prevents leaking raw ``Cookie`` / ``Authorization`` headers to cross-domain
+    redirect targets (e.g. external SSO or third-party hosts).
+    """
+    origin_host = (urlparse(url).hostname or "").lower()
+    cur_url = url
+    cur_method = method.upper()
+    cur_content = content
+    for _ in range(max_redirects + 1):
+        req_kwargs: dict[str, Any] = {"headers": headers}
+        if cur_content is not None and cur_method in ("POST", "PUT", "PATCH"):
+            req_kwargs["content"] = cur_content
+        resp = client.request(cur_method, cur_url, **req_kwargs)
+        if resp.status_code not in (301, 302, 303, 307, 308):
+            return resp
+        loc = (resp.headers.get("location") or "").strip()
+        if not loc:
+            return resp
+        nxt = urljoin(cur_url, loc)
+        parsed = urlparse(nxt)
+        if parsed.scheme != "https" or (parsed.hostname or "").lower() != origin_host:
+            return resp
+        if resp.status_code in (301, 302, 303) and cur_method == "POST":
+            cur_method = "GET"
+            cur_content = None
+        cur_url = nxt
+    return resp
 
 
 # ---------------------------------------------------------------------------
@@ -829,7 +869,7 @@ def _make_client(proxy_url: str | None, user_agent: str = "", timeout: float = 1
 
 def _probe_hark_http(client: httpx.Client, cookie_header: str, res: ProbeResult) -> bool:
     headers = {"Cookie": cookie_header, "Origin": "https://app.hark.com", "Referer": "https://app.hark.com/"}
-    sess = client.get("https://app.hark.com/api/auth/get-session", headers=headers)
+    sess = _safe_request(client, "GET", "https://app.hark.com/api/auth/get-session", headers=headers)
     if sess.status_code in (401, 403):
         res.auth_state = "logged_out"
         res.probe_source = "protocol"
@@ -853,7 +893,7 @@ def _probe_hark_http(client: httpx.Client, cookie_header: str, res: ProbeResult)
     res.avatar_url = _str(user, ("image", "avatar"))
     res.probe_source = "protocol"
 
-    bill = client.get("https://app.hark.com/api/billing/summary", headers=headers)
+    bill = _safe_request(client, "GET", "https://app.hark.com/api/billing/summary", headers=headers)
     if bill.status_code in (401, 403):
         res.auth_state = "logged_out"
         return True
@@ -871,7 +911,7 @@ def _probe_hark_http(client: httpx.Client, cookie_header: str, res: ProbeResult)
 
 def _probe_chatgpt_http(client: httpx.Client, cookie_header: str, res: ProbeResult) -> bool:
     headers = {"Cookie": cookie_header, "Origin": "https://chatgpt.com", "Referer": "https://chatgpt.com/"}
-    sess = client.get("https://chatgpt.com/api/auth/session", headers=headers)
+    sess = _safe_request(client, "GET", "https://chatgpt.com/api/auth/session", headers=headers)
     if sess.status_code in (401, 403):
         # 403 with HTML is Cloudflare challenge -> fall back to CDP if running
         if "text/html" in (sess.headers.get("content-type") or "").lower():
@@ -906,7 +946,7 @@ def _probe_chatgpt_http(client: httpx.Client, cookie_header: str, res: ProbeResu
         "oai-app-brand": "codex",
         "x-openai-codex-pricing-chooser": "1",
     }
-    usage = client.get("https://chatgpt.com/backend-api/wham/usage", headers=usage_headers)
+    usage = _safe_request(client, "GET", "https://chatgpt.com/backend-api/wham/usage", headers=usage_headers)
     if usage.is_success:
         try:
             parsed = parse_chatgpt_wham_usage(usage.json(), fallback_plan_type=plan_type)
@@ -928,7 +968,7 @@ def _probe_chatgpt_http(client: httpx.Client, cookie_header: str, res: ProbeResu
 
 def _probe_claude_http(client: httpx.Client, cookie_header: str, res: ProbeResult) -> bool:
     headers = {"Cookie": cookie_header, "Origin": "https://claude.ai", "Referer": "https://claude.ai/"}
-    orgs = client.get("https://claude.ai/api/organizations", headers=headers)
+    orgs = _safe_request(client, "GET", "https://claude.ai/api/organizations", headers=headers)
     if orgs.status_code in (401, 403):
         if "text/html" in (orgs.headers.get("content-type") or "").lower():
             return False
@@ -960,7 +1000,7 @@ def _probe_claude_http(client: httpx.Client, cookie_header: str, res: ProbeResul
     res.probe_source = "protocol"
 
     if org_id:
-        usage = client.get(f"https://claude.ai/api/organizations/{org_id}/usage", headers=headers)
+        usage = _safe_request(client, "GET", f"https://claude.ai/api/organizations/{org_id}/usage", headers=headers)
         if usage.is_success:
             try:
                 parsed = parse_claude_usage(usage.json(), plan_label=plan_label)
@@ -976,63 +1016,116 @@ def _probe_claude_http(client: httpx.Client, cookie_header: str, res: ProbeResul
     return True
 
 
+_MUSE_DEFAULT_SUB_ACTION_ID = "40b8543b16fd341fb0eabb78dda06647b09e0e8472"
+_MUSE_SUB_ACTION_CACHE: dict[str, str] = {"id": _MUSE_DEFAULT_SUB_ACTION_ID}
+
+
+def _muse_base_headers(cookie_header: str, *, referer: str = "https://muse.ai/") -> dict[str, str]:
+    return {
+        "Cookie": cookie_header,
+        "Origin": "https://muse.ai",
+        "Referer": referer,
+        "Accept": "application/json",
+        "sec-fetch-site": "same-origin",
+        "sec-fetch-mode": "cors",
+        "sec-fetch-dest": "empty",
+    }
+
+
+def _discover_muse_sub_action_id(client: httpx.Client, cookie_header: str) -> str | None:
+    headers = _muse_base_headers(cookie_header, referer="https://muse.ai/subscriptions")
+    script_paths: list[str] = []
+    for page_path in ("/subscriptions", "/"):
+        try:
+            page_resp = _safe_request(client, "GET", f"https://muse.ai{page_path}", headers=headers)
+        except Exception:  # noqa: BLE001
+            continue
+        if not page_resp.is_success:
+            continue
+        for m in re.finditer(r'(/_next/static/[^"\'\s]+\.js)', page_resp.text or ""):
+            p = m.group(1)
+            if p not in script_paths:
+                script_paths.append(p)
+            if len(script_paths) >= 80:
+                break
+        if script_paths:
+            break
+
+    for path in script_paths:
+        try:
+            sr = _safe_request(client, "GET", f"https://muse.ai{path}", headers=headers)
+            if sr.is_success:
+                aid = extract_muse_sub_action_id(sr.text)
+                if aid:
+                    return aid
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
+def _post_muse_sub_action(
+    client: httpx.Client, cookie_header: str, action_id: str
+) -> tuple[int, tuple[str, int | None, QuotaDetail] | None]:
+    headers = {
+        **_muse_base_headers(cookie_header, referer="https://muse.ai/subscriptions"),
+        "Accept": "text/x-component",
+        "Content-Type": "text/plain;charset=UTF-8",
+        "Next-Action": action_id,
+    }
+    act_resp = _safe_request(
+        client,
+        "POST",
+        "https://muse.ai/subscriptions",
+        headers=headers,
+        content='[{"includeAgreement":true}]',
+    )
+    if not act_resp.is_success:
+        return act_resp.status_code, None
+    return act_resp.status_code, parse_muse_subscription_response(act_resp.text)
+
+
 def _probe_muse_http(client: httpx.Client, cookie_header: str, res: ProbeResult) -> bool:
-    headers = {"Cookie": cookie_header, "Origin": "https://muse.ai", "Referer": "https://muse.ai/"}
-    home = client.get("https://muse.ai/", headers=headers)
-    if home.status_code in (401, 403):
-        if "text/html" in (home.headers.get("content-type") or "").lower():
+    # Step 1: Official lightweight session check
+    chk_headers = {**_muse_base_headers(cookie_header), "Content-Type": "application/json"}
+    chk = _safe_request(client, "POST", "https://muse.ai/api/auth/check", headers=chk_headers, content="{}")
+    if chk.status_code == 401:
+        res.auth_state = "logged_out"
+        res.probe_source = "protocol"
+        return True
+    if chk.status_code == 403:
+        ctype = (chk.headers.get("content-type") or "").lower()
+        body_low = (chk.text or "").lstrip()[:120].lower()
+        if "text/html" in ctype or body_low.startswith(("<!doctype", "<html")):
             return False
         res.auth_state = "logged_out"
         res.probe_source = "protocol"
         return True
-    if not home.is_success:
+    if not chk.is_success:
         return False
-    html_text = home.text or ""
-    if "login" in str(home.url).lower() or "signin" in str(home.url).lower():
+    try:
+        chk_json = chk.json()
+    except ValueError:
+        chk_json = {}
+    if isinstance(chk_json, dict) and chk_json.get("ok") is False:
         res.auth_state = "logged_out"
         res.probe_source = "protocol"
         return True
 
-    # Discover fetchSubscriptionAction Next.js Server Action ID from /_next/static/*.js
-    script_paths: list[str] = []
-    for m in re.finditer(r'(/_next/static/[^"\'\s]+\.js)', html_text):
-        p = m.group(1)
-        if p not in script_paths:
-            script_paths.append(p)
-        if len(script_paths) >= 12:
-            break
+    res.auth_state = "authenticated"
+    res.probe_source = "protocol"
 
-    action_id: str | None = None
-    for path in script_paths:
-        try:
-            sr = client.get(f"https://muse.ai{path}", headers=headers)
-            if sr.is_success:
-                action_id = extract_muse_sub_action_id(sr.text)
-                if action_id:
-                    break
-        except Exception:  # noqa: BLE001
-            continue
+    # Step 2: Fetch subscription & usage quota via Next.js Server Action (fast cached ID + self-healing discovery)
+    action_id = _MUSE_SUB_ACTION_CACHE.get("id") or _MUSE_DEFAULT_SUB_ACTION_ID
+    status_code, parsed = _post_muse_sub_action(client, cookie_header, action_id)
+    if parsed is None and status_code not in (401, 403):
+        fresh_id = _discover_muse_sub_action_id(client, cookie_header)
+        if fresh_id and fresh_id != action_id:
+            _MUSE_SUB_ACTION_CACHE["id"] = fresh_id
+            status_code, parsed = _post_muse_sub_action(client, cookie_header, fresh_id)
 
-    if not action_id:
-        return False
-
-    act_resp = client.post(
-        "https://muse.ai/",
-        headers={
-            **headers,
-            "Accept": "text/x-component",
-            "Content-Type": "text/plain;charset=UTF-8",
-            "Next-Action": action_id,
-        },
-        content="[]",
-    )
-    if act_resp.status_code in (401, 403):
+    if status_code == 401:
         res.auth_state = "logged_out"
-        res.probe_source = "protocol"
         return True
-    if not act_resp.is_success:
-        return False
-    parsed = parse_muse_subscription_response(act_resp.text)
     if parsed is not None:
         qt, rem, detail = parsed
         res.auth_state = "authenticated"
@@ -1042,13 +1135,14 @@ def _probe_muse_http(client: httpx.Client, cookie_header: str, res: ProbeResult)
         res.quota_detail = detail
         res.reset_text = detail.plan_subtext or ""
         res.probe_source = "protocol"
-        return True
-    return False
+    return True
 
 
 def _probe_xiaodou_http(client: httpx.Client, cookie_header: str, res: ProbeResult) -> bool:
     headers = {"Cookie": cookie_header, "Origin": "https://www.doubao.com", "Referer": "https://www.doubao.com/"}
-    resp = client.get(
+    resp = _safe_request(
+        client,
+        "GET",
         "https://www.doubao.com/alice/commerce/sale/subscription/quota/summary/?aid=497858",
         headers=headers,
     )
@@ -1087,7 +1181,7 @@ def _probe_cue_http(client: httpx.Client, cookie_header: str, res: ProbeResult) 
         "Referer": "https://cue.im/",
         "Content-Type": "application/json",
     }
-    resp = client.post("https://api.manus.im/api/user/getUserInfo", headers=headers, content="{}")
+    resp = _safe_request(client, "POST", "https://api.manus.im/api/user/getUserInfo", headers=headers, content="{}")
     if resp.status_code in (401, 403):
         res.auth_state = "logged_out"
         res.probe_source = "protocol"
@@ -1111,7 +1205,7 @@ def _probe_cue_http(client: httpx.Client, cookie_header: str, res: ProbeResult) 
     res.display_name = _str(user_info, ("name", "displayName", "display_name"))
     res.probe_source = "protocol"
 
-    cred_resp = client.post("https://api.manus.im/api/user/getCredits", headers=headers, content="{}")
+    cred_resp = _safe_request(client, "POST", "https://api.manus.im/api/user/getCredits", headers=headers, content="{}")
     credits_val = None
     if cred_resp.is_success:
         try:
@@ -1290,7 +1384,9 @@ def probe_account(
     has_live_cookies = bool(cookie_header)
 
     if not has_live_cookies:
-        res.auth_state = "logged_out" if res.cookie_count == 0 else "logged_out"
+        # 0 cookies means the account has never signed in yet (pending login),
+        # whereas >0 cookies with no live cookie means all stored cookies expired.
+        res.auth_state = "unknown" if res.cookie_count == 0 else "logged_out"
         res.probe_source = "cookies"
         return res
 

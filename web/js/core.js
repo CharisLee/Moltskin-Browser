@@ -452,8 +452,12 @@ function closeModal(id, result = null) {
     $("bulkProxyResult").textContent = "";
   }
   if (id === "profileMask") {
+    const onClose = profileForm?.onClose;
     profileForm = null;
     clearPlatformPreview();
+    if (typeof onClose === "function") {
+      try { onClose(); } catch (_) {}
+    }
   }
   if (id === "cookieMask") {
     cookieImportTarget = null;

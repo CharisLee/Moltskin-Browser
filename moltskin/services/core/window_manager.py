@@ -11,7 +11,7 @@ import sys
 import threading
 from typing import Any, Callable
 
-from . import cdp, social_accounts
+from . import cdp, config, social_accounts
 
 
 def compute_window_bounds(
@@ -143,12 +143,187 @@ def bring_profile_to_front(profile_dir: Path) -> bool:
     if not pid:
         return False
     if sys.platform == "darwin":
+        from . import launcher
+
+        if launcher.activate_pid_fast(pid):
+            return True
         _raise_macos_browser_pids([pid])
         return True
     if sys.platform == "win32":
         _raise_windows_browser_pids([pid])
         return True
     return False
+
+
+def position_and_focus_profile_window(
+    profile_dir: Path,
+    bounds: dict[str, int] | None = None,
+    *,
+    apply_bounds: bool = True,
+    focus: bool = True,
+    timeout: float = 5.0,
+) -> dict[str, Any]:
+    """Optionally snap a running profile's Chromium window to ``bounds`` and raise it fast.
+
+    When ``apply_bounds`` is False (e.g. switching between warm-pooled windows already positioned
+    at the same docked rectangle), skips CDP entirely and runs in-process OS activation (<5ms on
+    the main thread on macOS).
+    """
+    bounds_applied = False
+    actual_bounds: dict[str, int] | None = None
+    error = ""
+
+    if apply_bounds and bounds:
+        target = {
+            "left": int(bounds["left"]),
+            "top": int(bounds["top"]),
+            "width": int(bounds["width"]),
+            "height": int(bounds["height"]),
+        }
+        try:
+            with cdp.CDPBrowserSession(profile_dir, timeout=timeout) as session:
+                page = session.resolve_page_target(create_if_empty=False)
+                win = session.call("Browser.getWindowForTarget", {"targetId": page["target_id"]})
+                win_id = win["windowId"]
+                cur = win.get("bounds") if isinstance(win, dict) else None
+                cur_state = str(cur.get("windowState") or "") if isinstance(cur, dict) else ""
+                if cur_state and cur_state != "normal":
+                    session.call(
+                        "Browser.setWindowBounds",
+                        {"windowId": win_id, "bounds": {"windowState": "normal"}},
+                    )
+                session.call(
+                    "Browser.setWindowBounds",
+                    {"windowId": win_id, "bounds": target},
+                )
+                bounds_applied = True
+                actual_bounds = target
+        except Exception as exc:  # noqa: BLE001
+            error = str(exc)
+
+    focused = bring_profile_to_front(profile_dir) if focus else False
+    return {
+        "bounds_applied": bounds_applied,
+        "focused": focused,
+        "bounds": actual_bounds,
+        "error": error,
+    }
+
+
+def _resolve_macos_panel_app(data_dir: Path | None = None) -> Path | None:
+    """Resolve the running Moltskin desktop panel ``.app`` bundle for ``data_dir``."""
+    base = data_dir or config.DATA_DIR
+    pid = _read_profile_pid(base / "manager-desktop")
+    if not pid:
+        return None
+    try:
+        proc = subprocess.run(
+            ["/bin/ps", "-ww", "-p", str(pid), "-o", "comm="],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+        comm = (proc.stdout or "").strip()
+        if proc.returncode == 0 and comm:
+            exe = Path(comm)
+            for parent in exe.parents:
+                if parent.suffix == ".app" and (parent / "Contents/MacOS").is_dir():
+                    return parent
+    except Exception:  # noqa: BLE001
+        pass
+    for cand in sorted(base.glob("*.app")):
+        if (cand / "Contents/MacOS").is_dir():
+            return cand
+    return None
+
+
+def set_panel_window_bounds(bounds: dict[str, Any]) -> dict[str, Any]:
+    """Move and resize the local Moltskin desktop control-panel window cleanly.
+
+    Returns ``{"ok": True, "bounds": {left, top, width, height}}`` with the actual
+    OS-clamped panel bounds, or ``{"ok": False, "reason": ...}`` when opened in a
+    standalone browser tab rather than the desktop panel app.
+    """
+    try:
+        left = max(-7680, min(7680, int(round(float(bounds["left"])))))
+        top = max(-4320, min(4320, int(round(float(bounds["top"])))))
+        width = max(320, min(3840, int(round(float(bounds["width"])))))
+        height = max(400, min(2560, int(round(float(bounds["height"])))))
+    except (KeyError, TypeError, ValueError):
+        return {"ok": False, "reason": "invalid_bounds"}
+
+    if sys.platform == "darwin":
+        panel_app = _resolve_macos_panel_app()
+        if panel_app is None:
+            return {"ok": False, "reason": "panel_window_not_found"}
+        script = (
+            "on run argv\n"
+            "  set appPath to item 1 of argv\n"
+            "  set l to (item 2 of argv) as integer\n"
+            "  set t to (item 3 of argv) as integer\n"
+            "  set r to (item 4 of argv) as integer\n"
+            "  set b to (item 5 of argv) as integer\n"
+            "  tell application appPath\n"
+            "    if (count of windows) > 0 then\n"
+            "      set bounds of window 1 to {l, t, r, b}\n"
+            "      return bounds of window 1\n"
+            "    end if\n"
+            "  end tell\n"
+            "  return \"\"\n"
+            "end run\n"
+        )
+        try:
+            proc = subprocess.run(
+                [
+                    "/usr/bin/osascript",
+                    "-e",
+                    script,
+                    "--",
+                    str(panel_app),
+                    str(left),
+                    str(top),
+                    str(left + width),
+                    str(top + height),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+                check=False,
+            )
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "reason": str(exc)}
+        if proc.returncode != 0:
+            return {"ok": False, "reason": (proc.stderr or "").strip() or "osascript_failed"}
+        parts = [p.strip() for p in (proc.stdout or "").strip().split(",") if p.strip()]
+        if len(parts) == 4:
+            try:
+                al, at, ar, ab = (int(p) for p in parts)
+                return {
+                    "ok": True,
+                    "bounds": {
+                        "left": al,
+                        "top": at,
+                        "width": max(1, ar - al),
+                        "height": max(1, ab - at),
+                    },
+                }
+            except ValueError:
+                pass
+        return {"ok": True, "bounds": {"left": left, "top": top, "width": width, "height": height}}
+
+    if sys.platform == "win32":
+        from moltskin._platforms.windows import WindowsPlatform, set_process_window_bounds
+
+        pid = WindowsPlatform().find_profile_process(config.DATA_DIR / "manager-desktop")
+        if pid is None:
+            return {"ok": False, "reason": "panel_window_not_found"}
+        actual = set_process_window_bounds(pid, left, top, width, height)
+        if actual is None:
+            return {"ok": False, "reason": "panel_window_not_found"}
+        return {"ok": True, "bounds": actual}
+
+    return {"ok": False, "reason": "unsupported_platform"}
 
 
 def arrange_browser_windows(

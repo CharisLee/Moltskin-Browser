@@ -314,7 +314,13 @@ def required_scope_for_request(method: str, path: str) -> str:
         return "vault"
 
     # 4. Cookies & session state sync -> cookies
-    if "/cookies" in path or "/sync-from/" in path or path.endswith("/state") or "/state/" in path:
+    if (
+        "/cookies" in path
+        or "/sync-from/" in path
+        or path.endswith("/state")
+        or "/state/" in path
+        or path.endswith("/clear-session")
+    ):
         return "cookies"
 
     # 5. Arbitrary JS evaluation & raw CDP commands/endpoints -> evaluate
@@ -366,7 +372,12 @@ def required_scope_for_request(method: str, path: str) -> str:
     from . import extensions_loader
 
     ext_prefixes = extensions_loader.allowed_extension_api_prefixes()
-    if ext_prefixes and path.startswith(ext_prefixes):
+    if (
+        ext_prefixes
+        and path.startswith(ext_prefixes)
+        and not path.endswith("/settings")
+        and "/providers" not in path
+    ):
         return "browser-control"
 
     # Default fail-closed for any other mutating route (settings, imports, plugins, etc.)

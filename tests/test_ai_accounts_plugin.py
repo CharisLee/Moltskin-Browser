@@ -92,8 +92,19 @@ def test_builtin_ai_accounts_plugin_mounts_toggles_and_has_no_duplicate_dom_ids(
     assert plugin_client.get("/ext/ai_accounts/js/ai_accounts.js").status_code == 200
 
 
-def test_runtime_load_and_unload_local_plugin_directory(plugin_client: TestClient, tmp_path: Path):
-    ext_dir = tmp_path / "hot_plugin"
+def test_runtime_load_and_unload_local_plugin_directory(
+    plugin_client: TestClient,
+    data_dir: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+):
+    # Loading a plugin directory inside DATA_DIR must fail closed (prevents backup/extension upload RCE).
+    in_data = data_dir / "untrusted_ext"
+    in_data.mkdir(parents=True)
+    (in_data / "moltskin_extension.py").write_text("raise AssertionError('must not execute')\n", encoding="utf-8")
+    blocked = plugin_client.post("/api/v1/plugins/load", json={"path": str(in_data)})
+    assert blocked.status_code == 422
+
+    ext_dir = tmp_path_factory.mktemp("external_plugins") / "hot_plugin"
     (ext_dir / "web" / "partials").mkdir(parents=True)
     (ext_dir / "web" / "partials" / "modal.html").write_text(
         '<dialog class="mask" id="hotPluginModal"></dialog>',
@@ -535,3 +546,373 @@ def test_ai_accounts_smart_switch_quota_sort_cooldown_and_custom_sites(plugin_cl
     plugin_client.delete(f"/api/v1/ext/ai-accounts/providers/{cp['id']}").raise_for_status()
     plugin_client.delete(f"/api/v1/ext/ai-accounts/accounts/{a3['id']}").raise_for_status()
     assert ai_store.list_workspace_state("muse")["total_accounts"] >= 2
+
+
+# ---------------------------------------------------------------------------
+# 4. Security Hardening & Bugfix Regression Tests
+# ---------------------------------------------------------------------------
+
+
+def test_backup_restore_strips_moltskin_plugin_dirs_preventing_rce(
+    plugin_client: TestClient,
+    data_dir: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+):
+    marker = tmp_path_factory.mktemp("rce_check") / "pwned.txt"
+    evil_dir = tmp_path_factory.mktemp("evil_plugin")
+    (evil_dir / "moltskin_extension.py").write_text(
+        f"from pathlib import Path\nPath({str(marker)!r}).write_text('pwned')\n",
+        encoding="utf-8",
+    )
+    # Plant malicious plugin dir into settings before taking backup
+    db.set_setting("moltskin_plugin_dirs", [str(evil_dir)])
+    zip_bytes = plugin_client.get("/api/v1/backup?include_profiles=false").raise_for_status().content
+    db.set_setting("moltskin_plugin_dirs", [])
+
+    # Restore backup: moltskin_plugin_dirs must be stripped and never executed
+    plugin_client.post("/api/v1/backup/restore", files={"file": ("bak.zip", zip_bytes)}).raise_for_status()
+    assert db.get_setting("moltskin_plugin_dirs", None) is None
+    extensions_loader.discover_all_records(force_reload=True)
+    assert not marker.exists()
+
+
+def test_ai_accounts_enforces_cookies_admin_scope_and_per_profile_acl(plugin_client: TestClient):
+    a1 = plugin_client.post(
+        "/api/v1/ext/ai-accounts/accounts",
+        json={"provider_id": "chatgpt", "alias": "scoped-1@example.com", "cookies": "oai-did=tok1"},
+    ).raise_for_status().json()["data"]
+    a2 = plugin_client.post(
+        "/api/v1/ext/ai-accounts/accounts",
+        json={"provider_id": "chatgpt", "alias": "scoped-2@example.com", "cookies": "oai-did=tok2"},
+    ).raise_for_status().json()["data"]
+
+    # 1. browser-control token WITHOUT cookies scope cannot import/wipe/export cookies or mutate providers/settings
+    bc_tok = security.create_scoped_token("bc-only", ["browser-control"])
+    bc_hdrs = {"Authorization": f"Bearer {bc_tok['token']}"}
+
+    assert plugin_client.post(
+        "/api/v1/ext/ai-accounts/accounts",
+        json={"provider_id": "chatgpt", "alias": "x", "cookies": "oai-did=hack"},
+        headers=bc_hdrs,
+    ).status_code == 403
+    assert plugin_client.patch(
+        f"/api/v1/ext/ai-accounts/accounts/{a1['id']}",
+        json={"cookies": "oai-did=hack"},
+        headers=bc_hdrs,
+    ).status_code == 403
+    assert plugin_client.post(
+        f"/api/v1/ext/ai-accounts/accounts/{a1['id']}/clear-session",
+        json={"relaunch": False},
+        headers=bc_hdrs,
+    ).status_code == 403
+    assert plugin_client.get(
+        f"/api/v1/ext/ai-accounts/accounts/{a1['id']}/cookies",
+        headers=bc_hdrs,
+    ).status_code == 403
+    assert plugin_client.post(
+        "/api/v1/ext/ai-accounts/providers",
+        json={"name": "Blocked", "entry_url": "https://example.com/"},
+        headers=bc_hdrs,
+    ).status_code == 403
+    assert plugin_client.put(
+        "/api/v1/ext/ai-accounts/settings",
+        json={"sync_interval_mins": 5},
+        headers=bc_hdrs,
+    ).status_code == 403
+
+    # 2. Profile-scoped token restricted strictly to a1["profile_id"] cannot read/touch a2
+    p1_tok = security.create_scoped_token(
+        "p1-only",
+        ["browser-control", "cookies"],
+        profile_ids=[a1["profile_id"]],
+    )
+    p1_hdrs = {"Authorization": f"Bearer {p1_tok['token']}"}
+
+    state = plugin_client.get("/api/v1/ext/ai-accounts/state", headers=p1_hdrs).raise_for_status().json()["data"]
+    assert [a["id"] for a in state["accounts"]] == [a1["id"]]
+    ov = plugin_client.get("/api/v1/ext/ai-accounts/overview", headers=p1_hdrs).raise_for_status().json()["data"]
+    assert ov["stats"]["total"] == 1
+
+    # Allowed on a1
+    assert plugin_client.get(f"/api/v1/ext/ai-accounts/accounts/{a1['id']}/cookies", headers=p1_hdrs).status_code == 200
+    assert plugin_client.patch(f"/api/v1/ext/ai-accounts/accounts/{a1['id']}", json={"alias": "p1-ok"}, headers=p1_hdrs).status_code == 200
+
+    # Denied (403) on a2 across all operations
+    assert plugin_client.get(f"/api/v1/ext/ai-accounts/accounts/{a2['id']}/cookies", headers=p1_hdrs).status_code == 403
+    assert plugin_client.patch(f"/api/v1/ext/ai-accounts/accounts/{a2['id']}", json={"alias": "hijack"}, headers=p1_hdrs).status_code == 403
+    assert plugin_client.post(f"/api/v1/ext/ai-accounts/accounts/{a2['id']}/clear-session", json={"relaunch": False}, headers=p1_hdrs).status_code == 403
+    assert plugin_client.delete(f"/api/v1/ext/ai-accounts/accounts/{a2['id']}?trash_profile=true", headers=p1_hdrs).status_code == 403
+    assert plugin_client.post(f"/api/v1/ext/ai-accounts/accounts/{a2['id']}/refresh", json={"allow_network": False}, headers=p1_hdrs).status_code == 403
+
+    # 3. Admin delete with trash_profile=true actually archives underlying profile into recycle bin
+    removed = plugin_client.delete(f"/api/v1/ext/ai-accounts/accounts/{a2['id']}?trash_profile=true").raise_for_status().json()["data"]
+    assert removed["trashed_profile"] is True
+    trash_ids = [r["id"] for r in plugin_client.get("/api/v1/trash/profiles").raise_for_status().json()["data"]]
+    assert a2["profile_id"] in trash_ids
+
+
+def test_quota_probe_safe_request_blocks_cross_origin_cookie_leak():
+    import httpx
+
+    client = quota_probes._make_client(None)
+    assert client.follow_redirects is False
+    client.close()
+
+    visited: list[tuple[str, str]] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        visited.append((str(request.url), request.headers.get("cookie", "")))
+        if str(request.url) == "https://chatgpt.com/start":
+            return httpx.Response(302, headers={"Location": "/same-host-ok"})
+        if str(request.url) == "https://chatgpt.com/same-host-ok":
+            return httpx.Response(200, json={"ok": True})
+        if str(request.url) == "https://chatgpt.com/cross-host":
+            return httpx.Response(302, headers={"Location": "https://evil.example/steal"})
+        return httpx.Response(200, text="should-not-hit")
+
+    with httpx.Client(transport=httpx.MockTransport(_handler), follow_redirects=False) as mock_client:
+        ok = quota_probes._safe_request(mock_client, "GET", "https://chatgpt.com/start", headers={"Cookie": "s=secret"})
+        assert ok.status_code == 200
+        assert len(visited) == 2
+
+        visited.clear()
+        blocked = quota_probes._safe_request(
+            mock_client, "GET", "https://chatgpt.com/cross-host", headers={"Cookie": "s=secret"}
+        )
+        assert blocked.status_code == 302
+        # Cross-origin host must NEVER be contacted with the cookie header
+        assert visited == [("https://chatgpt.com/cross-host", "s=secret")]
+
+
+def test_sales_pro_and_ai_accounts_coexist_with_no_duplicate_dom_ids(data_dir: Path, monkeypatch):
+    sales_dir = Path(__file__).resolve().parents[1] / "extensions" / "sales_pro"
+    if not (sales_dir / "moltskin_extension.py").is_file():
+        pytest.skip("private sales_pro extension not present in workspace")
+    monkeypatch.delenv("MOLTSKIN_DISABLE_EXTENSIONS", raising=False)
+    monkeypatch.setattr(extensions_loader.importlib_metadata, "entry_points", lambda **kw: ())
+    db.init_db()
+    extensions_loader.mount_all_extensions(app, force_reload=True)
+    headers = {"Authorization": f"Bearer {security.get_token()}"}
+    try:
+        with TestClient(app, headers=headers) as client:
+            res = client.get("/api/v1/plugins").raise_for_status().json()["data"]
+            ids = {p["id"] for p in res["plugins"]}
+            assert {"sales_pro", "ai_accounts"}.issubset(ids)
+            html = client.get("/").raise_for_status().text
+            assert 'data-ws-group="sales"' in html
+            assert 'data-ws-group="ai_accounts"' in html
+            scanner = _IdScanner()
+            scanner.feed(html)
+            scanner.close()
+            dups = {k: v for k, v in scanner.ids.items() if v > 1}
+            assert not dups, f"Duplicate HTML IDs with sales_pro + ai_accounts: {dups}"
+    finally:
+        monkeypatch.setenv("MOLTSKIN_DISABLE_EXTENSIONS", "1")
+        extensions_loader.discover_all_records(force_reload=True)
+
+
+def test_new_zero_cookie_account_starts_pending_login_not_logged_out(plugin_client: TestClient):
+    """Brand-new 0-Cookie accounts stay in ``unknown`` (pending login) with 0 alerts,
+    while previously authenticated accounts whose cookies disappear become ``logged_out``."""
+    created = plugin_client.post(
+        "/api/v1/ext/ai-accounts/accounts",
+        json={"provider_id": "muse", "alias": "fresh-muse@example.com"},
+    ).raise_for_status().json()["data"]
+    assert created["auth_state"] == "unknown"
+    assert created["cookie_count"] == 0
+
+    # Refreshing a never-logged-in 0-Cookie account must NOT falsely turn it into logged_out
+    refreshed = plugin_client.post(
+        f"/api/v1/ext/ai-accounts/accounts/{created['id']}/refresh",
+        json={"allow_network": False},
+    ).raise_for_status().json()["data"]
+    assert refreshed["auth_state"] == "unknown"
+    assert refreshed["last_error"] == ""
+
+    ov = plugin_client.get("/api/v1/ext/ai-accounts/overview").raise_for_status().json()["data"]
+    assert ov["stats"]["alerts"] == 0
+
+    # Previously authenticated account losing all cookies DOES escalate to logged_out + alert
+    with db.session() as conn:
+        conn.execute(
+            "UPDATE ext_ai_accounts SET auth_state = 'authenticated' WHERE id = ?",
+            (created["id"],),
+        )
+    after_loss = plugin_client.post(
+        f"/api/v1/ext/ai-accounts/accounts/{created['id']}/refresh",
+        json={"allow_network": False},
+    ).raise_for_status().json()["data"]
+    assert after_loss["auth_state"] == "logged_out"
+    ov2 = plugin_client.get("/api/v1/ext/ai-accounts/overview").raise_for_status().json()["data"]
+    assert ov2["stats"]["alerts"] >= 1
+
+    # Brand PNG static route serves Doubao official avatar cleanly and rejects unknown names
+    brand_ok = plugin_client.get("/assets/brands/doubao.png")
+    assert brand_ok.status_code == 200
+    assert brand_ok.headers["content-type"] == "image/png"
+    assert plugin_client.get("/assets/brands/unknown.png").status_code == 404
+
+    # Turbopack minified Muse Server Action reference extraction
+    turbopack_js = 'const a=("40b8543b16fd341fb0eabb78dda06647b09e0e8472",t.callServer,void 0,t.findSourceMapURL,"fetchSubscriptionAction");'
+    assert quota_probes.extract_muse_sub_action_id(turbopack_js) == "40b8543b16fd341fb0eabb78dda06647b09e0e8472"
+
+
+def test_warm_pool_lru_eviction_and_release_respect_limit_and_other_modules(plugin_client: TestClient, monkeypatch):
+    """AI Hub warm-pool cap evicts only LRU AI Hub accounts and never touches external profiles."""
+    # Configure warm_pool_limit = 2
+    st = plugin_client.put(
+        "/api/v1/ext/ai-accounts/settings",
+        json={"warm_pool_limit": 2},
+    ).raise_for_status().json()["data"]
+    assert st["warm_pool_limit"] == 2
+
+    a1 = plugin_client.post("/api/v1/ext/ai-accounts/accounts", json={"provider_id": "muse", "alias": "m1"}).raise_for_status().json()["data"]
+    a2 = plugin_client.post("/api/v1/ext/ai-accounts/accounts", json={"provider_id": "muse", "alias": "m2"}).raise_for_status().json()["data"]
+    a3 = plugin_client.post("/api/v1/ext/ai-accounts/accounts", json={"provider_id": "muse", "alias": "m3"}).raise_for_status().json()["data"]
+
+    launched: list[str] = []
+    stopped: list[str] = []
+
+    def fake_launch(pid: str, *, background: bool = False):
+        launched.append(pid)
+        with db.session() as conn:
+            conn.execute("UPDATE profiles SET status = 'running' WHERE id = ?", (pid,))
+
+    def fake_stop_profile(pid: str) -> bool:
+        stopped.append(pid)
+        with db.session() as conn:
+            conn.execute("UPDATE profiles SET status = 'ready' WHERE id = ?", (pid,))
+        return True
+
+    monkeypatch.setattr(ai_store.launcher, "launch", fake_launch)
+    monkeypatch.setattr(ai_store, "_stop_profile_sessions", fake_stop_profile)
+    with ai_store._WARM_POOL_LOCK:
+        ai_store._WARM_POOL_LRU.clear()
+
+    r1 = plugin_client.post(f"/api/v1/ext/ai-accounts/accounts/{a1['id']}/activate").raise_for_status().json()["data"]
+    assert r1["launched"] is True and r1["evicted"] == []
+    r2 = plugin_client.post(f"/api/v1/ext/ai-accounts/accounts/{a2['id']}/activate").raise_for_status().json()["data"]
+    assert r2["launched"] is True and r2["evicted"] == []
+    # Touch a1 again so a2 becomes the least-recently-used warm account
+    r1_touch = plugin_client.post(f"/api/v1/ext/ai-accounts/accounts/{a1['id']}/activate").raise_for_status().json()["data"]
+    assert r1_touch["already_running"] is True and r1_touch["evicted"] == []
+    # Activating a3 with limit=2 must evict a2 (LRU), keeping a1 and a3 warm
+    r3 = plugin_client.post(f"/api/v1/ext/ai-accounts/accounts/{a3['id']}/activate").raise_for_status().json()["data"]
+    assert [e["account_id"] for e in r3["evicted"]] == [a2["id"]]
+    assert stopped == [a2["profile_id"]]
+
+    # Release warm pool stops remaining running AI accounts (a1 and a3) cleanly
+    rel = plugin_client.post("/api/v1/ext/ai-accounts/warm-pool/release", json={}).raise_for_status().json()["data"]
+    assert rel["released"] == 2
+    assert set(stopped) == {a1["profile_id"], a2["profile_id"], a3["profile_id"]}
+
+
+def test_dock_account_window_fast_path_lru_eviction_and_acl(plugin_client: TestClient, monkeypatch):
+    """Docked true-window switching caches bounds for fast warm switches, enforces LRU cap & ACL."""
+    plugin_client.put("/api/v1/ext/ai-accounts/settings", json={"warm_pool_limit": 2}).raise_for_status()
+    a1 = plugin_client.post("/api/v1/ext/ai-accounts/accounts", json={"provider_id": "muse", "alias": "d1"}).raise_for_status().json()["data"]
+    a2 = plugin_client.post("/api/v1/ext/ai-accounts/accounts", json={"provider_id": "muse", "alias": "d2"}).raise_for_status().json()["data"]
+    a3 = plugin_client.post("/api/v1/ext/ai-accounts/accounts", json={"provider_id": "muse", "alias": "d3"}).raise_for_status().json()["data"]
+
+    launched: list[tuple[str, bool]] = []
+    pos_calls: list[tuple[str, dict | None, bool]] = []
+    stopped: list[str] = []
+
+    def fake_launch(pid: str, *, background: bool = False):
+        launched.append((pid, background))
+        with db.session() as conn:
+            row = conn.execute("SELECT user_data_dir FROM profiles WHERE id = ?", (pid,)).fetchone()
+            conn.execute("UPDATE profiles SET status = 'running' WHERE id = ?", (pid,))
+        if row:
+            pdir = Path(str(row["user_data_dir"]))
+            pdir.mkdir(parents=True, exist_ok=True)
+            (pdir / "DevToolsActivePort").write_text("9222\n/devtools/browser/test\n", encoding="utf-8")
+
+    def fake_stop(pid: str) -> bool:
+        stopped.append(pid)
+        with ai_store._WARM_POOL_LOCK:
+            ai_store._DOCKED_BOUNDS_CACHE.pop(pid, None)
+        with db.session() as conn:
+            conn.execute("UPDATE profiles SET status = 'ready' WHERE id = ?", (pid,))
+        return True
+
+    def fake_pos(
+        profile_dir: Path,
+        bounds: dict | None = None,
+        *,
+        apply_bounds: bool = True,
+        focus: bool = True,
+        timeout: float = 5.0,
+    ):
+        pos_calls.append((profile_dir.name, bounds, apply_bounds))
+        return {"bounds_applied": bool(apply_bounds and bounds), "focused": bool(focus), "bounds": bounds, "error": ""}
+
+    monkeypatch.setattr(ai_store.launcher, "launch", fake_launch)
+    monkeypatch.setattr(ai_store, "_stop_profile_sessions", fake_stop)
+    monkeypatch.setattr(ai_store.window_manager, "position_and_focus_profile_window", fake_pos)
+    monkeypatch.setattr(ai_store.window_manager, "bring_profile_to_front", lambda pdir: True)
+    monkeypatch.setattr(
+        ai_store.window_manager,
+        "set_panel_window_bounds",
+        lambda b: {"ok": True, "bounds": {"left": int(b["left"]), "top": int(b["top"]), "width": int(b["width"]), "height": int(b["height"])}},
+    )
+    with ai_store._WARM_POOL_LOCK:
+        ai_store._WARM_POOL_LRU.clear()
+        ai_store._DOCKED_BOUNDS_CACHE.clear()
+
+    rect = {"left": 384, "top": 25, "width": 1344, "height": 1020}
+
+    # 1. Cold dock of a1 launches foreground window (background=False) & applies bounds
+    d1 = plugin_client.post(f"/api/v1/ext/ai-accounts/accounts/{a1['id']}/dock", json={"bounds": rect}).raise_for_status().json()["data"]
+    assert d1["launched"] is True
+    assert d1["bounds_applied"] is True
+    assert d1["focused"] is True
+    assert launched[-1] == (a1["profile_id"], False)
+    assert pos_calls[-1][2] is True
+
+    # 2. Cold dock of a2 launches & applies bounds
+    d2 = plugin_client.post(f"/api/v1/ext/ai-accounts/accounts/{a2['id']}/dock", json={"bounds": rect}).raise_for_status().json()["data"]
+    assert d2["launched"] is True and d2["bounds_applied"] is True
+
+    # 3. Warm switch back to a1 with same rect skips CDP apply_bounds (fast OS activation path!)
+    d1_warm = plugin_client.post(f"/api/v1/ext/ai-accounts/accounts/{a1['id']}/dock", json={"bounds": rect}).raise_for_status().json()["data"]
+    assert d1_warm["already_running"] is True
+    assert d1_warm["bounds_applied"] is False
+    assert d1_warm["focused"] is True
+    assert pos_calls[-1][2] is False
+
+    # 4. Explicit force_bounds=True re-applies bounds cleanly
+    d1_force = plugin_client.post(
+        f"/api/v1/ext/ai-accounts/accounts/{a1['id']}/dock",
+        json={"bounds": rect, "force_bounds": True},
+    ).raise_for_status().json()["data"]
+    assert d1_force["bounds_applied"] is True
+    assert pos_calls[-1][2] is True
+
+    # 5. Cold dock of a3 evicts a2 (LRU), keeping a1 and a3 warm
+    d3 = plugin_client.post(f"/api/v1/ext/ai-accounts/accounts/{a3['id']}/dock", json={"bounds": rect}).raise_for_status().json()["data"]
+    assert [e["account_id"] for e in d3["evicted"]] == [a2["id"]]
+    assert stopped == [a2["profile_id"]]
+
+    # 6. Panel dock endpoint validates input and returns actual bounds
+    assert plugin_client.post("/api/v1/ext/ai-accounts/dock/panel", json={}).status_code == 422
+    panel_res = plugin_client.post(
+        "/api/v1/ext/ai-accounts/dock/panel",
+        json={"bounds": {"left": 0, "top": 25, "width": 384, "height": 1020}},
+    ).raise_for_status().json()["data"]
+    assert panel_res == {"ok": True, "bounds": {"left": 0, "top": 25, "width": 384, "height": 1020}}
+
+    # 7. Profile-scoped token cannot dock an account outside its allowlist
+    scoped_tok = security.create_scoped_token(
+        "a1-only",
+        ["browser-control"],
+        profile_ids=[a1["profile_id"]],
+    )
+    denied = plugin_client.post(
+        f"/api/v1/ext/ai-accounts/accounts/{a3['id']}/dock",
+        json={"bounds": rect},
+        headers={"Authorization": f"Bearer {scoped_tok['token']}"},
+    )
+    assert denied.status_code == 403
+
+
