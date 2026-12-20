@@ -69,7 +69,7 @@ def test_local_font_restriction_preserves_fallback_wrapping_and_web_fonts(tmp_pa
                 context.grant_permissions(["local-fonts"], origin=font_page)
                 page.goto(font_page)
                 page.get_by_role("button").click()
-                page.wait_for_function("document.querySelector('output').textContent !== ''")
+                page.wait_for_function("() => document.querySelector('output').textContent !== ''")
                 count = int(page.locator("output").inner_text())
                 assert (count == 0) == restricted, (name, restricted, count)
 

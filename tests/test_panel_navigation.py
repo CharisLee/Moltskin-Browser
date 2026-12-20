@@ -1291,7 +1291,7 @@ def test_proxy_inventory_mobile_address_and_actions_fit(proxy_inventory):
 
 
 def test_dashboard_coalesces_idle_reads_and_rejects_stale_refreshes(panel):
-    panel.wait_for_function("!state.loading && !dashboardLoading")
+    panel.wait_for_function("() => !state.loading && !dashboardLoading")
     result = panel.evaluate("""async () => {
         const profile = await api('/profiles', {method:'POST',body:JSON.stringify({name:'Old name'})});
         await refresh();
@@ -1367,7 +1367,7 @@ def test_snapshot_unicode_boundaries_in_form_fields(panel):
 
 
 def test_i18n_dynamic_changes_stay_local_and_restore(panel):
-    panel.wait_for_function("!state.loading && !dashboardLoading")
+    panel.wait_for_function("() => !state.loading && !dashboardLoading")
     panel.evaluate("MoltskinI18n.loadLang('en')")
     panel.evaluate("MoltskinI18n.setLang('en')")
     panel.evaluate("""() => {
@@ -1407,7 +1407,7 @@ def test_i18n_dynamic_changes_stay_local_and_restore(panel):
 
 
 def test_live_monitor_effect_is_separate_from_preview_and_input(panel):
-    panel.wait_for_function("!state.loading && !dashboardLoading")
+    panel.wait_for_function("() => !state.loading && !dashboardLoading")
     panel.evaluate("""() => {
       liveViewState.profileId = "panel-test";
       window.sentEvents = [];
@@ -1431,7 +1431,7 @@ def test_live_monitor_effect_is_separate_from_preview_and_input(panel):
 
 
 def test_open_core_hides_extension_modules_in_table_import_and_preserves_them_on_edit(panel):
-    panel.wait_for_function("!state.loading && !dashboardLoading")
+    panel.wait_for_function("() => !state.loading && !dashboardLoading")
     created_id = panel.evaluate("""async () => {
       const res = await api("/profiles", {
         method: "POST",
@@ -1462,7 +1462,7 @@ def test_open_core_hides_extension_modules_in_table_import_and_preserves_them_on
 
 
 def test_dark_mode_proxy_box_and_ui_mode_sync(panel, data_dir):
-    panel.wait_for_function("!state.loading && !dashboardLoading")
+    panel.wait_for_function("() => !state.loading && !dashboardLoading")
     panel.evaluate("() => window.MoltskinAppearance.setMode('dark')")
     panel.wait_for_function("() => document.documentElement.getAttribute('data-mode') === 'dark'")
     panel.evaluate("() => openProfileModal(null, { section: 'profileNetwork' })")
@@ -1481,7 +1481,7 @@ def test_dark_mode_proxy_box_and_ui_mode_sync(panel, data_dir):
 def test_calendar_review_requires_explicit_versioned_decision_without_dispatch(builtin_plugins, panel):
     from moltskin.services.core import db, social_ops
 
-    panel.wait_for_function("!state.loading && !dashboardLoading")
+    panel.wait_for_function("() => !state.loading && !dashboardLoading")
     tasks = [social_ops.create_calendar_task({"title": title, "status": "draft"})
              for title in ("Already posted", "Unsent", "In flight")]
     with db.session() as conn:
@@ -1517,7 +1517,7 @@ def test_calendar_review_requires_explicit_versioned_decision_without_dispatch(b
 def test_vault_csv_uses_browser_multipart_and_blocks_single_window_external_ids(panel):
     from moltskin.services.core import db, vault
 
-    panel.wait_for_function("!state.loading && !dashboardLoading")
+    panel.wait_for_function("() => !state.loading && !dashboardLoading")
     ids = panel.evaluate("""async () => {
       const records = [];
       for (const name of ['Vault A', 'Vault B']) {
@@ -1566,7 +1566,7 @@ def test_table_cookie_retry_keeps_existing_profile_and_reuses_unnumbered_target(
     from unittest.mock import Mock
     from moltskin.services.core import config, cookies, db
 
-    panel.wait_for_function("!state.loading && !dashboardLoading")
+    panel.wait_for_function("() => !state.loading && !dashboardLoading")
     existing = panel.evaluate("""() => api('/profiles', {method:'POST',body:JSON.stringify({name:'A'})})""")
     with db.session() as conn:
         conn.execute("UPDATE profiles SET external_id='A' WHERE id=?", (existing["id"],))
@@ -1604,7 +1604,7 @@ def test_table_cookie_retry_keeps_existing_profile_and_reuses_unnumbered_target(
 def test_trash_retries_only_the_durable_directory_cleanup(panel):
     from moltskin.services.core import config, db, recycle
 
-    panel.wait_for_function("!state.loading && !dashboardLoading")
+    panel.wait_for_function("() => !state.loading && !dashboardLoading")
     created = panel.evaluate("""() => api('/profiles', {method:'POST', body:JSON.stringify({name:'Cleanup demo'})})""")
     pid = created["id"]
     path = config.profile_directory(pid)
@@ -1627,7 +1627,7 @@ def test_trash_retries_only_the_durable_directory_cleanup(panel):
 def test_damaged_cookie_queue_and_stale_clear_confirmation(panel):
     from moltskin.services.core import config, cookies
 
-    panel.wait_for_function("!state.loading && !dashboardLoading")
+    panel.wait_for_function("() => !state.loading && !dashboardLoading")
     first, second = panel.evaluate("""async () => {
       const ids = [];
       for (const name of ["Queue A", "Queue B"]) {
