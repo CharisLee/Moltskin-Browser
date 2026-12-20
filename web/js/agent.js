@@ -134,6 +134,10 @@ async function consumeAgentSSE(path, payload, botContainer) {
               calJump.style.marginTop = "6px";
               calJump.textContent = "前往定时发帖日历查看";
               calJump.onclick = () => {
+                if (!document.getElementById("page-social-calendar")) {
+                  toast("请先在「扩展中心 → 工作台插件」启用社媒运营工作台", true);
+                  return;
+                }
                 if (typeof window.setWorkspaceMode === "function") window.setWorkspaceMode("social", false);
                 go("social-calendar");
               };
@@ -144,7 +148,7 @@ async function consumeAgentSSE(path, payload, botContainer) {
             refreshProxies().catch(() => {});
           }
           if (ev.tool === "ai_window_manage" && ev.ok) {
-            if (typeof window.loadAiWebDashboard === "function") window.loadAiWebDashboard();
+            if (typeof window.loadAiWebHub === "function") window.loadAiWebHub();
             refresh({ silent: true }).catch(() => {});
           }
           if (ev.tool === "create_recurring_schedule" && ev.ok && typeof refreshSchedules === "function") {

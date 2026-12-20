@@ -173,7 +173,6 @@ JS_FILES = frozenset({
     "table-import", "proxies", "settings", "team-sync",
     "social-suite", "agent-state", "agent-monitor", "agent-history", "agent-cards", "agent",
     "live-view", "workspaces",
-    "ws-scraper", "ws-ecommerce", "ws-ai-web",
     "i18n-patterns", "appearance-usage",
 })
 

@@ -221,7 +221,7 @@ flowchart TB
         AgentUI["可选多窗口 LLM 助手<br/>审批 / 自动 / Solo 三档模式"]
     end
 
-    subgraph Core["本地守护服务 · FastAPI 127.0.0.1（26 个模块化 APIRouter）"]
+    subgraph Core["本地守护服务 · FastAPI 127.0.0.1（22 个模块化 APIRouter）"]
         direction LR
         Security["Host 白名单 · Origin 校验<br/>恒定时间 Bearer Token 鉴权"]
         CDP["Python CDP 控制层 (cdp.py)<br/>Isolated World · 分段输入模拟"]
@@ -538,7 +538,7 @@ Moltskin/
 │   ├── _chromium/            # 打包随 Python 安装包分发的命名空间化内核目录与校验工具
 │   ├── _platforms/           # 跨平台进程、窗口与目录锁适配层（macOS / Windows / Linux）
 │   ├── services/core/        # FastAPI 核心服务、ProxyBridge、Fernet/系统密钥库、Sans-I/O cdp_ops、Python CDP 与 MCP（63 工具）
-│   ├── services/routers/     # 26 个模块化业务域 FastAPI APIRouter
+│   ├── services/routers/     # 22 个模块化业务域 FastAPI APIRouter
 │   └── client.py             # Python SDK 客户端
 ├── packages/js/              # 零依赖 Node.js / TypeScript SDK 与 CLI
 ├── release/                  # macOS 公证 DMG 打包脚本与 Windows 启动器 / Inno Setup 脚本

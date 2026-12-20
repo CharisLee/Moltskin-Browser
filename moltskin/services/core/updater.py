@@ -133,7 +133,12 @@ def get_update_channel_info(
     try:
         from . import extensions_loader
 
-        loaded_ext_ids = {str(getattr(ext, "id", "") or "") for ext in extensions_loader.loaded_extensions()}
+        records = extensions_loader.discover_all_records()
+        loaded_ext_ids = {
+            str(getattr(ext, "id", "") or "")
+            for ext in extensions_loader.loaded_extensions()
+            if str(getattr(records.get(getattr(ext, "id", "")), "source", "") or "") != "builtin"
+        }
         loaded_ext_ids.discard("")
     except Exception:  # noqa: BLE001
         loaded_ext_ids = set()

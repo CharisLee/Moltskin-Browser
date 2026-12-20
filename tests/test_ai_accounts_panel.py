@@ -67,6 +67,7 @@ def test_account_panel_switch_quota_sort_and_drawer(account_panel):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto("http://panel.test/#/extensions")
+    page.locator('[data-ext-tab="plugins"]').click()
     page.locator('[data-app-plugin-open="ai_accounts"]').click()
     rows = page.locator("#aiaAccountGroups [data-aia-account]")
     gauge = page.locator("#aiaRemainingPct")

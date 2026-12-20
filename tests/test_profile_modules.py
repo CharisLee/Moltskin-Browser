@@ -11,8 +11,7 @@ from moltskin.services.core.security import get_token
 
 
 @pytest.fixture
-def api(data_dir):
-    db.init_db()
+def api(builtin_plugins):
     with TestClient(main.app, headers={"Authorization": f"Bearer {get_token()}"}) as client:
         yield client
 

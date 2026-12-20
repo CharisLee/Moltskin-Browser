@@ -10,8 +10,7 @@ from moltskin.services.core.security import get_token
 
 
 @pytest.fixture
-def api(data_dir):
-    db.init_db()
+def api(builtin_plugins):
     scraper_ops._window_cooldown_until.clear()
     with TestClient(
         main.app,
@@ -967,7 +966,7 @@ def test_scraper_multi_platform_site_cli_hub_endpoints_and_ui(api, monkeypatch):
 
     # 4. Panel shell + modular ws-scraper.js expose #page-scraper-cli without breaking CSP
     html = api.get("/").text
-    ws_js = api.get("/js/ws-scraper.js").text
+    ws_js = api.get("/ext/scraper/js/ws-scraper.js").text
     for expected in ('id="page-scraper-cli"', 'id="scliPlatformGrid"', 'id="scliEndpointGrid"', 'id="scliDrawer"', 'id="scliRunBtn"', "采集接口市场"):
         assert expected in html
     assert "loadScraperCliHub" in ws_js

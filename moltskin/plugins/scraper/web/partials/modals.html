@@ -1,0 +1,265 @@
+<!-- 新建网页采集（支持按网址 / 按关键词搜索 / 抓子链接 / AI 自由提取） -->
+<dialog class="mask" id="scraperJobMask" aria-labelledby="scraperJobModalTitle">
+  <form class="modal" id="scraperJobForm" style="width:min(630px, 95vw)">
+    <div class="head">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <span id="scraperJobModalTitle">新建网页采集</span>
+        <div class="segmented" id="sjSourceModeTabs" role="tablist" aria-label="数据来源方式">
+          <button type="button" class="active" data-sj-src="urls">按网址抓取</button>
+          <button type="button" data-sj-src="search">按关键词搜索</button>
+          <button type="button" data-sj-src="sublinks">抓目录子链接</button>
+        </div>
+      </div>
+      <button type="button" class="x" data-close="scraperJobMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body single" style="display:flex;flex-direction:column;gap:11px">
+      <div style="display:grid;grid-template-columns:1.2fr 1fr;gap:10px">
+        <div class="field">
+          <label for="sjTemplate">要提取什么内容</label>
+          <select class="select" id="sjTemplate">
+            <option value="ai_prompt">✨ AI 按要求自由提取（任意网站通用）</option>
+            <option value="kol_contact" selected>社媒达人主页与合作邮箱（TikTok / IG / YT）</option>
+            <option value="b2b_lead_directory">企业官网 / 黄页找客户邮箱与电话</option>
+            <option value="ecommerce_product_reviews">电商商品价格、评分与买家差评</option>
+            <option value="article_markdown">文章 / 新闻 / 博客正文转 Markdown</option>
+            <option value="list_table_items">网页列表 / 排行榜 / 表格整页提取</option>
+            <option value="social_pain_points">论坛 / 评论区舆情槽点与求购原话</option>
+            <option value="job_listing">招聘岗位 / 供需分类黄页信息</option>
+            <option value="custom_schema">自定义字段提取</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="sjName">任务名称（选填，留空自动命名）</label>
+          <input class="input" id="sjName" placeholder="留空自动按关键词或网址命名">
+        </div>
+      </div>
+
+      <!-- 来源 1 & 3：按网址列表 / 抓目录页子链接 -->
+      <div class="field" id="sjUrlsPane">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <label for="sjUrls" id="sjUrlsLabel">要抓取的网页链接（每行 1 个，支持填单页或多页）</label>
+          <button type="button" class="ecom-posture-act" id="sjInsertPageRangeBtn" title="在网址中插入 {1..5} 自动生成第 1 到第 5 页">+ 插入 {1..5} 自动翻页</button>
+        </div>
+        <textarea class="input" id="sjUrls" rows="3" dir="ltr" placeholder="https://www.tiktok.com/@creator_one&#10;或使用自动翻页：https://example.com/list?page={1..5}"></textarea>
+      </div>
+
+      <!-- 来源 2：按关键词自动搜索抓取 -->
+      <div id="sjSearchPane" style="display:flex;flex-direction:column;gap:9px" hidden>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <div class="field">
+            <label for="sjSearchPlatform">在哪个平台搜索</label>
+            <select class="select" id="sjSearchPlatform">
+              <option value="google">Google 全网搜索</option>
+              <option value="tiktok">TikTok 搜索达人/视频</option>
+              <option value="youtube">YouTube 搜索频道/视频</option>
+              <option value="reddit">Reddit 搜索社区帖子</option>
+              <option value="x">X (Twitter) 实时搜索</option>
+              <option value="amazon">Amazon 搜索商品</option>
+              <option value="github">GitHub 搜索开源项目</option>
+              <option value="bing">Bing 搜索</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="sjMaxSublinks">每个搜索页自动点进前几条详情</label>
+            <select class="select" id="sjMaxSublinks">
+              <option value="0">不点进子页（仅抓搜索列表）</option>
+              <option value="3">自动点进前 3 条详情页深挖</option>
+              <option value="5" selected>自动点进前 5 条详情页深挖（推荐）</option>
+              <option value="10">自动点进前 10 条详情页深挖</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="sjKeywords">搜索关键词（每行 1 个词，支持批量搜多个关键词）</label>
+          <textarea class="input" id="sjKeywords" rows="3" placeholder="例如：&#10;portable monitor distributor email&#10;minimalist desk setup creator"></textarea>
+        </div>
+      </div>
+
+      <!-- AI 自由提取指令框（仅在选择 AI 自由提取时展示） -->
+      <div class="field" id="sjAiPromptWrap" hidden>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
+          <label for="sjAiPrompt">告诉 AI 你想提取什么（支持任意网站）</label>
+          <div style="display:flex;gap:4px;flex-wrap:wrap">
+            <button type="button" class="ecom-posture-act" data-sj-ai-ex="提取页面里所有产品或套餐名称、价格和包含的核心权益">示例：套餐价格</button>
+            <button type="button" class="ecom-posture-act" data-sj-ai-ex="提取公司名称、业务范围、所有联系邮箱、电话和社媒链接">示例：客户背调</button>
+            <button type="button" class="ecom-posture-act" data-sj-ai-ex="提取文章标题、作者、核心结论和所有关键数据指标">示例：文章要点</button>
+          </div>
+        </div>
+        <textarea class="input" id="sjAiPrompt" rows="2" placeholder="用大白话写要求即可，例如：把页面上所有竞品型号、售价、评分和差评原因提取出来"></textarea>
+      </div>
+
+      <!-- 中文可视化提取字段芯片（非 AI 模式下展示） -->
+      <div class="field" id="sjFieldChipsWrap">
+        <label>提取字段（点击可增删，切换上方类型自动匹配）</label>
+        <div class="sj-chip-bar" id="sjFieldChipsList"></div>
+        <div style="display:flex;gap:6px;margin-top:5px">
+          <input class="input" id="sjAddCustomFieldInput" style="height:28px;font-size:12px;max-width:210px" placeholder="+ 输入自定义字段名（如 微信号 / 销量）按回车">
+          <button type="button" class="btn small" id="sjAddCustomFieldBtn">添加字段</button>
+        </div>
+        <input type="hidden" id="sjFields" value="handle, display_name, platform, followers, email, bio_summary">
+      </div>
+
+      <!-- 真浏览器增强能力 2x2 -->
+      <div class="sj-opt-grid">
+        <label class="sj-opt-item"><input type="checkbox" id="sjOptContacts" checked><span>自动深挖页面内所有邮箱与电话</span></label>
+        <label class="sj-opt-item"><input type="checkbox" id="sjOptSublinks"><span>顺带点进页面内子链接深挖详情</span></label>
+        <label class="sj-opt-item"><input type="checkbox" id="sjOptMarkdown"><span>保存干净 Markdown 正文（可导 .md）</span></label>
+        <label class="sj-opt-item"><input type="checkbox" id="sjOptScreenshot"><span>保存网页快照截图留档（可随时查看）</span></label>
+      </div>
+
+      <!-- 折叠式窗口与执行策略设置（默认一行清爽摘要，不占半屏高度） -->
+      <details class="sj-adv-details" id="sjAdvDetails">
+        <summary>
+          <span id="sjAdvSummaryText">执行设置：自动分配非店铺小号轮换 · 自动滚屏 2 次 · 抓完休眠省内存</span>
+          <span style="color:var(--accent-strong);font-weight:560">展开设置 ▾</span>
+        </summary>
+        <div class="sj-adv-body">
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
+            <div class="field">
+              <label for="sjScrollRounds">单页自动下拉滚屏</label>
+              <select class="select" id="sjScrollRounds">
+                <option value="0">不滚屏（静态网页）</option>
+                <option value="2" selected>下拉 2 屏（推荐）</option>
+                <option value="5">深度下拉 5 屏（瀑布流）</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="sjRotateN">每抓几页换小号</label>
+              <input class="input" type="number" id="sjRotateN" min="1" max="200" value="5">
+            </div>
+            <div class="field">
+              <label for="sjSwapAfter">抓完后窗口处理</label>
+              <select class="select" id="sjSwapAfter">
+                <option value="1">抓完休眠省内存</option>
+                <option value="0">保持窗口打开</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label>手动指定使用哪些小号窗口（不勾选则自动轮换非店铺小号）</label>
+            <div class="pool-check-grid" id="sjPoolGrid" style="max-height:120px"></div>
+          </div>
+          <div class="field">
+            <label for="sjWebhook">结果实时推送 Webhook 网址（选填，如飞书/企微/Zapier）</label>
+            <input class="input" id="sjWebhook" dir="ltr" placeholder="https://...">
+          </div>
+        </div>
+      </details>
+    </div>
+    <div class="foot" style="justify-content:space-between">
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text);cursor:pointer">
+        <input type="checkbox" id="sjAutoStart" checked>
+        <span>创建后立即开始抓取</span>
+      </label>
+      <div style="display:flex;gap:8px">
+        <button type="button" class="btn" data-close="scraperJobMask">取消</button>
+        <button type="submit" class="btn primary" id="sjSubmitBtn">开始抓取</button>
+      </div>
+    </div>
+  </form>
+</dialog>
+
+<!-- 采集网页截图查看弹窗 -->
+<dialog class="smk-drawer" id="scliDrawer" closedby="any" aria-labelledby="scliDrawerTitle">
+  <div class="smk-dr-inner">
+    <header class="smk-dr-head">
+      <span id="scliDrawerIco"></span>
+      <div class="smk-dr-title">
+        <div class="smk-dr-plat" id="scliDrawerPlat">YouTube</div>
+        <h2 id="scliDrawerTitle">视频关键词搜索</h2>
+      </div>
+      <button type="button" class="x" id="scliDrawerClose" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </header>
+
+    <div class="smk-dr-scroll">
+      <div class="smk-dr-endpoint">
+        <span class="smk-method">RUN</span>
+        <code id="scliDrawerEndpoint">/site/youtube/search</code>
+        <div class="smk-dr-badges" id="scliDrawerBadges"></div>
+      </div>
+      <p class="smk-dr-desc" id="scliDrawerDesc"></p>
+      <div class="smk-dr-fields" id="scliDrawerFields"></div>
+
+      <form class="smk-dr-form" id="scliForm" autocomplete="off">
+        <label class="smk-dr-label" for="scliQueryInput"><span id="scliQueryLabel">参数</span><span class="smk-req" id="scliQueryReq">必填</span></label>
+        <div class="scli-query-row">
+          <div class="scli-q-wrap">
+            <svg class="i scli-q-ico" aria-hidden="true"><use href="#i-search"/></svg>
+            <input class="input" id="scliQueryInput" type="text" placeholder="输入关键词、账号 @handle 或链接…" aria-label="接口参数">
+            <button type="button" class="scli-q-clear" id="scliClearQueryBtn" title="清空" aria-label="清空输入" hidden><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+          </div>
+          <button class="btn primary scli-run-btn" type="submit" id="scliRunBtn">
+            <svg class="i" aria-hidden="true"><use href="#i-play"/></svg>
+            <span id="scliRunBtnLabel">运行</span>
+          </button>
+        </div>
+        <div class="scli-examples-row" id="scliExamplesRow"></div>
+        <div class="scli-opts-row">
+          <label class="scli-opt">
+            <span>执行窗口</span>
+            <select class="select" id="scliProfileSelect" aria-label="选择执行的指纹窗口"><option value="">自动匹配</option></select>
+          </label>
+          <label class="scli-opt">
+            <span>条数</span>
+            <select class="select" id="scliLimitSelect" aria-label="最大返回条数">
+              <option value="8">8</option><option value="15">15</option><option value="25">25</option><option value="30">30</option>
+            </select>
+          </label>
+          <label class="scli-opt scli-opt-check" title="不勾选则保持窗口热驻留，下次秒级复用">
+            <input type="checkbox" id="scliSwapOutCheck"><span>抓完自动休眠</span>
+          </label>
+        </div>
+      </form>
+
+      <div class="smk-tabs" role="tablist" aria-label="结果与调用代码">
+        <button type="button" class="active" data-scli-tab="result">响应结果</button>
+        <button type="button" data-scli-tab="cli">CLI</button>
+        <button type="button" data-scli-tab="curl">cURL</button>
+        <button type="button" data-scli-tab="python">Python</button>
+      </div>
+
+      <div class="smk-tab-panel" id="scliTabResult">
+        <div class="aiw-toolbar scli-result-toolbar" id="scliResultToolbar" hidden>
+          <div id="scliTelemetryBadges" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0"></div>
+          <div class="scli-result-actions">
+            <div class="scli-seg" role="tablist" aria-label="结果视图">
+              <button type="button" class="active" data-scli-view="table">结构化</button>
+              <button type="button" data-scli-view="md">Markdown</button>
+              <button type="button" data-scli-view="json">JSON</button>
+            </div>
+            <button class="btn small" type="button" id="scliCopyLinksBtn" title="复制全部条目链接"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>链接</span></button>
+            <button class="btn small" type="button" id="scliDownloadBtn" title="按当前视图下载 MD / JSON"><svg class="i" aria-hidden="true"><use href="#i-export"/></svg><span>下载</span></button>
+            <button class="btn small primary" type="button" id="scliSaveRecordsBtn" disabled><svg class="i" aria-hidden="true"><use href="#i-import"/></svg><span>存入结果库</span></button>
+          </div>
+        </div>
+        <div id="scliResultBody"></div>
+      </div>
+      <div class="smk-tab-panel" id="scliTabCode" hidden>
+        <div class="smk-code-head">
+          <span id="scliCodeHint">在终端运行（需本机 Moltskin 服务已启动）</span>
+          <div style="display:flex;align-items:center;gap:6px">
+            <select class="select scli-cmd-fmt-light" id="scliCmdFmtSelect" aria-label="CLI 输出格式">
+              <option value="table">--format table</option>
+              <option value="md">--format md</option>
+              <option value="json">--format json</option>
+            </select>
+            <button class="btn small" type="button" id="scliCopyCmdBtn"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>复制</span></button>
+          </div>
+        </div>
+        <pre class="smk-code" id="scliCmdPreview"></pre>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="mask" id="scraperShotMask" aria-labelledby="scraperShotTitle">
+  <div class="modal" style="width:min(760px, 95vw)">
+    <div class="head">
+      <span id="scraperShotTitle">采集网页快照截图</span>
+      <button type="button" class="x" data-close="scraperShotMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body single" style="max-height:72vh;overflow:auto;text-align:center;background:var(--panel-2)">
+      <img id="scraperShotImg" alt="网页截图" style="max-width:100%;border-radius:8px;border:1px solid var(--border)">
+    </div>
+  </div>
+</dialog>

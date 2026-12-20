@@ -5462,7 +5462,11 @@
     "仅本次会话有效": "Hanya untuk sesi ini",
     "未检测到 Cookie": "Tidak ada kuki terdeteksi",
     "已过期": "Kedaluwarsa",
-    "即将": "Segera"
+    "即将": "Segera",
+    "浏览器扩展（Chrome）": "Ekstensi Browser (Chrome)",
+    "工作台插件（App）": "Plugin Workbench (App)",
+    "扩展与插件分类": "Kategori ekstensi & plugin",
+    "按需开关 AI 叠号台、跨境电商等内置工作台，或加载本地私有商业插件；停用后自动释放路由、界面与 MCP / AI 工具": "Aktifkan atau nonaktifkan workbench bawaan (Akun AI, E-Commerce) atau muat plugin privat lokal; menonaktifkan otomatis melepas rute, UI, dan alat MCP / AI."
   },
   "tpl": [
     [

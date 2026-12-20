@@ -11,8 +11,7 @@ from moltskin.services.core.security import get_token
 
 
 @pytest.fixture
-def api(data_dir):
-    db.init_db()
+def api(builtin_plugins):
     with TestClient(
         main.app,
         headers={"Authorization": f"Bearer {get_token()}"},
@@ -996,7 +995,7 @@ def test_calendar_multi_window_fanout_and_overdue_guard(api, monkeypatch):
             "profile_ids": [w1["id"], w2["id"], w3["id"]],
             "title": "新品实测一稿多发",
             "content_body": "Full launch notes #launch",
-            "scheduled_at": "2026-12-20T20:00",
+            "scheduled_at": "2099-12-20T20:00",
             "stagger_minutes": 20,
             "auto_match_platform": True,
             "jitter_minutes": 0,
@@ -1008,9 +1007,9 @@ def test_calendar_multi_window_fanout_and_overdue_guard(api, monkeypatch):
     tasks = data["tasks"]
     assert [t["platform"] for t in tasks] == ["TikTok", "X", "Xiaohongshu"]
     assert [t["scheduled_at"] for t in tasks] == [
-        "2026-12-20T20:00",
-        "2026-12-20T20:20",
-        "2026-12-20T20:40",
+        "2099-12-20T20:00",
+        "2099-12-20T20:20",
+        "2099-12-20T20:40",
     ]
 
     # Overdue anti-burst guard: a task > 60 min past due is marked failed instead of firing

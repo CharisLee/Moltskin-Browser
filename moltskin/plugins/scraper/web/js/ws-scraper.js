@@ -141,23 +141,6 @@
     return `<span class="ops-badge ${cls}">${esc(label)}</span>`;
   }
 
-  async function downloadAuthedFile(urlPath, filename, okMsg) {
-    try {
-      const res = await fetch(urlPath, { headers: { Authorization: "Bearer " + TOKEN } });
-      if (!res.ok) throw new Error("导出失败");
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      a.click();
-      URL.revokeObjectURL(url);
-      if (okMsg) toast(okMsg);
-    } catch (err) {
-      toast(err.message, true);
-    }
-  }
-
   function syncSjSourceModeUi(mode) {
     sjSourceMode = ["urls", "search", "sublinks"].includes(mode) ? mode : "urls";
     document.querySelectorAll("#sjSourceModeTabs [data-sj-src]").forEach((b) => {
@@ -2138,5 +2121,29 @@
   });
 
 
-  window.downloadAuthedFile = downloadAuthedFile;
+  if (typeof window.registerPageHooks === "function") {
+    const hubHook = {
+      open() { window.loadScraperHub?.(); },
+      onRefresh() { window.loadScraperHub?.(); },
+    };
+    window.registerPageHooks("scraper-hub", hubHook);
+    window.registerPageHooks("scraper-results", hubHook);
+    window.registerPageHooks("scraper-cli", {
+      open() { window.loadScraperCliHub?.(); },
+      onRefresh() { window.loadScraperCliHub?.(); },
+    });
+    window.registerPageHooks("scraper-windows", {
+      open() { window.loadScraperWindows?.(); },
+      onRefresh() { window.loadScraperWindows?.(); },
+    });
+    const activePage = ["scraper-hub", "scraper-results", "scraper-cli", "scraper-windows"].find(
+      (pg) => $(`page-${pg}`)?.classList.contains("active"),
+    );
+    if (activePage) {
+      window.syncWorkspaceModeForPage?.(activePage);
+      if (activePage === "scraper-cli") window.loadScraperCliHub?.();
+      else if (activePage === "scraper-windows") window.loadScraperWindows?.();
+      else window.loadScraperHub?.();
+    }
+  }
 })();

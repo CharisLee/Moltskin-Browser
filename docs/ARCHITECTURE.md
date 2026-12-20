@@ -49,7 +49,7 @@ If you only want to contribute to **Chromium C++ fingerprint patches, proxy rout
 
 ## 3. Layer 3: Optional Vertical Workspaces
 
-The core packages `social_ops/`, `ecommerce_ops/`, `scraper_ops/` and the module `ai_web_ops.py` use dedicated FastAPI routers in `moltskin/services/routers/` and page templates in `web/partials/pages/`.
+The optional vertical workbenches (`ai_accounts`, `ai_web`, `ecommerce`, `scraper`, `social`) mount as toggleable Open-Core built-in plugins under `moltskin/plugins/<name>/` (each bundling its own FastAPI router, HTML/JS partials, MCP tools, AI Agent tools, and optional scheduler hooks), while shared media/credential/safety-guard core services stay in `moltskin/services/routers/`.
 
 ### Open-Core Extension & Loadable Plugin Mechanism
 
@@ -77,15 +77,16 @@ Filtering and reversible quota sorting operate on the current workspace snapshot
 | `web/index.html` | Entry shell composing domain partials via `@include` |
 | `web/partials/svg-sprites.html` | Inline SVG icon symbol sheet |
 | `web/partials/sidebar.html` | Left workspace switcher & unified bottom navigation |
-| `web/partials/pages/*.html` | Per-domain page markup (`core`, `settings`, `social`, `ecommerce`, `scraper-*`, `ai-web`, `memory-pool`) |
-| `web/partials/modals-*.html` | Core and workspace modal dialogs |
+| `web/partials/pages/*.html` | Core page markup (`core`, `settings`, `memory-pool`) |
+| `web/partials/modals-core.html` | Core modal dialogs (plugin dialogs live in `moltskin/plugins/*/web/partials/modals.html`) |
 | `web/i18n.js` | Loads `/i18n/<lang>.json` on demand. A language change updates the page. Later DOM changes update affected nodes only. |
 | `web/js/i18n-patterns.js` | Dynamic regex translation rules |
 | `web/js/appearance-usage.js` | Theme/accent/font controller & SVG usage charts |
-| `web/js/workspaces.js` | Workspace switcher, dynamic extension mode loader, smart memory pool & social calendar/radar/warmup |
-| `web/js/ws-scraper.js` | Scraper Hub & 14-Platform CLI Acquisition Marketplace |
-| `web/js/ws-ecommerce.js` | Cross-Border E-Commerce Workbench |
-| `web/js/ws-ai-web.js` | AI Web Studio & role window pages (`采集窗口` / `社媒账号窗口`) |
+| `web/js/workspaces.js` | Workspace switcher, dynamic extension mode loader & smart memory pool |
+| `moltskin/plugins/ecommerce/web/js/ws-ecommerce.js` | Cross-Border E-Commerce Workbench (built-in plugin) |
+| `moltskin/plugins/scraper/web/js/ws-scraper.js` | Scraper Hub & 14-Platform CLI Acquisition Marketplace (built-in plugin) |
+| `moltskin/plugins/social/web/js/ws-social.js` | Social Calendar, Radar & 7/14-Day Auto-Warmup Workbench (built-in plugin) |
+| `moltskin/plugins/ai_web/web/js/ws-ai-web.js` | AI Web Anti-Ban Workbench (built-in plugin) |
 | `web/js/*.js` | Core domain controllers (`core`, `profiles`, `proxies`, `settings`, `social-suite`, `agent`, `live-view`) |
 
 The desktop release scripts run `scripts/verify_panel_assets.py` against the staged `web` directory before packaging. `tests/test_panel_assets.py` checks the assembled page, static route allowlists, load order and responses. The dashboard still runs directly from the source files.

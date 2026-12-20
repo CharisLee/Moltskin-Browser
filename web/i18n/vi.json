@@ -5462,7 +5462,11 @@
     "仅本次会话有效": "Chỉ có hiệu lực trong phiên này",
     "未检测到 Cookie": "Không tìm thấy cookie",
     "已过期": "Đã hết hạn",
-    "即将": "Sắp tới"
+    "即将": "Sắp tới",
+    "浏览器扩展（Chrome）": "Tiện ích trình duyệt (Chrome)",
+    "工作台插件（App）": "Plugin không gian làm việc (App)",
+    "扩展与插件分类": "Danh mục tiện ích & plugin",
+    "按需开关 AI 叠号台、跨境电商等内置工作台，或加载本地私有商业插件；停用后自动释放路由、界面与 MCP / AI 工具": "Bật/tắt các không gian tích hợp (Tài khoản AI, Thương mại điện tử) hoặc nạp plugin cục bộ; khi tắt sẽ tự động giải phóng route, giao diện và công cụ MCP / AI."
   },
   "tpl": [
     [

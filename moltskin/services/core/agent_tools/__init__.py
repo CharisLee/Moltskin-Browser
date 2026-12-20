@@ -56,8 +56,12 @@ TOOL_HANDLERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
 
 
 def execute_agent_tool(tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
-    """Execute one agent tool via the domain registry and return structured result + UI metadata."""
+    """Execute one agent tool via the core registry or active plugin tool handlers."""
     handler = TOOL_HANDLERS.get(tool_name)
+    if handler is None:
+        from .. import extensions_loader
+
+        handler = extensions_loader.resolve_agent_tool_handler(tool_name)
     if handler is None:
         raise AgentError(f"未知的工具调用：{tool_name}")
     return handler(args)

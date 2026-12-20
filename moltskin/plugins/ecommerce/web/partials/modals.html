@@ -1,0 +1,379 @@
+<!-- 新建 / 绑定防关联跨境店铺 -->
+<dialog class="mask" id="ecomStoreMask" aria-labelledby="ecomStoreModalTitle">
+  <form class="modal" id="ecomStoreForm" style="width:min(500px, 95vw)">
+    <div class="head">
+      <span id="ecomStoreModalTitle">新建 / 绑定防关联跨境店铺</span>
+      <button type="button" class="x" data-close="ecomStoreMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body single" style="display:flex;flex-direction:column;gap:11px">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div class="field">
+          <label for="esPlatform">电商平台</label>
+          <select class="select" id="esPlatform">
+            <option value="Amazon">Amazon</option>
+            <option value="TikTok Shop">TikTok Shop</option>
+            <option value="Shopify">Shopify</option>
+            <option value="Temu">Temu</option>
+            <option value="Shopee">Shopee</option>
+            <option value="Walmart">Walmart</option>
+            <option value="eBay">eBay</option>
+            <option value="Etsy">Etsy</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="esRegion">目标站点</label>
+          <select class="select" id="esRegion">
+            <option value="US">US · 北美站</option>
+            <option value="UK">UK · 英国站</option>
+            <option value="DE">DE · 德国/欧洲站</option>
+            <option value="JP">JP · 日本站</option>
+            <option value="SG">SG · 新加坡站</option>
+            <option value="MY">MY · 马来站</option>
+            <option value="MX">MX · 墨西哥站</option>
+            <option value="CA">CA · 加拿大站</option>
+            <option value="AU">AU · 澳洲站</option>
+          </select>
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div class="field">
+          <label for="esProfile">创建方式</label>
+          <select class="select" id="esProfile"></select>
+        </div>
+        <div class="field">
+          <label for="esAccountRole">账号权限属性</label>
+          <select class="select" id="esAccountRole">
+            <option value="sub">运营子账号（日常高频）</option>
+            <option value="master">法人主账号（开窗二次确认）</option>
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label for="esName">店铺名称（选填，留空按平台与站点命名）</label>
+        <input class="input" id="esName" placeholder="例如：PrimeGear · 北美站">
+      </div>
+      <div class="field" id="esProxyWrap">
+        <label for="esProxy">绑定固定代理 IP（推荐）</label>
+        <select class="select" id="esProxy"></select>
+      </div>
+      <div class="field">
+        <label for="esSellerUrl">卖家后台网址（留空自动匹配官方后台并生成书签栏）</label>
+        <input class="input" id="esSellerUrl" dir="ltr" placeholder="https://sellercentral.amazon.com/">
+      </div>
+      <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px;color:var(--text);cursor:pointer;padding-top:2px">
+        <span>开启固定 IP 防关联保护（未绑代理禁开、防止多店撞 IP、IP 变动自动拦截）</span>
+        <input class="mem-switch" type="checkbox" id="esGuardEnabled" checked>
+      </label>
+      <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px;color:var(--text);cursor:pointer">
+        <span>打开店铺前先显示「代理 IP 检测页」（确认 IP 正常再进卖家后台）</span>
+        <input class="mem-switch" type="checkbox" id="esPreflightGate" checked>
+      </label>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" data-close="ecomStoreMask">取消</button>
+      <button type="submit" class="btn primary" id="esSaveBtn">创建店铺窗口</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 店铺代理 IP 与防关联检测报告 -->
+<dialog class="mask" id="ecomPreflightMask" aria-labelledby="ecomPreflightTitle">
+  <div class="modal" style="width:min(520px, 95vw)">
+    <div class="head">
+      <div style="display:flex;align-items:center;gap:8px;min-width:0">
+        <span class="vault-brand-ico" id="epfBrandIco" style="width:24px;height:24px;border-radius:6px"></span>
+        <span id="ecomPreflightTitle" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">店铺代理 IP 检测报告</span>
+      </div>
+      <button type="button" class="x" data-close="ecomPreflightMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body single" style="display:flex;flex-direction:column;gap:10px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <span class="muted" id="epfSubMeta" style="font-size:12px">—</span>
+        <span class="ops-badge" id="epfVerdictBadge">检测中</span>
+      </div>
+      <div class="pf-summary-bar">
+        <div><div class="pf-sum-k">当前代理出口 IP</div><div class="pf-sum-v" id="epfExitIp">—</div></div>
+        <div><div class="pf-sum-k">网络类型 / 运营商</div><div class="pf-sum-v" id="epfIspType">—</div></div>
+        <div><div class="pf-sum-k">地区时区 · 延迟</div><div class="pf-sum-v" id="epfGeoLatency">—</div></div>
+      </div>
+      <div class="pf-check-list" id="epfChecksList"></div>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" id="epfRecheckBtn"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg><span>重新检测</span></button>
+      <div style="margin-left:auto;display:flex;gap:8px">
+        <button type="button" class="btn" data-close="ecomPreflightMask">关闭</button>
+        <button type="button" class="btn primary" id="epfOpenStoreBtn">打开店铺</button>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<!-- 跨境店铺卖家账密与实时 2FA 闪配弹窗 -->
+<dialog class="mask" id="ecomCredMask" aria-labelledby="ecomCredTitle">
+  <form class="modal" id="ecomCredForm" style="width:min(460px, 95vw)">
+    <div class="head">
+      <div style="display:flex;align-items:center;gap:8px;min-width:0">
+        <span class="vault-brand-ico" id="ecCredBrandIco" style="width:24px;height:24px;border-radius:6px"></span>
+        <span id="ecomCredTitle" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">配置卖家账密与实时 2FA</span>
+      </div>
+      <button type="button" class="x" data-close="ecomCredMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body single" style="display:flex;flex-direction:column;gap:11px">
+      <div class="field">
+        <label for="ecCredRole">账号角色保护</label>
+        <select class="select" id="ecCredRole">
+          <option value="sub">运营子账号（日常高频操作）</option>
+          <option value="master">法人主账号（开窗前二次确认防误触）</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="ecCredUser">卖家后台登录邮箱 / 账号</label>
+        <input class="input" id="ecCredUser" dir="ltr" spellcheck="false" autocomplete="off" placeholder="例如 seller@brandstore.com">
+      </div>
+      <div class="field">
+        <label for="ecCredPass">卖家后台登录密码（Fernet 本地加密保存）</label>
+        <input class="input" id="ecCredPass" type="password" dir="ltr" spellcheck="false" autocomplete="new-password" placeholder="选填，留空不修改已存密码">
+      </div>
+      <div class="field">
+        <label for="ecCredTotp">两步验证 2FA 密钥（Base32 或 otpauth:// 链接）</label>
+        <div class="field-row">
+          <input class="input" id="ecCredTotp" dir="ltr" spellcheck="false" autocomplete="off" style="flex:1" placeholder="粘贴卖家后台 2FA 密钥，如 JBSWY3DPEHPK3PXP">
+          <button class="btn small" type="button" id="ecCredClearTotpBtn" hidden>解绑 2FA</button>
+        </div>
+        <div class="ecom-probe-box" id="ecCredTotpPreviewBox" style="padding:8px 11px;margin-top:6px;flex-direction:row;align-items:center;justify-content:space-between" hidden>
+          <span class="muted" style="font-size:12px">实时 6 位验证码预览</span>
+          <span class="ecom-totp-pill" id="ecCredTotpLiveCode">—</span>
+        </div>
+      </div>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" data-close="ecomCredMask">取消</button>
+      <button type="submit" class="btn primary" id="ecCredSaveBtn">保存并启用</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 打开前先测 IP 安全起始页效果预览弹窗 -->
+<dialog class="mask" id="ecomGatePreviewMask" aria-labelledby="ecomGatePreviewTitle">
+  <div class="modal" style="width:min(580px, 95vw)">
+    <div class="head">
+      <span id="ecomGatePreviewTitle">「打开店铺前先测 IP」安全起始页效果预览</span>
+      <button type="button" class="x" data-close="ecomGatePreviewMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body single" style="display:flex;flex-direction:column;gap:11px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+        <span class="muted" style="font-size:12px">开启后点「打开」，浏览器会先显示本地 IP 检测页，确认代理正常再点进亚马逊 / TikTok 后台，防止代理掉线暴露本机 IP：</span>
+        <select class="select" id="egpStoreSelect" style="width:auto;min-width:165px;height:30px;font-size:12px"></select>
+      </div>
+      <div class="ecom-gate-mock" id="egpMockBody"></div>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" id="egpGoBindProxyBtn">去测试并绑定代理 IP</button>
+      <button type="button" class="btn primary" data-close="ecomGatePreviewMask">知道了</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- 新增爆品防跟卖与 BuyBox 价格监控 -->
+<dialog class="mask" id="ecomListingMask" aria-labelledby="ecomListingModalTitle">
+  <form class="modal" id="ecomListingForm" style="max-width:560px">
+    <div class="head">
+      <span id="ecomListingModalTitle">添加核心 Listing 防跟卖与购物车监控</span>
+      <button type="button" class="x" data-close="ecomListingMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body">
+      <div class="field">
+        <label for="elPlatform">电商平台</label>
+        <select class="select" id="elPlatform">
+          <option value="Amazon">Amazon</option>
+          <option value="TikTok Shop">TikTok Shop</option>
+          <option value="Walmart">Walmart</option>
+          <option value="Shopify">Shopify</option>
+          <option value="eBay">eBay</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="elAsin">ASIN / SKU 编号</label>
+        <input class="input" id="elAsin" dir="ltr" placeholder="例如 B0CX92M8LP" required>
+      </div>
+      <div class="field full">
+        <label for="elTitle">商品标题</label>
+        <input class="input" id="elTitle" placeholder="例如 Thunderbolt 4 Aluminum 12-in-1 Desktop Dock" required>
+      </div>
+      <div class="field">
+        <label for="elScoutProfile">买家侦察窗口（已自动过滤主力店铺号）</label>
+        <select class="select" id="elScoutProfile"></select>
+      </div>
+      <div class="field">
+        <label for="elUrl">前台商品链接（可选）</label>
+        <input class="input" id="elUrl" dir="ltr" placeholder="https://www.amazon.com/dp/...">
+      </div>
+      <div class="field">
+        <label for="elOurPrice">我方标准售价 ($)</label>
+        <input class="input" type="number" step="0.01" min="0" id="elOurPrice" value="129.99">
+      </div>
+      <div class="field">
+        <label for="elBuyboxPrice">当前 BuyBox 购物车价 ($)</label>
+        <input class="input" type="number" step="0.01" min="0" id="elBuyboxPrice" value="129.99">
+      </div>
+      <div class="field">
+        <label for="elSellerCount">当前跟卖卖家总数（&gt;1 自动触发告警）</label>
+        <input class="input" type="number" min="1" id="elSellerCount" value="1">
+      </div>
+      <div class="field">
+        <label for="elHijackers">可疑跟卖店铺名（可选，用于警告信）</label>
+        <input class="input" id="elHijackers" placeholder="例如 ShenZhenXYZ Mart">
+      </div>
+      <div class="field full">
+        <label for="elBsr">大类 BSR 排名 / 星级评分</label>
+        <div style="display:grid;grid-template-columns:1fr 120px;gap:8px">
+          <input class="input" type="number" min="0" id="elBsr" placeholder="BSR 排名 如 420" value="0">
+          <input class="input" type="number" step="0.1" min="0" max="5" id="elRating" value="4.8" aria-label="评分">
+        </div>
+      </div>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" data-close="ecomListingMask">取消</button>
+      <button type="submit" class="btn primary">加入防跟卖盯防</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 跟卖驱赶 Cease & Desist 警告信与取证清单 -->
+<dialog class="mask" id="ecomLetterMask" aria-labelledby="ecomLetterTitle">
+  <div class="modal" style="max-width:600px">
+    <div class="head">
+      <span id="ecomLetterTitle">跟卖驱赶警告信 (Cease &amp; Desist) 与 Test Buy 取证指引</span>
+      <button type="button" class="x" data-close="ecomLetterMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body">
+      <div class="field full">
+        <label for="elBrandInput">我方注册商标品牌名（修改后自动更新函件）</label>
+        <div style="display:flex;gap:8px">
+          <input class="input" id="elBrandInput" value="PrimeGear" style="flex:1">
+          <button class="btn" type="button" id="elRegenLetterBtn">刷新函件</button>
+        </div>
+      </div>
+      <div class="field full">
+        <label>标准取证与投诉三步流程</label>
+        <div class="signal-reply-box" id="elChecklistBox"></div>
+      </div>
+      <div class="field full">
+        <label for="elLetterText">英文站内警告信正文（可直接用买家号发送给跟卖店铺）</label>
+        <textarea class="input mono" id="elLetterText" rows="9" readonly style="font-size:12px;line-height:1.5"></textarea>
+      </div>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" data-close="ecomLetterMask">关闭</button>
+      <button type="button" class="btn primary" id="elCopyLetterBtn"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg>复制警告信全文</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- 录入售后客诉 / 中差评工单 -->
+<dialog class="mask" id="ecomVocMask" aria-labelledby="ecomVocModalTitle">
+  <form class="modal" id="ecomVocForm" style="max-width:580px">
+    <div class="head">
+      <span id="ecomVocModalTitle">录入买家站内信 / 中差评合规工单</span>
+      <button type="button" class="x" data-close="ecomVocMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body">
+      <div class="field">
+        <label for="evProfile">归属店铺窗口（可选）</label>
+        <select class="select" id="evProfile"></select>
+      </div>
+      <div class="field">
+        <label for="evType">工单类型</label>
+        <select class="select" id="evType">
+          <option value="negative_review">1–3★ 买家中差评</option>
+          <option value="buyer_message">24h 必回买家站内信 (SLA)</option>
+          <option value="return_dispute">退换货 / A-to-Z 纠纷</option>
+          <option value="policy_warning">平台绩效通知 / POA 申诉</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="evOrderAsin">订单号 / ASIN</label>
+        <input class="input" id="evOrderAsin" dir="ltr" placeholder="例如 114-3920184-8821015">
+      </div>
+      <div class="field">
+        <label for="evBuyer">买家昵称 · 评分星级</label>
+        <div style="display:grid;grid-template-columns:1fr 86px;gap:6px">
+          <input class="input" id="evBuyer" placeholder="例如 Alex M." required>
+          <select class="select" id="evRating" aria-label="评分">
+            <option value="1">1★</option>
+            <option value="2">2★</option>
+            <option value="3">3★</option>
+            <option value="4">4★</option>
+            <option value="5">5★</option>
+          </select>
+        </div>
+      </div>
+      <div class="field full">
+        <label for="evContent">买家差评 / 站内信原文（系统自动生成 100% 平台合规售后安抚回复）</label>
+        <textarea class="input" id="evContent" rows="3" placeholder="例如：The USB-C cable stopped charging my MacBook after 3 days, very disappointed." required></textarea>
+      </div>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" data-close="ecomVocMask">取消</button>
+      <button type="submit" class="btn primary">生成合规草稿并入库</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 登记 TikTok Shop / 独立站达人寄样履约 -->
+<dialog class="mask" id="ecomAffMask" aria-labelledby="ecomAffModalTitle">
+  <form class="modal" id="ecomAffForm" style="max-width:560px">
+    <div class="head">
+      <span id="ecomAffModalTitle">登记达人寄样与挂车带货追踪</span>
+      <button type="button" class="x" data-close="ecomAffMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body">
+      <div class="field">
+        <label for="eaPlatform">带货平台</label>
+        <select class="select" id="eaPlatform">
+          <option value="TikTok Shop">TikTok Shop</option>
+          <option value="Shopify">Shopify 独立站</option>
+          <option value="Amazon">Amazon Influencer</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="eaCreator">达人账号 Handle</label>
+        <input class="input" id="eaCreator" placeholder="例如 @tech_setup_daily" required>
+      </div>
+      <div class="field">
+        <label for="eaSku">寄样商品名称 / SKU</label>
+        <input class="input" id="eaSku" placeholder="例如 12合1雷电4拓展坞" required>
+      </div>
+      <div class="field">
+        <label for="eaCommission">专属佣金比例 (%)</label>
+        <input class="input" type="number" step="0.5" min="0" max="80" id="eaCommission" value="15">
+      </div>
+      <div class="field">
+        <label for="eaTracking">样品快递单号（USPS / UPS / 云途）</label>
+        <input class="input" id="eaTracking" dir="ltr" placeholder="例如 940011189922384719">
+      </div>
+      <div class="field">
+        <label for="eaStage">当前履约阶段</label>
+        <select class="select" id="eaStage">
+          <option value="outreach">建联洽谈中</option>
+          <option value="shipped">样品运输中</option>
+          <option value="delivered">已签收催出片</option>
+          <option value="posted">已发视频挂车</option>
+          <option value="converting">持续爆单转化</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="eaOrders">已带动出单数</label>
+        <input class="input" type="number" min="0" id="eaOrders" value="0">
+      </div>
+      <div class="field">
+        <label for="eaGmv">累计带货 GMV ($)</label>
+        <input class="input" type="number" step="0.01" min="0" id="eaGmv" value="0">
+      </div>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" data-close="ecomAffMask">取消</button>
+      <button type="submit" class="btn primary">保存寄样记录</button>
+    </div>
+  </form>
+</dialog>

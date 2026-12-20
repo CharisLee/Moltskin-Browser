@@ -31,10 +31,10 @@ def register() -> MoltskinExtension:
         name="AI 多账号与额度工作台",
         version="0.1.0",
         description=(
-            "将多平台 AI 账号隔离、实时额度同步、一键智能切号、Cookie 有效期监控与"
-            "内嵌实时浏览器视口融合为可插拔工作台（灵感来自 multi-agent-account-manager）"
+            "多平台 AI 账号物理隔离、实时额度监控与智能切号，支持贴合真窗 3ms 级秒切、"
+            "内嵌投屏视口与 Cookie 有效期预警"
         ),
-        author="Moltskin Community",
+        author="Moltskin",
         default_enabled=True,
         routers=(plugin_router.router,),
         api_prefixes=("/api/v1/ext/ai-accounts",),

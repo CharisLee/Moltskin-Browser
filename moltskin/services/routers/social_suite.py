@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import base64
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 
 from ..core import (
     bookmarks_warmup,
@@ -18,6 +20,7 @@ from ..core import (
     memory_governor,
     profile_helpers,
     social_accounts,
+    social_ops,
     vault as secret_vault,
     window_manager,
 )
@@ -660,3 +663,82 @@ def warmup_batch_profiles(payload: dict[str, Any]):
         workers=workers,
     )
     return {"data": job}
+
+
+def _is_admin_request(request: Request) -> bool:
+    auth_ctx = getattr(request.state, "auth", None)
+    if auth_ctx is None:
+        return True
+    return bool(auth_ctx.is_master or "admin" in auth_ctx.scopes)
+
+
+def _payload_has_local_media_paths(payload: Any) -> bool:
+    if isinstance(payload, list):
+        return any(_payload_has_local_media_paths(item) for item in payload)
+    if not isinstance(payload, dict):
+        return False
+    if str(payload.get("file_path") or "").strip():
+        return True
+    raw_paths = payload.get("media_paths")
+    if isinstance(raw_paths, list) and any(str(p or "").strip() for p in raw_paths):
+        return True
+    raw_urls = payload.get("media_urls")
+    if isinstance(raw_urls, list):
+        for u in raw_urls:
+            s = str(u or "").strip()
+            if s and not s.startswith(("/api/v1/social-ops/media/", "http://", "https://")):
+                return True
+    for nested_key in ("tasks", "items"):
+        if isinstance(payload.get(nested_key), list) and _payload_has_local_media_paths(payload[nested_key]):
+            return True
+    return False
+
+
+def _local_media_scope_denied(request: Request, payload: Any) -> JSONResponse | None:
+    if _payload_has_local_media_paths(payload) and not _is_admin_request(request):
+        return JSONResponse(
+            status_code=403,
+            content={
+                "error": {
+                    "code": "SCOPE_DENIED",
+                    "message": "通过本机磁盘路径导入素材需要 admin 权限，受限 token 请改用二进制流或 data_base64 上传",
+                }
+            },
+        )
+    return None
+
+
+@router.post("/api/v1/social-ops/media", status_code=201)
+async def api_upload_social_media(request: Request, filename: str = ""):
+    ctype = (request.headers.get("content-type") or "").lower()
+    try:
+        if "application/json" in ctype:
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise ValueError("请求体须为 JSON 对象")
+            file_path = str(body.get("file_path") or "").strip()
+            if file_path:
+                denied = _local_media_scope_denied(request, body)
+                if denied is not None:
+                    return denied
+                return {"data": social_ops.ingest_local_media_file(file_path)}
+            b64 = str(body.get("data_base64") or "").strip()
+            fname = str(body.get("filename") or filename or "media.mp4").strip()
+            if not b64:
+                raise ValueError("请提供 file_path 或 data_base64")
+            raw_bytes = base64.b64decode(b64)
+            return {"data": social_ops.save_media_bytes(fname, raw_bytes)}
+        fname = (filename or request.headers.get("x-filename") or "upload.mp4").strip()
+        raw_bytes = await request.body()
+        return {"data": social_ops.save_media_bytes(fname, raw_bytes)}
+    except ValueError as exc:
+        return JSONResponse(status_code=422, content={"error": {"code": "INVALID_MEDIA", "message": str(exc)}})
+
+
+@router.get("/api/v1/social-ops/media/{asset_id}")
+def api_get_social_media_asset(asset_id: str):
+    try:
+        target, mime = social_ops.get_media_file_path(asset_id)
+    except KeyError as exc:
+        return JSONResponse(status_code=404, content={"error": {"code": "NOT_FOUND", "message": str(exc)}})
+    return FileResponse(target, media_type=mime)

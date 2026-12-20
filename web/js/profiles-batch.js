@@ -421,6 +421,10 @@ $("selfTestBtn").onclick = async () => {
 
 /* ---------------- 所属模块：设置 / 概览 ---------------- */
 async function openModulePicker(ids) {
+  if (!MODULES.length) {
+    toast("暂未启用工作台插件，请先在「扩展中心 → 工作台插件」按需开启");
+    return;
+  }
   const first = state.profiles.find((p) => p.id === ids[0]);
   const initial = ids.length === 1 ? profileModulesOf(first) : [];
   const res = await askChoose({

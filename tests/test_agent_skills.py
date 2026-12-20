@@ -307,7 +307,7 @@ def test_run_scrape_honours_per_window_policy(data_dir, monkeypatch):
     assert blocked["result"]["ok"] is False and not seen
 
 
-def test_chat_with_allowed_window_scrapes_without_card(data_dir, monkeypatch):
+def test_chat_with_allowed_window_scrapes_without_card(builtin_plugins, monkeypatch):
     import json
 
     from fastapi.testclient import TestClient
@@ -331,7 +331,7 @@ def test_chat_with_allowed_window_scrapes_without_card(data_dir, monkeypatch):
         assert [r["profile"] for r in ran] == ["放心用"]
 
 
-def test_collect_window_api_policies_create_clear_and_guard(data_dir):
+def test_collect_window_api_policies_create_clear_and_guard(builtin_plugins):
     from fastapi.testclient import TestClient
 
     from moltskin.services.core import main, scraper_ops

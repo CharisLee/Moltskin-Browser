@@ -26,7 +26,7 @@ import logging
 import os
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
@@ -42,12 +42,37 @@ SCHEDULE_ACTIONS = (
     "stop",
     "hibernate",
     "warmup",
-    "social_warmup",
     "custom_flow",
     "ai_agent",
     "proxy_check",
 )
 SCHEDULE_MODES = ("daily", "multi_time", "interval", "once")
+
+_PLUGIN_ACTIONS_LOCK = threading.Lock()
+_PLUGIN_ACTIONS: dict[str, Callable[..., str | None]] = {}
+
+
+def register_action(name: str, handler: Callable[..., str | None]) -> None:
+    """Register a plugin-provided schedule action handler (e.g. ``social_warmup``)."""
+    clean = str(name or "").strip()
+    if clean and callable(handler):
+        with _PLUGIN_ACTIONS_LOCK:
+            _PLUGIN_ACTIONS[clean] = handler
+
+
+def unregister_action(name: str) -> None:
+    """Unregister a plugin-provided schedule action handler."""
+    clean = str(name or "").strip()
+    if clean:
+        with _PLUGIN_ACTIONS_LOCK:
+            _PLUGIN_ACTIONS.pop(clean, None)
+
+
+def valid_schedule_actions() -> tuple[str, ...]:
+    """Return built-in schedule actions plus any active plugin-registered actions."""
+    with _PLUGIN_ACTIONS_LOCK:
+        extras = [k for k in _PLUGIN_ACTIONS if k not in SCHEDULE_ACTIONS]
+    return SCHEDULE_ACTIONS + tuple(extras)
 
 
 def default_permissions(action: str = "launch") -> dict[str, bool]:
@@ -476,7 +501,7 @@ def _execute_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
         notes: list[str] = []
 
         for idx, profile in enumerate(profiles):
-            if idx > 0 and cfg["stagger_seconds"] > 0 and action in ("launch", "warmup", "social_warmup", "custom_flow", "ai_agent"):
+            if idx > 0 and cfg["stagger_seconds"] > 0 and action not in ("stop", "hibernate", "proxy_check"):
                 time.sleep(min(cfg["stagger_seconds"], 30))
             try:
                 with memory_governor.WindowLease(profile["id"], f"schedule:{action}") as lease:
@@ -507,23 +532,6 @@ def _execute_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
                         memory_governor.hibernate_profile(profile["id"], reason="scheduled_hibernate", force=True)
                     elif action == "warmup":
                         _warmup_scheduled_profile(profile, warmup_urls)
-                    elif action == "social_warmup":
-                        from . import social_ops
-                        tpl_key = cfg["warmup_template_key"]
-                        with db.session() as conn:
-                            existing_plan = conn.execute(
-                                "SELECT id FROM social_warmup_plans WHERE profile_id = ?",
-                                (profile["id"],),
-                            ).fetchone()
-                        if existing_plan is None:
-                            enr = social_ops.enroll_warmup_plan(
-                                {"profile_ids": [profile["id"]], "template_key": tpl_key or "tiktok_7d"}
-                            )
-                            plan_id = enr["plans"][0]["id"]
-                        else:
-                            plan_id = str(existing_plan["id"])
-                        adv = social_ops.advance_warmup_day(plan_id, auto_launch_slice=True, window_lease=lease)
-                        notes.append(f"{profile['name']}: Day {adv['current_day']}/{adv['total_days']}")
                     elif action == "custom_flow":
                         note = _run_custom_flow_on_profile(profile, cfg, perms, lease)
                         if note:
@@ -533,8 +541,15 @@ def _execute_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
                         if note:
                             notes.append(f"{profile['name']}: {note}")
                     else:
-                        skipped += 1
-                        continue
+                        with _PLUGIN_ACTIONS_LOCK:
+                            plugin_handler = _PLUGIN_ACTIONS.get(action)
+                        if plugin_handler is not None:
+                            note = plugin_handler(schedule, profile, cfg, perms, lease)
+                            if note:
+                                notes.append(f"{profile['name']}: {note}")
+                        else:
+                            skipped += 1
+                            continue
                     ok += 1
             except memory_governor.ProfileBusy:
                 skipped += 1

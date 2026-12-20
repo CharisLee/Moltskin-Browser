@@ -427,10 +427,9 @@ def test_macos_keychain_write_passes_secret_via_stdin_not_argv(monkeypatch):
     assert "SUPER_SECRET_KEY_123" in captured["input"]
 
 
-def test_browser_control_scope_cannot_ingest_arbitrary_local_media_path(data_dir, tmp_path):
+def test_browser_control_scope_cannot_ingest_arbitrary_local_media_path(builtin_plugins, tmp_path):
     from moltskin.services.core import security
 
-    db.init_db()
     client = TestClient(main.app)
     img = tmp_path / "sample.png"
     img.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)

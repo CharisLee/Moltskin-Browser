@@ -741,7 +741,7 @@ AGENT_TOOLS: list[dict[str, Any]] = [
 
 
 def get_active_agent_tools() -> list[dict[str, Any]]:
-    """Return AGENT_TOOLS with any loaded extension profile module keys merged into create_profile."""
+    """Return AGENT_TOOLS merged with enabled plugin profile modules and plugin-provided tools."""
     from . import extensions_loader
 
     extra_mods: list[str] = []
@@ -750,13 +750,18 @@ def get_active_agent_tools() -> list[dict[str, Any]]:
             key = str(mod.get("key") or "").strip().lower()
             if key and key not in extra_mods:
                 extra_mods.append(key)
-    if not extra_mods:
+    plugin_tools = extensions_loader.active_agent_tool_schemas()
+    if not extra_mods and not plugin_tools:
         return AGENT_TOOLS
 
     tools: list[dict[str, Any]] = []
+    seen_names: set[str] = set()
     for item in AGENT_TOOLS:
         fn = item.get("function") or {}
-        if fn.get("name") == "create_profile":
+        name = str(fn.get("name") or "")
+        if name:
+            seen_names.add(name)
+        if name == "create_profile" and extra_mods:
             params = dict(fn.get("parameters") or {})
             props = dict(params.get("properties") or {})
             mod_prop = dict(props.get("module") or {})
@@ -766,6 +771,11 @@ def get_active_agent_tools() -> list[dict[str, Any]]:
             params["properties"] = props
             tools.append({**item, "function": {**fn, "parameters": params}})
         else:
+            tools.append(item)
+    for item in plugin_tools:
+        name = str((item.get("function") or {}).get("name") or "")
+        if name and name not in seen_names:
+            seen_names.add(name)
             tools.append(item)
     return tools
 

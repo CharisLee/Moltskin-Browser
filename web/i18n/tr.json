@@ -5462,7 +5462,11 @@
     "仅本次会话有效": "Yalnızca bu oturum için",
     "未检测到 Cookie": "Çerez bulunamadı",
     "已过期": "Süresi doldu",
-    "即将": "Yakında"
+    "即将": "Yakında",
+    "浏览器扩展（Chrome）": "Tarayıcı Uzantıları (Chrome)",
+    "工作台插件（App）": "Çalışma Alanı Eklentileri (App)",
+    "扩展与插件分类": "Uzantı ve eklenti kategorileri",
+    "按需开关 AI 叠号台、跨境电商等内置工作台，或加载本地私有商业插件；停用后自动释放路由、界面与 MCP / AI 工具": "Yerleşik çalışma alanlarını (AI Hesapları, E-Ticaret) açıp kapatın veya yerel özel eklentiler yükleyin; devre dışı bırakıldığında rotalar, arayüz ve MCP / AI araçları otomatik serbest bırakılır."
   },
   "tpl": [
     [

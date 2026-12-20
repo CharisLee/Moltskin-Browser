@@ -1393,4 +1393,24 @@
     }
   });
 
+  if (typeof window.registerPageHooks === "function") {
+    const ecomPages = ["ecommerce-hub", "ecommerce-preflight", "ecommerce-migration"];
+    const ecomHook = {
+      open() {
+        window.loadEcommerceHub?.();
+      },
+      onRefresh() {
+        window.loadEcommerceHub?.();
+      },
+    };
+    for (const pg of ecomPages) {
+      window.registerPageHooks(pg, ecomHook);
+    }
+    const activePage = ecomPages.find((pg) => $(`page-${pg}`)?.classList.contains("active"));
+    if (activePage) {
+      window.syncWorkspaceModeForPage?.(activePage);
+      window.loadEcommerceHub?.();
+    }
+  }
+
 })();

@@ -1,0 +1,464 @@
+<!-- 新建 / 编辑社媒定时发帖弹窗 -->
+<dialog class="mask" id="calendarTaskMask" aria-labelledby="calTaskModalTitle">
+  <form class="modal" id="calendarTaskForm" style="max-width:620px">
+    <div class="head">
+      <span id="calTaskModalTitle">新建定时发帖</span>
+      <button type="button" class="x" data-close="calendarTaskMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body">
+      <input type="hidden" id="calTaskId" value="">
+      <input type="hidden" id="calTaskType" value="post">
+      <div class="field full" id="calTaskExecBanner" hidden style="padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--panel-2)"></div>
+      <div class="field">
+        <label for="calTaskProfile">目标指纹窗口</label>
+        <select class="select" id="calTaskProfile"></select>
+      </div>
+      <div class="field">
+        <label for="calTaskPlatform">社媒平台</label>
+        <select class="select" id="calTaskPlatform">
+          <option value="TikTok">TikTok</option>
+          <option value="X">X (Twitter)</option>
+          <option value="Instagram">Instagram</option>
+          <option value="YouTube">YouTube</option>
+          <option value="Xiaohongshu">小红书 (Xiaohongshu)</option>
+          <option value="Douyin">抖音 (Douyin)</option>
+          <option value="Bilibili">B站 (Bilibili)</option>
+          <option value="Threads">Threads</option>
+          <option value="Reddit">Reddit</option>
+          <option value="LinkedIn">LinkedIn</option>
+          <option value="Facebook">Facebook</option>
+          <option value="Pinterest">Pinterest</option>
+        </select>
+        <div class="muted" id="calPlatformTierHint" style="font-size:11px;margin-top:3px" hidden></div>
+      </div>
+      <div class="field full" id="calFanoutWrap">
+        <details class="cal-fanout-box" id="calFanoutDetails">
+          <summary>
+            <span>一稿多发 · 同步分发到更多账号窗口（自动错峰）</span>
+            <span class="muted" id="calFanoutCount" style="font-size:11.5px;margin-left:auto">未追加其他窗口</span>
+          </summary>
+          <div class="cal-fanout-body">
+            <div class="cal-fanout-opts">
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;margin:0">
+                <span>窗口错峰间隔（分钟）</span>
+                <input class="input" type="number" id="calFanoutStaggerMin" min="0" max="1440" value="15" style="width:76px;height:28px;font-size:12px">
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;margin:0;cursor:pointer">
+                <input type="checkbox" id="calFanoutAutoMatch" checked>
+                <span>按各窗口绑定平台自动匹配发布渠道</span>
+              </label>
+            </div>
+            <div class="cal-fanout-grid" id="calFanoutProfiles"></div>
+          </div>
+        </details>
+      </div>
+      <div class="field">
+        <label for="calTaskPublishMode">发布方式</label>
+        <select class="select" id="calTaskPublishMode">
+          <option value="auto">全自动发布（填完素材与文案后自动点击发布）</option>
+          <option value="draft">仅备好草稿（保留窗口，等你人工确认发布）</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="calTaskScheduledAt">计划发布时间（按本机时间触发）</label>
+        <input class="input" type="datetime-local" id="calTaskScheduledAt" required>
+      </div>
+      <div class="field">
+        <label for="calTaskJitter">随机时间偏移（±分钟，防准点机器人特征）</label>
+        <input class="input" type="number" id="calTaskJitter" min="0" max="180" value="12">
+      </div>
+      <div class="field full">
+        <label for="calTaskTitle">内容标题 / 备注</label>
+        <input class="input" id="calTaskTitle" placeholder="例如：美区晚高峰新品实测短视频 / 周五多图干货合集" required>
+      </div>
+      <input type="hidden" id="calTaskSliceMin" value="10">
+      <div class="field full" id="calMediaFieldWrap">
+        <label>视频 / 图片与文案素材（支持拖拽直传或 Claude Code / Codex MCP 自动推入）</label>
+        <div class="media-dropzone" id="calMediaDropzone" tabindex="0" role="button" aria-label="拖入或选择本地视频图片与文案文件">
+          <strong>拖拽本地视频 (.mp4/.mov)、图片 (.jpg/.png/.webp) 或 .txt/.md 文案到此</strong>
+          <span>点击可多选本地文件；若拖入 .txt/.md 文案将自动填入下方正文框，到点自动注入网页上传控件</span>
+          <input type="file" id="calMediaFileInput" multiple accept="video/mp4,video/quicktime,video/webm,image/png,image/jpeg,image/webp,image/gif,.txt,.md" hidden>
+        </div>
+        <div class="cal-media-grid" id="calMediaList"></div>
+      </div>
+      <div class="field full">
+        <label for="calTaskContent">发布正文与 #标签（可选，采用零粘贴仿真敲入）</label>
+        <textarea class="input" id="calTaskContent" rows="3" placeholder="输入发帖正文、#标签 或直接把 .txt 文案文件拖进上方区域自动读取…"></textarea>
+      </div>
+      <div class="field full">
+        <label for="calTaskUrl">指定创作者后台 URL（留空自动匹配对应平台上传页）</label>
+        <input class="input" id="calTaskUrl" dir="ltr" placeholder="https://...">
+      </div>
+      <label class="field full" style="display:flex;align-items:center;gap:8px;cursor:pointer">
+        <input type="checkbox" id="calTaskSwapAfter" checked>
+        <span>确认发布成功后<strong>自动保存 Cookie 并休眠省内存</strong>（草稿模式不会提前关窗）</span>
+      </label>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" data-close="calendarTaskMask">取消</button>
+      <button type="submit" class="btn primary">保存定时发帖</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 批量拖入视频 / 图文自动定时发帖弹窗 -->
+<dialog class="mask" id="calBatchMediaMask" aria-labelledby="calBatchMediaTitle">
+  <form class="modal" id="calBatchMediaForm" style="width:min(680px, 95vw);max-width:680px">
+    <div class="head">
+      <span id="calBatchMediaTitle">批量拖入视频 / 图文自动定时发帖</span>
+      <button type="button" class="x" data-close="calBatchMediaMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body" style="gap:12px">
+      <div class="field">
+        <label for="cbmProfile">目标指纹窗口</label>
+        <select class="select" id="cbmProfile"></select>
+      </div>
+      <div class="field">
+        <label for="cbmPlatform">目标社媒平台</label>
+        <select class="select" id="cbmPlatform">
+          <option value="TikTok">TikTok</option>
+          <option value="X">X (Twitter)</option>
+          <option value="Instagram">Instagram</option>
+          <option value="YouTube">YouTube</option>
+          <option value="Xiaohongshu">小红书 (Xiaohongshu)</option>
+          <option value="Douyin">抖音 (Douyin)</option>
+          <option value="Bilibili">B站 (Bilibili)</option>
+          <option value="Threads">Threads</option>
+          <option value="Reddit">Reddit</option>
+          <option value="LinkedIn">LinkedIn</option>
+          <option value="Facebook">Facebook</option>
+          <option value="Pinterest">Pinterest</option>
+        </select>
+      </div>
+      <div class="field full">
+        <label for="cbmPublishMode">发布方式</label>
+        <select class="select" id="cbmPublishMode">
+          <option value="auto">全自动发布（到点依次传素材、填文案并自动点击发布）</option>
+          <option value="draft">仅备好草稿（保留窗口待人工确认）</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="cbmStartAt">首条发布时间（按本机时间触发）</label>
+        <input class="input" type="datetime-local" id="cbmStartAt" required>
+      </div>
+      <div class="field">
+        <label for="cbmIntervalHours">每条错峰间隔（小时）</label>
+        <input class="input" type="number" id="cbmIntervalHours" min="1" max="168" value="12">
+      </div>
+      <div class="field full">
+        <div class="media-dropzone" id="cbmDropzone" tabindex="0" role="button" aria-label="批量拖入视频图片与同名文案">
+          <strong>一次框选或拖入多个视频 (.mp4/.mov)、图片与同名 .txt/.md 文案</strong>
+          <span>同名视频与文案（如 hook_01.mp4 + hook_01.txt）会自动配对成一条排期；也支持 Claude Code / Codex 通过 MCP 工具 batch_schedule_social_posts 自动批量投递</span>
+          <input type="file" id="cbmFileInput" multiple accept="video/mp4,video/quicktime,video/webm,image/png,image/jpeg,image/webp,image/gif,.txt,.md" hidden>
+        </div>
+      </div>
+      <div class="field full">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <label style="margin:0">待排入队列明细</label>
+          <span class="muted" id="cbmCountLabel" style="font-size:12px">尚未拖入素材</span>
+        </div>
+        <div class="cbm-queue" id="cbmQueueList"></div>
+      </div>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" data-close="calBatchMediaMask">取消</button>
+      <button type="submit" class="btn primary" id="cbmSubmitBtn">一键错峰排入月历</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 社媒定时发帖通知与异常兜底设置弹窗 -->
+<dialog class="mask" id="calNotifyMask" aria-labelledby="calNotifyModalTitle">
+  <form class="modal" id="calNotifyForm" style="max-width:560px">
+    <div class="head">
+      <span id="calNotifyModalTitle">通知与异常兜底设置</span>
+      <button type="button" class="x" data-close="calNotifyMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body" style="gap:12px">
+      <label class="field full" style="display:flex;align-items:flex-start;gap:8px;cursor:pointer">
+        <input type="checkbox" id="calNotifyDesktop" checked style="margin-top:3px">
+        <span>开启系统桌面通知（发帖失败、登录失效、验证码拦截或草稿待确认时立即弹窗提醒）</span>
+      </label>
+      <label class="field full" style="display:flex;align-items:flex-start;gap:8px;cursor:pointer">
+        <input type="checkbox" id="calNotifySuccess" style="margin-top:3px">
+        <span>自动发布成功时也发送通知（默认仅异常或待人工确认时打扰）</span>
+      </label>
+      <div class="field full">
+        <label for="calNotifyWebhook">Webhook 机器人通知地址（可选，自动识别飞书 / 企微 / 钉钉 / Slack / Discord / 通用 JSON）</label>
+        <input class="input" id="calNotifyWebhook" dir="ltr" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/...">
+      </div>
+      <div class="field full">
+        <label for="calNotifyMissedGrace">电脑休眠 / 离线错过排期保护</label>
+        <select class="select" id="calNotifyMissedGrace">
+          <option value="60">错过超过 60 分钟自动跳过防扎堆（推荐，可在异常页一键补发）</option>
+          <option value="180">错过超过 3 小时自动跳过</option>
+          <option value="0">始终自动补发（24 小时内唤醒即刻补发）</option>
+        </select>
+      </div>
+      <div class="field full" style="padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--panel-2);font-size:12px;line-height:1.6;color:var(--muted)">
+        内置防错兜底：发帖后自动留存现场截图；同账号遇到登录失效或验证码时自动熔断后续待发排期；已执行任务支持一键唤醒创作者作品管理页删帖撤回。
+      </div>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" id="calTestNotifyBtn" style="margin-right:auto">发送测试通知</button>
+      <button type="button" class="btn" data-close="calNotifyMask">取消</button>
+      <button type="submit" class="btn primary">保存设置</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 发帖现场留证截图预览弹窗 -->
+<dialog class="mask" id="calEvidenceMask" aria-labelledby="calEvidenceTitle">
+  <div class="modal" style="width:min(780px, 94vw);max-width:780px">
+    <div class="head">
+      <span id="calEvidenceTitle">发帖现场留证截图</span>
+      <button type="button" class="x" data-close="calEvidenceMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body" style="gap:10px">
+      <div class="muted" id="calEvidenceMeta" style="font-size:12px"></div>
+      <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:#0f172a;max-height:62vh;display:flex;justify-content:center">
+        <img id="calEvidenceImg" alt="" style="max-width:100%;max-height:62vh;object-fit:contain;display:block">
+      </div>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" id="calEvidenceOpenManageBtn" style="margin-right:auto">打开创作者作品管理页</button>
+      <button type="button" class="btn primary" data-close="calEvidenceMask">关闭</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- 单日全部排期展开弹窗 -->
+<dialog class="mask" id="calDayDetailMask" aria-labelledby="calDayDetailTitle">
+  <div class="modal" style="width:min(620px, 94vw);max-width:620px">
+    <div class="head">
+      <span id="calDayDetailTitle">当日全部排期</span>
+      <button type="button" class="x" data-close="calDayDetailMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body" style="gap:8px;max-height:62vh;overflow-y:auto" id="calDayDetailList"></div>
+    <div class="foot">
+      <button type="button" class="btn" id="calDayDetailAddBtn" style="margin-right:auto">在此日期新建排期</button>
+      <button type="button" class="btn primary" data-close="calDayDetailMask">关闭</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- 添加对标竞品账号 -->
+<dialog class="mask" id="competitorMask" aria-labelledby="compModalTitle">
+  <form class="modal" id="competitorForm" style="max-width:560px">
+    <div class="head">
+      <span id="compModalTitle">添加对标竞品监控</span>
+      <button type="button" class="x" data-close="competitorMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body">
+      <div class="field">
+        <label for="compPlatform">平台</label>
+        <select class="select" id="compPlatform">
+          <option value="TikTok">TikTok</option>
+          <option value="X">X (Twitter)</option>
+          <option value="Instagram">Instagram</option>
+          <option value="YouTube">YouTube</option>
+          <option value="LinkedIn">LinkedIn</option>
+          <option value="Reddit">Reddit</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="compHandle">竞品账号 Handle</label>
+        <input class="input" id="compHandle" placeholder="例如 @anker_official" required>
+      </div>
+      <div class="field">
+        <label for="compCategory">所属垂直赛道</label>
+        <input class="input" id="compCategory" placeholder="例如 3C 出海 / SaaS 工具">
+      </div>
+      <div class="field">
+        <label for="compScoutProfile">指定巡检侦察窗口（可选）</label>
+        <select class="select" id="compScoutProfile"></select>
+      </div>
+      <div class="field">
+        <label for="compFollowers">当前粉丝数</label>
+        <input class="input" type="number" id="compFollowers" min="0" value="0">
+      </div>
+      <div class="field">
+        <label for="compAvgViews">日常均播量</label>
+        <input class="input" type="number" id="compAvgViews" min="0" value="0">
+      </div>
+      <div class="field">
+        <label for="compViralViews">最新爆款贴播放量（≥2.2 倍均播自动标红）</label>
+        <input class="input" type="number" id="compViralViews" min="0" value="0">
+      </div>
+      <div class="field">
+        <label for="compPostsWeek">周发帖频次</label>
+        <input class="input" type="number" step="0.5" id="compPostsWeek" min="0" value="5">
+      </div>
+      <div class="field full">
+        <label for="compViralTitle">近期高热选题 / 爆款标题摘录（可选）</label>
+        <input class="input" id="compViralTitle" placeholder="记录对方跑出自然流的开头 Hook 或选题卖点…">
+      </div>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" data-close="competitorMask">取消</button>
+      <button type="submit" class="btn primary">加入监控池</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 录入监听线索 / 舆情互动 -->
+<dialog class="mask" id="signalMask" aria-labelledby="sigModalTitle">
+  <form class="modal" id="signalForm" style="max-width:560px">
+    <div class="head">
+      <span id="sigModalTitle">录入社媒评论 / 询盘监听线索</span>
+      <button type="button" class="x" data-close="signalMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body">
+      <div class="field">
+        <label for="sigPlatform">来源平台</label>
+        <select class="select" id="sigPlatform">
+          <option value="LinkedIn">LinkedIn</option>
+          <option value="X">X (Twitter)</option>
+          <option value="Reddit">Reddit</option>
+          <option value="TikTok">TikTok</option>
+          <option value="YouTube">YouTube</option>
+          <option value="Instagram">Instagram</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="sigAuthor">对方账号</label>
+        <input class="input" id="sigAuthor" placeholder="例如 @ops_director_eu" required>
+      </div>
+      <div class="field">
+        <label for="sigProfile">归属跟进窗口（可选）</label>
+        <select class="select" id="sigProfile"></select>
+      </div>
+      <div class="field">
+        <label for="sigKeyword">命中监控词</label>
+        <input class="input" id="sigKeyword" placeholder="例如 wholesale / pricing / automation">
+      </div>
+      <div class="field full">
+        <label for="sigContent">评论 / 私信原文（系统自动识别高意向询盘与负面客诉并生成回复建议）</label>
+        <textarea class="input" id="sigContent" rows="3" placeholder="例如：Hi, could you share enterprise pricing and MOQ for 50+ accounts?" required></textarea>
+      </div>
+      <div class="field full">
+        <label for="sigUrl">原帖 / 会话直达链接（可选）</label>
+        <input class="input" id="sigUrl" dir="ltr" placeholder="https://...">
+      </div>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" data-close="signalMask">取消</button>
+      <button type="submit" class="btn primary">智能识别并入库</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 添加养号任务 -->
+<dialog class="mask" id="warmupEnrollMask" aria-labelledby="warmupEnrollTitle">
+  <form class="modal" id="warmupEnrollForm" style="max-width:500px">
+    <div class="head">
+      <span id="warmupEnrollTitle">添加养号任务</span>
+      <button type="button" class="x" data-close="warmupEnrollMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body">
+      <div class="field full">
+        <label for="wmTemplate">预置模版</label>
+        <select class="select" id="wmTemplate">
+          <option value="tiktok_7d">TikTok 新号破冷启动（7 天）</option>
+          <option value="reddit_karma_14d">Reddit 社区攒 Karma（14 天）</option>
+          <option value="x_authority_7d">X 防冻结与权重预热（7 天）</option>
+          <option value="instagram_7d">Instagram 视觉号预热（7 天）</option>
+          <option value="youtube_7d">YouTube 频道与 Shorts 预热（7 天）</option>
+          <option value="linkedin_ssi_14d">LinkedIn B2B 账号预热（14 天）</option>
+        </select>
+        <div class="muted" id="wmPhasePreview" style="margin-top:6px;font-size:11.5px;line-height:1.55"></div>
+      </div>
+      <div class="field full">
+        <label>选择窗口（可多选）</label>
+        <div class="pool-check-grid" id="wmProfileGrid"></div>
+      </div>
+      <div class="field full">
+        <label for="wmKeywords">兴趣关键词（选填）</label>
+        <input class="input" id="wmKeywords" placeholder="如 desk setup, homelab（留空则浏览推荐流）">
+      </div>
+      <div class="field">
+        <label for="wmDailyMin">单次时长（分钟）</label>
+        <input class="input" type="number" min="3" max="60" id="wmDailyMin" value="12">
+      </div>
+      <div class="field">
+        <label for="wmStartDay">起始天数</label>
+        <input class="input" type="number" min="1" max="14" id="wmStartDay" value="1">
+      </div>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" data-close="warmupEnrollMask">取消</button>
+      <button type="submit" class="btn primary">开始养号</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 新建 / 编辑自定义养号模版 -->
+<dialog class="mask" id="warmupCustomTplMask" aria-labelledby="warmupCustomTplTitle">
+  <form class="modal" id="warmupCustomTplForm" style="max-width:520px">
+    <div class="head">
+      <span id="warmupCustomTplTitle">新建自定义养号模版</span>
+      <button type="button" class="x" data-close="warmupCustomTplMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body single" style="display:flex;flex-direction:column;gap:11px">
+      <input type="hidden" id="wctEditKey" value="">
+      <div style="display:grid;grid-template-columns:1.25fr 1fr;gap:10px">
+        <div class="field">
+          <label for="wctLabel">模版名称</label>
+          <input class="input" id="wctLabel" required maxlength="48" placeholder="例如：Facebook 公共主页养号">
+        </div>
+        <div class="field">
+          <label for="wctIcon">所属平台</label>
+          <select class="select" id="wctIcon">
+            <option value="facebook">Facebook</option>
+            <option value="pinterest">Pinterest</option>
+            <option value="discord">Discord</option>
+            <option value="telegram">Telegram</option>
+            <option value="tiktok">TikTok</option>
+            <option value="reddit">Reddit</option>
+            <option value="x">X</option>
+            <option value="instagram">Instagram</option>
+            <option value="youtube">YouTube</option>
+            <option value="linkedin">LinkedIn</option>
+            <option value="custom">通用网页（自定义站点）</option>
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label for="wctUrls">访问目标网址（选填，每行一个 https://）</label>
+        <textarea class="input" id="wctUrls" rows="3" dir="ltr" spellcheck="false" placeholder="留空默认访问所选平台首页推荐流；&#10;也可填写多个指定频道、群组或日常资讯网址，执行时依次打开并拟人滑动停留"></textarea>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:10px">
+        <div class="field">
+          <label for="wctTotalDays">养号周期（天）</label>
+          <input class="input" type="number" min="1" max="60" id="wctTotalDays" value="7">
+        </div>
+        <div class="field">
+          <label for="wctColdDays">前几天禁发帖</label>
+          <input class="input" type="number" min="0" max="60" id="wctColdDays" value="3" title="设为 0 表示不启用冷启动发帖锁">
+        </div>
+        <div class="field">
+          <label for="wctMinutes">单次时长（分钟）</label>
+          <input class="input" type="number" min="3" max="60" id="wctMinutes" value="10">
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 118px;gap:10px">
+        <div class="field">
+          <label for="wctKeywords">默认兴趣搜索词（选填）</label>
+          <input class="input" id="wctKeywords" maxlength="120" placeholder="例如：home decor, craft（留空直接刷推荐流）">
+        </div>
+        <div class="field">
+          <label for="wctScrolls">每页滑动轮数</label>
+          <input class="input" type="number" min="1" max="15" id="wctScrolls" value="3">
+        </div>
+      </div>
+      <div class="field">
+        <label for="wctSummary">模版说明（选填）</label>
+        <input class="input" id="wctSummary" maxlength="140" placeholder="留空将根据周期与目标站点自动生成描述">
+      </div>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" data-close="warmupCustomTplMask">取消</button>
+      <button type="submit" class="btn primary" id="wctSaveBtn">保存模版</button>
+    </div>
+  </form>
+</dialog>

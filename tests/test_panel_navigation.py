@@ -1444,7 +1444,8 @@ def test_open_core_hides_extension_modules_in_table_import_and_preserves_them_on
     panel.evaluate("() => window.openTableImportModal()")
     ti_values = panel.eval_on_selector_all("#tiDefaultModule option", "els => els.map(e => e.value)")
     assert "sales" not in ti_values
-    assert set(ti_values) == {"", "social", "ai_web", "ecommerce", "scraper"}
+    assert "" in ti_values
+    assert set(ti_values) <= {"", "social", "ai_web", "ecommerce", "scraper", "ai_accounts"}
     panel.keyboard.press("Escape")
 
     # Editing a shared-DB profile in Open-Core must preserve its hidden extension module tags

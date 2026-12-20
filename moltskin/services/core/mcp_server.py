@@ -1305,8 +1305,61 @@ def run_social_calendar_task(task_id: str) -> dict[str, Any]:
     return _request("POST", f"/social-ops/calendar/{task_id}/run", json={})
 
 
+def register_plugin_mcp_tools(
+    server: Any | None = None,
+    request_fn: Any | None = None,
+    *,
+    query_remote: bool = True,
+) -> list[str]:
+    """Dynamically register MCP tools declared by currently enabled Moltskin plugins."""
+    target_server = server if server is not None else mcp
+    req_callable = request_fn if request_fn is not None else _request
+    registered: set[str] = getattr(target_server, "_moltskin_plugin_mcp_ids", set())
+    if not hasattr(target_server, "_moltskin_plugin_mcp_ids"):
+        setattr(target_server, "_moltskin_plugin_mcp_ids", registered)
+
+    enabled_remote_ids: set[str] | None = None
+    if query_remote:
+        try:
+            status = req_callable("GET", "/plugins")
+            if isinstance(status, dict):
+                if status.get("disabled_by_env"):
+                    return []
+                enabled_remote_ids = {
+                    str(p.get("id"))
+                    for p in (status.get("plugins") or [])
+                    if isinstance(p, dict) and p.get("enabled")
+                }
+        except Exception:  # noqa: BLE001 - fall back to local plugin discovery when daemon isn't up yet
+            enabled_remote_ids = None
+
+    try:
+        from moltskin.services.core import extensions_loader
+
+        exts = (
+            [rec.ext for rec in extensions_loader.discover_all_records().values() if rec.ext.id in enabled_remote_ids]
+            if enabled_remote_ids is not None
+            else list(extensions_loader.discover_extensions())
+        )
+    except Exception:  # noqa: BLE001
+        return []
+
+    added: list[str] = []
+    for ext in exts:
+        if ext.id in registered or not callable(ext.mcp_register):
+            continue
+        try:
+            ext.mcp_register(target_server, req_callable)
+            registered.add(ext.id)
+            added.append(ext.id)
+        except Exception:  # noqa: BLE001 - faulty plugin must never prevent MCP startup
+            continue
+    return added
+
+
 def main() -> None:
     """Console entry point for `moltskin-mcp` (stdio MCP server)."""
+    register_plugin_mcp_tools()
     mcp.run(transport="stdio")
 
 

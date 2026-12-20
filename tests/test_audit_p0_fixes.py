@@ -28,11 +28,10 @@ from moltskin.services.core.social_ops import calendar as cal_mod, common as soc
 
 
 @pytest.fixture
-def api(data_dir, monkeypatch):
+def api(builtin_plugins, monkeypatch):
     monkeypatch.setenv("MOLTSKIN_KEY_BACKEND", "file")
     if hasattr(secret_store, "_cached_key"):
         secret_store._cached_key = None
-    db.init_db()
     with memory_governor._lock:
         memory_governor._active_leases.clear()
     with soc_common._task_lock:

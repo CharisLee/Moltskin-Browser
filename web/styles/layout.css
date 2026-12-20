@@ -1995,10 +1995,49 @@ dialog.smk-drawer::backdrop { background: rgb(15 23 42 / 32%); }
 #rows tr:hover .row-drag-handle { opacity: .95; color: var(--accent-strong); }
 .rw-table .row-drag-handle { display: none; }
 
+/* 扩展中心双分类标签（浏览器扩展 Chrome / 工作台插件 App） */
+.ext-center-tabs {
+  display: flex; align-items: center; gap: 6px;
+  padding: 0 var(--page-gutter) 12px; border-bottom: 1px solid var(--border-soft);
+  margin-bottom: 14px; flex: none; flex-wrap: wrap;
+}
+.ext-center-tab {
+  display: inline-flex; align-items: center; gap: 7px;
+  height: 34px; padding: 0 13px; border-radius: 9px;
+  border: 1px solid var(--border); background: var(--panel); color: var(--muted);
+  font-size: 13px; font-weight: 560; cursor: pointer;
+  transition: background .13s, color .13s, border-color .13s, box-shadow .13s;
+}
+.ext-center-tab .i { width: 15px; height: 15px; flex: none; }
+.ext-center-tab:hover { color: var(--text); border-color: var(--accent-border); }
+.ext-center-tab.active {
+  background: var(--accent-soft); color: var(--accent-strong);
+  border-color: var(--accent-border); font-weight: 640;
+  box-shadow: var(--shadow-sm);
+}
+.ext-tab-cnt {
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 14%, transparent); color: inherit;
+  font-size: 11px; font-weight: 640; line-height: 18px; text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.ext-center-tab.active .ext-tab-cnt {
+  background: color-mix(in srgb, var(--accent) 18%, var(--panel));
+}
+.ext-tab-pane[hidden] { display: none !important; }
+
 /* 可加载应用插件管理面板 */
 .app-plugins-section {
   margin-bottom: 16px; padding: 14px 16px; border: 1px solid var(--border);
   border-radius: var(--r-lg); background: var(--panel); box-shadow: var(--shadow-sm);
+}
+.app-plugins-reload-bar {
+  margin-bottom: 12px; padding: 9px 12px; border-radius: var(--r-sm);
+  border: 1px solid var(--accent-border); background: var(--accent-soft); color: var(--accent-strong);
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px;
+}
+.app-plugin-badge-cap {
+  color: var(--accent-strong); background: var(--accent-soft); border-color: var(--accent-border);
 }
 .app-plugins-head {
   display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
@@ -2032,8 +2071,3 @@ dialog.smk-drawer::backdrop { background: rgb(15 23 42 / 32%); }
 .app-plugin-id { font-size: 11px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-plugin-ops { display: flex; align-items: center; gap: 6px; flex: none; }
 .app-plugin-empty { font-size: 12.5px; color: var(--muted); padding: 12px 2px; }
-.app-plugins-reload-bar {
-  margin-top: 10px; padding: 9px 12px; border-radius: var(--r-sm);
-  border: 1px solid var(--accent-border); background: var(--accent-soft); color: var(--accent-strong);
-  display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px;
-}

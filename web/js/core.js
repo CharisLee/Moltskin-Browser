@@ -92,13 +92,8 @@ window.notifyPageRefresh = function notifyPageRefresh(pageId) {
   if (hook && typeof hook.onRefresh === "function") hook.onRefresh();
 };
 
-/* 所属模块：窗口属于哪个业务模块（可选，支持多选）；各模块页面只显示属于自己的窗口 */
-const MODULES = [
-  { key: "social", label: "社媒运营", hint: "社媒账号窗口、发帖与养号" },
-  { key: "ai_web", label: "AI 网页", hint: "Claude / ChatGPT / Gemini 稳定窗口" },
-  { key: "ecommerce", label: "跨境电商", hint: "店铺窗口、固定代理 IP" },
-  { key: "scraper", label: "数据采集", hint: "采集接口与网页数据采集" },
-];
+/* 所属模块：窗口属于哪个业务模块（可选，支持多选）；由已启用的工作台插件动态注册 */
+const MODULES = [];
 for (const ext of window.MOLTSKIN_EXTENSIONS) {
   for (const mod of ext.profile_modules || []) {
     if (mod?.key && !MODULES.some((m) => m.key === mod.key)) {
@@ -670,15 +665,6 @@ function go(page) {
   if (page === "schedules") { renderSchedules(); loadSchedules(); }
   if (typeof window.syncWorkspaceModeForPage === "function") window.syncWorkspaceModeForPage(page);
   if (page === "memory-pool" && typeof window.loadMemoryPool === "function") window.loadMemoryPool();
-  if (page === "social-accounts" && typeof window.loadSocialAccountWindows === "function") window.loadSocialAccountWindows();
-  if (page === "scraper-windows" && typeof window.loadScraperWindows === "function") window.loadScraperWindows();
-  if (page === "social-calendar" && typeof window.loadSocialCalendar === "function") window.loadSocialCalendar();
-  if (page === "social-warmup" && typeof window.loadSocialWarmup === "function") window.loadSocialWarmup();
-  if (page === "social-radar" && typeof window.loadSocialRadar === "function") window.loadSocialRadar();
-  if (["ecommerce-hub", "ecommerce-preflight", "ecommerce-migration", "ecommerce-listings", "ecommerce-profit", "ecommerce-voc"].includes(page) && typeof window.loadEcommerceHub === "function") window.loadEcommerceHub();
-  if (["scraper-hub", "scraper-results"].includes(page) && typeof window.loadScraperHub === "function") window.loadScraperHub();
-  if (page === "scraper-cli" && typeof window.loadScraperCliHub === "function") window.loadScraperCliHub();
-  if (page === "ai-web-hub" && typeof window.loadAiWebHub === "function") window.loadAiWebHub();
   for (const [hookPage, hook] of _pageHooks.entries()) {
     if (hookPage === page) hook.open?.();
     else hook.leave?.();
@@ -706,6 +692,23 @@ function openDashboardRoute() {
   }
   go(route === "social-analytics" ? "social-accounts" : (route || "windows"));  // retired page: old bookmarks land on the account windows
 }
+window.downloadAuthedFile = async function downloadAuthedFile(urlPath, filename, okMsg) {
+  try {
+    const res = await fetch(urlPath, { headers: { Authorization: "Bearer " + TOKEN } });
+    if (!res.ok) throw new Error("导出失败");
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+    if (okMsg) toast(okMsg);
+  } catch (err) {
+    toast(err.message, true);
+  }
+};
+
 window.addEventListener("hashchange", openDashboardRoute);
 document.querySelectorAll(".nav-item").forEach((n) => {
   const label = n.querySelector("span").textContent.trim();

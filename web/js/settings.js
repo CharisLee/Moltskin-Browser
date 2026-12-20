@@ -947,6 +947,39 @@ $("restoreFile").addEventListener("change", async (e) => {
   }
 });
 
+/* ---------------- 扩展中心双分类标签（工作台插件 / Chrome 扩展） ---------------- */
+let _extCenterTab = sessionStorage.getItem("moltskin.ext_center_tab") === "chrome" ? "chrome" : "plugins";
+
+function setExtensionsCenterTab(tab) {
+  const next = tab === "chrome" ? "chrome" : "plugins";
+  _extCenterTab = next;
+  sessionStorage.setItem("moltskin.ext_center_tab", next);
+  const isPlugins = next === "plugins";
+  $("extTabPlugins")?.classList.toggle("active", isPlugins);
+  $("extTabPlugins")?.setAttribute("aria-selected", String(isPlugins));
+  $("extTabChrome")?.classList.toggle("active", !isPlugins);
+  $("extTabChrome")?.setAttribute("aria-selected", String(!isPlugins));
+  if ($("extPanePlugins")) $("extPanePlugins").hidden = !isPlugins;
+  if ($("extPaneChrome")) $("extPaneChrome").hidden = isPlugins;
+  if ($("extPluginsHeadActions")) $("extPluginsHeadActions").hidden = !isPlugins;
+  if ($("extChromeHeadActions")) $("extChromeHeadActions").hidden = isPlugins;
+  if ($("extPageSubtitle")) {
+    $("extPageSubtitle").textContent = isPlugins
+      ? "按需开关 AI 叠号台、跨境电商等内置工作台，或加载本地私有商业插件；停用后自动释放路由、界面与 MCP / AI 工具"
+      : "支持 Chrome 应用商店链接 / 扩展 ID 一键下载，或上传本地 .crx / .zip 扩展包，按窗口独立挂载并隔离存储";
+  }
+  if (isPlugins) loadAppPlugins();
+}
+window.setExtensionsCenterTab = setExtensionsCenterTab;
+
+if ($("extCenterTabs")) {
+  $("extCenterTabs").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-ext-tab]");
+    if (btn) setExtensionsCenterTab(btn.dataset.extTab);
+  });
+  setExtensionsCenterTab(_extCenterTab);
+}
+
 /* ---------------- 扩展中心与可加载应用插件 ---------------- */
 let _appPluginsState = { disabled_by_env: false, plugins: [], needsReload: false };
 
@@ -984,8 +1017,14 @@ function renderAppPlugins() {
     return;
   }
   const list = _appPluginsState.plugins || [];
+  const enabledCount = list.filter((x) => x.enabled).length;
+  const tabCnt = $("extTabPluginsCount");
+  if (tabCnt) {
+    tabCnt.hidden = list.length === 0;
+    tabCnt.textContent = `${enabledCount}/${list.length}`;
+  }
   if (!list.length) {
-    grid.innerHTML = `<div class="app-plugin-empty">暂无已发现的应用插件，可点击右上角「加载本地插件」挂载含 <code>moltskin_extension.py</code> 的目录。</div>`;
+    grid.innerHTML = `<div class="app-plugin-empty">暂无已发现的工作台插件，可点击右上角「加载本地插件」挂载含 <code>moltskin_extension.py</code> 的目录。</div>`;
     return;
   }
   const sourceLabel = {
@@ -995,18 +1034,30 @@ function renderAppPlugins() {
     env: "环境变量",
     entry_point: "Python 包",
   };
+  const pluginIconName = {
+    ai_accounts: "layers",
+    ai_web: "nav-shield",
+    ecommerce: "nav-store",
+    scraper: "nav-bolt",
+    social: "nav-post-cal",
+  };
   grid.innerHTML = list.map((p) => {
     const firstMode = (p.workspace_modes || [])[0];
     const modeLoaded = firstMode && (window.MOLTSKIN_EXTENSIONS || []).some((e) => e.id === p.id);
+    const capBadges = [
+      p.has_mcp_tools ? `<span class="ext-badge app-plugin-badge-cap" title="启用后自动向 MCP 暴露该工作台工具">MCP</span>` : "",
+      p.agent_tool_count > 0 ? `<span class="ext-badge app-plugin-badge-cap" title="启用后自动向 AI 中控暴露 ${p.agent_tool_count} 个工具">AI 工具</span>` : "",
+    ].join("");
     return `<article class="app-plugin-card ${p.enabled ? "" : "disabled"}">
       <div class="app-plugin-top">
-        <div class="app-plugin-ico">${icon("layers")}</div>
+        <div class="app-plugin-ico">${icon(pluginIconName[p.id] || "layers")}</div>
         <div class="app-plugin-meta">
           <div class="app-plugin-name" title="${esc(p.name)}">${esc(p.name)}</div>
           <div class="app-plugin-badges">
             <span class="ext-badge">v${esc(p.version || "0.1.0")}</span>
             <span class="ext-badge">${esc(sourceLabel[p.source] || p.source || "插件")}</span>
             ${p.author ? `<span class="ext-badge">${esc(p.author)}</span>` : ""}
+            ${capBadges}
           </div>
         </div>
         <label class="switch" title="${p.enabled ? "已启用" : "已停用"}">
@@ -1117,6 +1168,11 @@ async function loadExtensions() {
 
 function renderExtensions() {
   const list = state.extensions || [];
+  const chromeCnt = $("extTabChromeCount");
+  if (chromeCnt) {
+    chromeCnt.hidden = list.length === 0;
+    chromeCnt.textContent = String(list.length);
+  }
   const enabledCnt = list.filter((e) => e.enabled !== false).length;
   const totalMounts = list.reduce((acc, e) => acc + Number(e.profiles || 0), 0);
   const coveredSet = new Set();
@@ -2763,11 +2819,19 @@ function renderSchedules() {
   }).join("");
 }
 
+function isSocialPluginActive() {
+  return (window.MOLTSKIN_EXTENSIONS || []).some((e) => e.id === "social");
+}
+
 let editingSchedule = null;
 let editingScheduleVersion = null;
 async function populateScheduleWarmupTemplates(selectedKey = "") {
   const sel = $("scSocialWarmupTpl");
   if (!sel) return;
+  if (!isSocialPluginActive()) {
+    sel.innerHTML = `<option value="tiktok_7d">TikTok 新号破冷启动（7 天）</option>`;
+    return;
+  }
   try {
     const d = await api("/social-ops/warmup");
     const pbs = d.playbooks || [];
@@ -2780,11 +2844,23 @@ async function populateScheduleWarmupTemplates(selectedKey = "") {
   }
 }
 
+function syncScheduleSocialPluginUi(allowLegacy = false) {
+  const active = isSocialPluginActive();
+  const swPreset = document.querySelector('[data-sch-preset="social_warmup"]');
+  if (swPreset) swPreset.hidden = !active;
+  const swOpt = document.querySelector('#scAction option[value="social_warmup"]');
+  if (swOpt) {
+    swOpt.hidden = !active && !allowLegacy;
+    swOpt.disabled = !active && !allowLegacy;
+  }
+}
+
 async function openScheduleModal(schedule = null) {
   editingSchedule = schedule && schedule.id ? schedule.id : null;
   editingScheduleVersion = schedule?.version ?? null;
   $("scheduleModalTitle").textContent = editingSchedule ? "编辑定制化定时任务" : "新建定制化定时任务";
   const act = schedule?.action || "ai_agent";
+  syncScheduleSocialPluginUi(act === "social_warmup");
   const cfg = schedule?.task_config || {};
   const perms = schedule?.permissions || {
     window_lifecycle: true,
@@ -2981,9 +3057,13 @@ if ($("schedulePresets")) {
         target_ids: [],
       },
     };
+    if (key === "social_warmup" && !isSocialPluginActive()) {
+      return toast("请先在「扩展中心 → 工作台插件」启用社媒运营工作台", true);
+    }
     if (presets[key]) openScheduleModal(presets[key]);
   });
 }
+syncScheduleSocialPluginUi(false);
 
 $("newScheduleBtn").onclick = () => openScheduleModal();
 $("emptyScheduleAdd").onclick = () => openScheduleModal();
@@ -3309,7 +3389,6 @@ async function refresh({ silent = false, background = false } = {}) {
     // Business data can change independently of profile status (e.g. a reminder becomes due).
     if (state.page === "ai-web-hub") window.loadAiWebHub?.();
     window.notifyPageRefresh?.(state.page);
-    if (["ecommerce-hub", "ecommerce-preflight", "ecommerce-migration"].includes(state.page)) window.loadEcommerceHub?.();
   } finally {
     if (revision === dashboardRevision) dashboardLoading = false;
   }

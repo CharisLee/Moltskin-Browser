@@ -23,8 +23,7 @@ CALENDAR = "/api/v1/social-ops/calendar"
 
 
 @pytest.fixture
-def env(data_dir, monkeypatch):
-    db.init_db()
+def env(builtin_plugins, monkeypatch):
     client = TestClient(main.app, headers={"Authorization": f"Bearer {get_token()}"})
     pid = client.post("/api/v1/profiles", json={"name": "isolated"}).raise_for_status().json()["data"]["id"]
     clock = SimpleNamespace(time=time.time, sleep=lambda s: None)

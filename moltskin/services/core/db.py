@@ -1339,17 +1339,17 @@ DEFAULT_STARTER_ECOMMERCE_PROFILES: tuple[dict[str, Any], ...] = (
 )
 
 
-PROFILE_MODULES: tuple[str, ...] = ("social", "ai_web", "ecommerce", "scraper", "sales")
+PROFILE_MODULES: tuple[str, ...] = ("social", "ai_web", "ecommerce", "scraper", "ai_accounts", "sales")
 
 
 def valid_profile_modules() -> tuple[str, ...]:
-    """Return core profile module keys plus any keys declared by active loadable plugins."""
+    """Return core profile module keys plus any keys declared by discovered loadable plugins."""
     mods: list[str] = list(PROFILE_MODULES)
     try:
         from . import extensions_loader
 
-        for ext in extensions_loader.discover_extensions():
-            for mod in getattr(ext, "profile_modules", ()) or ():
+        for rec in extensions_loader.discover_all_records().values():
+            for mod in getattr(rec.ext, "profile_modules", ()) or ():
                 key = str(mod.get("key") or "").strip().lower()
                 if key and key not in mods:
                     mods.append(key)
@@ -1367,8 +1367,12 @@ _MODULE_AI = {"chatgpt", "claude", "gemini", "grok", "perplexity", "deepseek", "
 _MODULE_SHOP = {"amazon", "tiktok_shop", "shopify", "shopee", "temu", "ebay", "etsy", "walmart"}
 
 
-def parse_profile_modules(raw: str | Iterable[str] | None) -> list[str]:
-    """Normalize a single module key, comma-separated string, or list into canonical order."""
+def parse_profile_modules(raw: str | Iterable[str] | None, *, strict: bool = True) -> list[str]:
+    """Normalize a single module key, comma-separated string, or list into canonical order.
+
+    When ``strict=False`` (used when reading existing DB rows), unknown module tags left behind
+    by previously unloaded or disabled third-party plugins are preserved instead of raising.
+    """
     if raw is None:
         return []
     tokens: list[str] = []
@@ -1382,14 +1386,21 @@ def parse_profile_modules(raw: str | Iterable[str] | None) -> list[str]:
                     tokens.append(tok)
     allowed = valid_profile_modules()
     invalid = [tok for tok in tokens if tok not in allowed]
-    if invalid:
+    if invalid and strict:
         raise ValueError(f"所属模块只能包含 {', '.join(allowed)}，无效值：{', '.join(invalid)}")
     chosen = set(tokens)
-    return [m for m in allowed if m in chosen]
+    ordered = [m for m in allowed if m in chosen]
+    if not strict and invalid:
+        seen = set(ordered)
+        for tok in invalid:
+            if tok not in seen:
+                ordered.append(tok)
+                seen.add(tok)
+    return ordered
 
 
-def format_profile_modules(raw: str | Iterable[str] | None) -> str:
-    return ",".join(parse_profile_modules(raw))
+def format_profile_modules(raw: str | Iterable[str] | None, *, strict: bool = True) -> str:
+    return ",".join(parse_profile_modules(raw, strict=strict))
 
 
 def infer_profile_module(name: str, platforms: str, username: str, group_name: str, store_guard: bool) -> str:

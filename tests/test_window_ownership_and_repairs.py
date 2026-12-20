@@ -11,9 +11,8 @@ from moltskin.services.core.security import get_token
 
 
 @pytest.fixture
-def window(data_dir, monkeypatch):
+def window(builtin_plugins, monkeypatch):
     monkeypatch.setenv("MOLTSKIN_KEY_BACKEND", "file")
-    db.init_db()
     client = TestClient(main.app, headers={"Authorization": f"Bearer {get_token()}"})
     pid = client.post("/api/v1/profiles", json={"name": "review-test"}).raise_for_status().json()["data"]["id"]
     yield client, pid

@@ -5462,7 +5462,11 @@
     "仅本次会话有效": "Apenas nesta sessão",
     "未检测到 Cookie": "Nenhum cookie detectado",
     "已过期": "Expirada",
-    "即将": "Em breve"
+    "即将": "Em breve",
+    "浏览器扩展（Chrome）": "Extensões do navegador (Chrome)",
+    "工作台插件（App）": "Plugins de workspace (App)",
+    "扩展与插件分类": "Categorias de extensões e plugins",
+    "按需开关 AI 叠号台、跨境电商等内置工作台，或加载本地私有商业插件；停用后自动释放路由、界面与 MCP / AI 工具": "Ative ou desative workspaces integrados (Contas IA, E-Commerce) ou carregue plugins privados locais; desativar libera rotas, interface e ferramentas MCP / IA automaticamente."
   },
   "tpl": [
     [

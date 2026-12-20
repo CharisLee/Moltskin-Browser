@@ -80,6 +80,10 @@ class MoltskinExtension:
     modal_partials: tuple[str, ...] = ()
     workspace_modes: tuple[dict[str, Any], ...] = ()
     profile_modules: tuple[dict[str, str], ...] = ()
+    mcp_register: Callable[[Any, Callable[..., Any]], None] | None = None
+    agent_tools: tuple[dict[str, Any], ...] = ()
+    agent_tool_handlers: tuple[tuple[str, Callable[[dict[str, Any]], dict[str, Any]]], ...] = ()
+    scheduler_actions: tuple[tuple[str, Callable[..., Any]], ...] = ()
 
 
 @dataclass
@@ -418,6 +422,58 @@ def allowed_extension_api_prefixes() -> tuple[str, ...]:
     return tuple(out)
 
 
+def active_agent_tool_schemas() -> list[dict[str, Any]]:
+    """Return OpenAI-format agent tool schemas contributed by currently enabled plugins."""
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for ext in loaded_extensions():
+        for schema in ext.agent_tools or ():
+            if not isinstance(schema, dict):
+                continue
+            fn = schema.get("function") or {}
+            name = str(fn.get("name") or "").strip()
+            if name and name not in seen:
+                seen.add(name)
+                out.append(schema)
+    return out
+
+
+def resolve_agent_tool_handler(tool_name: str) -> Callable[[dict[str, Any]], dict[str, Any]] | None:
+    """Resolve an active plugin-provided Side Agent tool handler by tool name."""
+    target = str(tool_name or "").strip()
+    if not target:
+        return None
+    for ext in loaded_extensions():
+        for name, fn in ext.agent_tool_handlers or ():
+            if name == target and callable(fn):
+                return fn
+    return None
+
+
+def _register_extension_runtime_hooks(ext: MoltskinExtension) -> None:
+    if not ext.scheduler_actions:
+        return
+    try:
+        from . import scheduler
+
+        for action_name, handler in ext.scheduler_actions:
+            scheduler.register_action(action_name, handler)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Failed to register scheduler actions for %s: %s", ext.id, exc)
+
+
+def _unregister_extension_runtime_hooks(ext: MoltskinExtension) -> None:
+    if not ext.scheduler_actions:
+        return
+    try:
+        from . import scheduler
+
+        for action_name, _ in ext.scheduler_actions:
+            scheduler.unregister_action(action_name)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Failed to unregister scheduler actions for %s: %s", ext.id, exc)
+
+
 def resolve_extension_web_file(ext: MoltskinExtension, rel_path: str) -> Path | None:
     """Safely resolve a file path strictly contained inside ``ext.web_dir``."""
     if ext.web_dir is None:
@@ -475,6 +531,8 @@ def list_extensions_status() -> dict[str, Any]:
                 "default_enabled": bool(ext.default_enabled),
                 "workspace_modes": list(ext.workspace_modes),
                 "profile_modules": list(ext.profile_modules),
+                "has_mcp_tools": ext.mcp_register is not None,
+                "agent_tool_count": len(ext.agent_tools or ()),
             }
         )
     return {"disabled_by_env": False, "plugins": items}
@@ -497,6 +555,7 @@ def set_extension_enabled(app: FastAPI, ext_id: str, enabled: bool) -> dict[str,
         ext = rec.ext
         if enabled:
             mount_extension_routers(app, ext)
+            _register_extension_runtime_hooks(ext)
             if ext.on_startup is not None and ext.id not in _STARTED_IDS:
                 try:
                     ext.on_startup(app)
@@ -504,6 +563,7 @@ def set_extension_enabled(app: FastAPI, ext_id: str, enabled: bool) -> dict[str,
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("Extension %s startup hook failed: %s", ext.id, exc)
         else:
+            _unregister_extension_runtime_hooks(ext)
             if ext.on_shutdown is not None and ext.id in _STARTED_IDS:
                 try:
                     ext.on_shutdown(app)
@@ -548,6 +608,7 @@ def load_user_extension_dir(app: FastAPI, raw_path: str) -> dict[str, Any]:
         if loaded_rec is None:
             raise ValueError(f"未能注册插件 {ext.id}")
         mount_extension_routers(app, loaded_rec.ext)
+        _register_extension_runtime_hooks(loaded_rec.ext)
         if loaded_rec.ext.on_startup is not None and loaded_rec.ext.id not in _STARTED_IDS:
             try:
                 loaded_rec.ext.on_startup(app)
@@ -568,6 +629,7 @@ def unload_user_extension_dir(app: FastAPI, ext_id: str) -> dict[str, Any]:
             raise KeyError(f"插件不存在：{ext_id}")
         if rec.source != "user_dir":
             raise ValueError("仅支持移除手动加载的本地目录插件；内置或打包插件请使用停用开关")
+        _unregister_extension_runtime_hooks(rec.ext)
         if rec.ext.on_shutdown is not None and rec.ext.id in _STARTED_IDS:
             try:
                 rec.ext.on_shutdown(app)
@@ -589,6 +651,7 @@ def run_startup_hooks(app: FastAPI) -> None:
     with _REGISTRY_LOCK:
         mount_all_extensions(app, force_reload=True)
         for ext in loaded_extensions():
+            _register_extension_runtime_hooks(ext)
             if ext.on_startup is not None and ext.id not in _STARTED_IDS:
                 try:
                     ext.on_startup(app)
@@ -600,6 +663,7 @@ def run_startup_hooks(app: FastAPI) -> None:
 def run_shutdown_hooks(app: FastAPI) -> None:
     with _REGISTRY_LOCK:
         for ext in reversed(loaded_extensions()):
+            _unregister_extension_runtime_hooks(ext)
             if ext.on_shutdown is not None and ext.id in _STARTED_IDS:
                 try:
                     ext.on_shutdown(app)

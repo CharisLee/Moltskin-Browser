@@ -367,66 +367,82 @@
       <header class="page-head">
         <div class="page-title">
           <h1>扩展中心</h1>
-          <p>支持 Chrome 应用商店链接 / 扩展 ID 一键下载，或上传本地 .crx / .zip 扩展包，按窗口独立挂载并隔离存储</p>
+          <p id="extPageSubtitle">按需开关 AI 叠号台、跨境电商等内置工作台，或加载本地私有商业插件；停用后自动释放路由、界面与 MCP / AI 工具</p>
         </div>
-        <div class="head-actions">
+        <div class="head-actions" id="extPluginsHeadActions">
+          <button class="btn icon" id="appPluginRefreshBtn" title="刷新插件状态" aria-label="刷新插件状态"><svg class="i"><use href="#i-refresh"/></svg></button>
+          <button class="btn primary" type="button" id="appPluginLoadDirBtn"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><span>加载本地插件</span></button>
+        </div>
+        <div class="head-actions" id="extChromeHeadActions" hidden>
           <button class="btn icon" id="refreshExtensions" title="刷新"><svg class="i"><use href="#i-refresh"/></svg></button>
           <button class="btn primary" id="uploadExtBtn"><svg class="i"><use href="#i-plus"/></svg>上传本地包</button>
         </div>
       </header>
+      <div class="ext-center-tabs" id="extCenterTabs" role="tablist" aria-label="扩展与插件分类">
+        <button type="button" class="ext-center-tab active" id="extTabPlugins" data-ext-tab="plugins" role="tab" aria-selected="true" aria-controls="extPanePlugins">
+          <svg class="i" aria-hidden="true"><use href="#i-layers"/></svg>
+          <span>工作台插件（App）</span>
+          <span class="ext-tab-cnt" id="extTabPluginsCount" hidden>0</span>
+        </button>
+        <button type="button" class="ext-center-tab" id="extTabChrome" data-ext-tab="chrome" role="tab" aria-selected="false" aria-controls="extPaneChrome">
+          <svg class="i" aria-hidden="true"><use href="#i-puzzle"/></svg>
+          <span>浏览器扩展（Chrome）</span>
+          <span class="ext-tab-cnt" id="extTabChromeCount" hidden>0</span>
+        </button>
+      </div>
       <div class="scroll" style="padding-bottom:28px">
-        <div class="app-plugins-section" id="appPluginsSection">
-          <div class="app-plugins-head">
-            <div class="app-plugins-title">
-              <strong>应用插件</strong>
-              <span>可按需启用、停用或从本地目录动态加载功能工作台插件，停用后自动释放路由与界面资源</span>
+        <div class="ext-tab-pane" id="extPaneChrome" role="tabpanel" aria-labelledby="extTabChrome" hidden>
+          <section class="quota in-scroll" id="extQuota" aria-label="扩展仓库概览"></section>
+          <div class="ext-store-bar" id="extStoreBar">
+            <div class="ext-store-head">
+              <div class="ext-store-title">
+                <strong>从 Chrome 应用商店一键安装</strong>
+                <span>粘贴 Chrome Web Store 链接或 32 位扩展 ID，自动拉取官方 CRX 并离线解压到本地扩展库</span>
+              </div>
             </div>
-            <div class="app-plugins-actions">
-              <button class="btn small" type="button" id="appPluginLoadDirBtn"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><span>加载本地插件</span></button>
-              <button class="btn icon small" type="button" id="appPluginRefreshBtn" title="刷新插件状态" aria-label="刷新插件状态"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+            <div class="ext-store-row">
+              <input class="input mono" id="extStoreInput" dir="ltr" spellcheck="false" autocomplete="off"
+                     placeholder="粘贴 https://chromewebstore.google.com/detail/.../nkbihfbeogaeaoehlefnkodbefgpgknn 或 32 位扩展 ID">
+              <button class="btn primary" type="button" id="extStoreInstallBtn" style="flex:none">下载并安装</button>
+            </div>
+            <div class="ext-store-presets">
+              <span class="muted">常用扩展快捷填入：</span>
+              <button type="button" class="ext-store-chip" data-ext-store-id="nkbihfbeogaeaoehlefnkodbefgpgknn" title="MetaMask Web3 钱包">MetaMask</button>
+              <button type="button" class="ext-store-chip" data-ext-store-id="mcohilncbfahbmgdjkbpemcciiolgcge" title="OKX Wallet">OKX Wallet</button>
+              <button type="button" class="ext-store-chip" data-ext-store-id="hlkenndednhfkekhgcdicdfddnkalmdm" title="Cookie-Editor">Cookie-Editor</button>
+              <button type="button" class="ext-store-chip" data-ext-store-id="nngceckbapebfimnlniiiahkandclblb" title="Bitwarden 密码管理">Bitwarden</button>
+              <button type="button" class="ext-store-chip" data-ext-store-id="ddkjiahejlhfcafbddmgiahcphecmpfh" title="uBlock Origin Lite (MV3)">uBlock Lite</button>
             </div>
           </div>
-          <div class="app-plugins-grid" id="appPluginsGrid"></div>
-          <div class="app-plugins-reload-bar" id="appPluginsReloadBar" hidden></div>
+          <div class="ext-dropzone" id="extDropzone" role="button" tabindex="0" aria-label="拖拽或点击上传扩展包">
+            <div class="ext-drop-lead">
+              <span class="ext-drop-ico" aria-hidden="true"><svg class="i"><use href="#i-puzzle"/></svg></span>
+              <div class="ext-drop-copy">
+                <strong>拖拽 .crx 或 .zip 扩展包到此处，或点击选择本地文件</strong>
+                <span>自动校验 CRX3 签名与 Manifest 并解压至本地，各窗口扩展缓存与钱包数据彼此物理隔离</span>
+              </div>
+            </div>
+            <button class="btn" type="button" id="emptyExtAdd" style="flex:none">选择文件</button>
+          </div>
+          <div class="ext-grid" id="extGrid"></div>
+          <div id="extEmpty" style="display:none">
+            <div class="panel-empty-clean" style="padding:36px 20px;border:1px solid var(--border-soft);border-radius:12px;background:var(--panel)">
+              <span class="empty-badge"><svg class="i"><use href="#i-puzzle"/></svg></span>
+              <strong>还没有安装扩展</strong>
+              <span>上传 .crx 或 .zip 扩展包后，可按分组或单窗口独立挂载，数据物理隔离</span>
+            </div>
+          </div>
         </div>
-        <section class="quota in-scroll" id="extQuota" aria-label="扩展仓库概览"></section>
-        <div class="ext-store-bar" id="extStoreBar">
-          <div class="ext-store-head">
-            <div class="ext-store-title">
-              <strong>从 Chrome 应用商店一键安装</strong>
-              <span>粘贴 Chrome Web Store 链接或 32 位扩展 ID，自动拉取官方 CRX 并离线解压到本地扩展库</span>
+        <div class="ext-tab-pane" id="extPanePlugins" role="tabpanel" aria-labelledby="extTabPlugins">
+          <div class="app-plugins-section" id="appPluginsSection">
+            <div class="app-plugins-head">
+              <div class="app-plugins-title">
+                <strong>工作台插件（App）</strong>
+                <span>按需开关 AI 叠号台、跨境电商等内置工作台，或加载本地私有商业插件；停用后自动释放路由、界面与 MCP / AI 工具</span>
+              </div>
             </div>
-          </div>
-          <div class="ext-store-row">
-            <input class="input mono" id="extStoreInput" dir="ltr" spellcheck="false" autocomplete="off"
-                   placeholder="粘贴 https://chromewebstore.google.com/detail/.../nkbihfbeogaeaoehlefnkodbefgpgknn 或 32 位扩展 ID">
-            <button class="btn primary" type="button" id="extStoreInstallBtn" style="flex:none">下载并安装</button>
-          </div>
-          <div class="ext-store-presets">
-            <span class="muted">常用扩展快捷填入：</span>
-            <button type="button" class="ext-store-chip" data-ext-store-id="nkbihfbeogaeaoehlefnkodbefgpgknn" title="MetaMask Web3 钱包">MetaMask</button>
-            <button type="button" class="ext-store-chip" data-ext-store-id="mcohilncbfahbmgdjkbpemcciiolgcge" title="OKX Wallet">OKX Wallet</button>
-            <button type="button" class="ext-store-chip" data-ext-store-id="hlkenndednhfkekhgcdicdfddnkalmdm" title="Cookie-Editor">Cookie-Editor</button>
-            <button type="button" class="ext-store-chip" data-ext-store-id="nngceckbapebfimnlniiiahkandclblb" title="Bitwarden 密码管理">Bitwarden</button>
-            <button type="button" class="ext-store-chip" data-ext-store-id="ddkjiahejlhfcafbddmgiahcphecmpfh" title="uBlock Origin Lite (MV3)">uBlock Lite</button>
-          </div>
-        </div>
-        <div class="ext-dropzone" id="extDropzone" role="button" tabindex="0" aria-label="拖拽或点击上传扩展包">
-          <div class="ext-drop-lead">
-            <span class="ext-drop-ico" aria-hidden="true"><svg class="i"><use href="#i-puzzle"/></svg></span>
-            <div class="ext-drop-copy">
-              <strong>拖拽 .crx 或 .zip 扩展包到此处，或点击选择本地文件</strong>
-              <span>自动校验 CRX3 签名与 Manifest 并解压至本地，各窗口扩展缓存与钱包数据彼此物理隔离</span>
-            </div>
-          </div>
-          <button class="btn" type="button" id="emptyExtAdd" style="flex:none">选择文件</button>
-        </div>
-        <div class="ext-grid" id="extGrid"></div>
-        <div id="extEmpty" style="display:none">
-          <div class="panel-empty-clean" style="padding:36px 20px;border:1px solid var(--border-soft);border-radius:12px;background:var(--panel)">
-            <span class="empty-badge"><svg class="i"><use href="#i-puzzle"/></svg></span>
-            <strong>还没有安装扩展</strong>
-            <span>上传 .crx 或 .zip 扩展包后，可按分组或单窗口独立挂载，数据物理隔离</span>
+            <div class="app-plugins-reload-bar" id="appPluginsReloadBar" hidden></div>
+            <div class="app-plugins-grid" id="appPluginsGrid"></div>
           </div>
         </div>
       </div>

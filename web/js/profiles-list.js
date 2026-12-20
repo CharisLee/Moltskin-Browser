@@ -221,12 +221,12 @@ function rowHtml(p, index) {
     </td>
     ${c.sequence ? `<td class="dim seq-cell" title="上下拖动可调整序号"><span class="row-drag-handle" aria-hidden="true">⋮⋮</span><span>${profileSeq(p.id)}</span></td>` : ""}
     ${c.group ? `<td>
-      <div class="group-cell" data-action="quick-module" data-id="${p.id}" title="点击设置所属模块（支持多选）">
+      ${MODULES.length ? `<div class="group-cell" data-action="quick-module" data-id="${p.id}" title="点击设置所属模块（支持多选）">
         <div class="module-pills-wrap">${profileModulesOf(p).length
           ? profileModulesOf(p).map((k) => `<span class="group-cell-pill assigned">${icon("folder")}<span class="ellipsis">${esc(moduleLabel(k))}</span></span>`).join("")
           : `<span class="group-cell-pill"><span class="ellipsis">未选择</span></span>`}</div>
         <button type="button" class="group-edit-btn" data-action="quick-module" data-id="${p.id}" aria-label="修改所属模块" title="修改所属模块">${icon("edit")}</button>
-      </div>
+      </div>` : `<span class="muted">—</span>`}
     </td>` : ""}
     ${c.proxy ? `<td>
       <div class="ip-cell">
@@ -538,6 +538,7 @@ $("columnsBtn").onclick = (e) => {
   openPop(e.currentTarget, html, { align: "right" });
 };
 
+if ($("groupFilterBtn")) $("groupFilterBtn").hidden = MODULES.length === 0;
 $("groupFilterBtn").onclick = (e) => {
   const count = (key) => state.profiles.filter((p) => (key === "__none__" ? profileModulesOf(p).length === 0 : profileModulesOf(p).includes(key))).length;
   const items = [

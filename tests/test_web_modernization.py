@@ -33,12 +33,13 @@ def _extract_js_function(source: str, name: str) -> str:
 
 
 def test_ime_enter_handlers_guard_is_composing_and_key_code_229():
+    scraper_js = ROOT / "moltskin" / "plugins" / "scraper" / "web" / "js" / "ws-scraper.js"
     targets = [
         (WEB_DIR / "js" / "live-view.js", '$("liveUrlInput").addEventListener("keydown"'),
         (WEB_DIR / "js" / "settings.js", '$("extStoreInput").addEventListener("keydown"'),
-        (WEB_DIR / "js" / "ws-scraper.js", '$("scraperTargetUrl")?.addEventListener("keydown"'),
-        (WEB_DIR / "js" / "ws-scraper.js", '$("scraperTaskPrompt")?.addEventListener("keydown"'),
-        (WEB_DIR / "js" / "ws-scraper.js", '$("sjAddCustomFieldInput")?.addEventListener("keydown"'),
+        (scraper_js, '$("scraperTargetUrl")?.addEventListener("keydown"'),
+        (scraper_js, '$("scraperTaskPrompt")?.addEventListener("keydown"'),
+        (scraper_js, '$("sjAddCustomFieldInput")?.addEventListener("keydown"'),
         (WEB_DIR / "workbench.html", 'element("quickUrl").addEventListener("keydown"'),
         (WEB_DIR / "js" / "core.js", '$("promptInput").addEventListener("keydown"'),
         (WEB_DIR / "js" / "agent.js", '$("agentInput").addEventListener("keydown"'),
@@ -101,7 +102,7 @@ console.log(JSON.stringify({{ initialIds, initialSeqs, reorderedSeqs, refreshedS
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is required to execute JS regression checks")
-def test_dialog_light_dismiss_fallback_and_declarative_markup():
+def test_dialog_light_dismiss_fallback_and_declarative_markup(builtin_plugins):
     from moltskin.services.core.web_templates import render_index_html
 
     rendered = render_index_html(WEB_DIR)

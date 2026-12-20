@@ -5462,7 +5462,11 @@
     "仅本次会话有效": "Tylko na czas tej sesji",
     "未检测到 Cookie": "Nie wykryto plików cookie",
     "已过期": "Wygasła",
-    "即将": "Wkrótce"
+    "即将": "Wkrótce",
+    "浏览器扩展（Chrome）": "Rozszerzenia przeglądarki (Chrome)",
+    "工作台插件（App）": "Wtyczki obszarów roboczych (App)",
+    "扩展与插件分类": "Kategorie rozszerzeń i wtyczek",
+    "按需开关 AI 叠号台、跨境电商等内置工作台，或加载本地私有商业插件；停用后自动释放路由、界面与 MCP / AI 工具": "Włączaj lub wyłączaj wbudowane obszary robocze (konta AI, E-Commerce) albo ładuj lokalne wtyczki; wyłączenie automatycznie zwalnia trasy, interfejs i narzędzia MCP / AI."
   },
   "tpl": [
     [

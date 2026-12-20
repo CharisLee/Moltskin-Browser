@@ -1030,6 +1030,10 @@ function validatePrivacyChoices(prefix) {
 function renderModuleCheckboxes(containerId, selectedKeys = []) {
   const box = $(containerId);
   if (!box) return;
+  if (!MODULES.length) {
+    box.innerHTML = `<div class="hint" style="padding:4px 0">暂未启用工作台插件，可在「扩展中心 → 工作台插件」按需开启</div>`;
+    return;
+  }
   const set = new Set(Array.isArray(selectedKeys) ? selectedKeys : []);
   box.innerHTML = MODULES.map((m) => {
     const checked = set.has(m.key);
