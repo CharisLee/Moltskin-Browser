@@ -59,6 +59,7 @@ def test_team_sync_confirmations_target_the_displayed_owner_and_version(panel):
 
     panel.route("**/api/v1/sync/**", sync_endpoint)
     panel.goto("http://panel.test/#/settings")
+    panel.locator('[data-st-tab="team"]').click()
     panel.locator("[data-ts-unlock='test']").click()
     expect(panel.locator("#confirmMask")).to_be_visible()
     lock.update(holder="Carol", lock_token="second")
@@ -408,9 +409,9 @@ def test_nested_dialog_keyboard_and_mobile_navigation(panel):
     expect(name).to_be_visible()
     expect(name).to_be_focused()
     name.fill("Editor draft")
-    # 所属模块 is a required multi-select choice when creating a window (4 built-in Open-Core modules)
-    expect(page.locator('#fModule input[type="checkbox"]')).to_have_count(4)
-    expect(page.locator('#fModule input[type="checkbox"]:checked')).to_have_count(0)
+    # Built-in vertical workbenches are opt-in Open-Core plugins (0 module checkboxes until enabled)
+    expect(page.locator('#fModule input[type="checkbox"]')).to_have_count(0)
+    expect(page.locator("#fModule")).to_contain_text("工作台插件")
     expect(name).to_have_value("Editor draft")
     page.keyboard.press("Escape")
     expect(trigger).to_be_focused()
@@ -1477,7 +1478,7 @@ def test_dark_mode_proxy_box_and_ui_mode_sync(panel, data_dir):
     assert (data_dir / "panel_ui_mode").read_text(encoding="utf-8").strip() == "dark"
 
 
-def test_calendar_review_requires_explicit_versioned_decision_without_dispatch(panel):
+def test_calendar_review_requires_explicit_versioned_decision_without_dispatch(builtin_plugins, panel):
     from moltskin.services.core import db, social_ops
 
     panel.wait_for_function("!state.loading && !dashboardLoading")
@@ -1530,7 +1531,8 @@ def test_vault_csv_uses_browser_multipart_and_blocks_single_window_external_ids(
         conn.executemany("UPDATE profiles SET external_id=? WHERE id=?", zip(("A", "B"), ids))
     panel.evaluate("go('vault')")
     picker = panel.locator("#vaultProfileFilter")
-    expect(picker.locator("option")).to_have_count(3)
+    # 全部窗口 + 内置个人浏览器 + Vault A + Vault B
+    expect(picker.locator("option")).to_have_count(4)
 
     def upload(contents):
         with panel.expect_file_chooser() as chooser:
@@ -1584,7 +1586,7 @@ def test_table_cookie_retry_keeps_existing_profile_and_reuses_unnumbered_target(
         panel.click("#tiCommitBtn")
         expect(panel.locator("#tiRetryCookiesBtn")).to_have_text(re.compile(r".*\(2\)"))
     with db.session() as conn:
-        before = {r["name"]: r["id"] for r in conn.execute("SELECT id,name FROM profiles")}
+        before = {r["name"]: r["id"] for r in conn.execute("SELECT id,name FROM profiles WHERE id != 'pf_default_personal'")}
     assert set(before) == {"A", "B", "C"}
     with panel.expect_response("**/import/table/commit") as receipt:
         panel.click("#tiRetryCookiesBtn")
@@ -1593,7 +1595,7 @@ def test_table_cookie_retry_keeps_existing_profile_and_reuses_unnumbered_target(
     expect(panel.locator("#tiRetryCookiesBtn")).not_to_be_visible()
     expect(panel.locator("#tiResultGrid .ti-stat-card").first.locator(".ti-stat-val")).to_have_text("2")
     with db.session() as conn:
-        assert {r["name"]: r["id"] for r in conn.execute("SELECT id,name FROM profiles")} == before
+        assert {r["name"]: r["id"] for r in conn.execute("SELECT id,name FROM profiles WHERE id != 'pf_default_personal'")} == before
     assert not cookies.has_stored_cookies(config.profile_directory(before["A"]))
     for name in ("B", "C"):
         assert cookies.read_pending_session_cookies(config.profile_directory(before[name]), strict=True)[0]["name"] == name

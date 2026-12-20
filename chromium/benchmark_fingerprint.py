@@ -64,7 +64,8 @@ PROBE_HTML = r"""<!doctype html>
 <body>
   <canvas id="cGrad" width="260" height="80"></canvas>
   <canvas id="cSolid" width="40" height="40"></canvas>
-  <div id="rectTarget" style="font-family:sans-serif;font-size:15px;display:inline-block;padding:4px 8px;">Moltskin Rect Probe 159</div>
+  <span id="rectTarget" style="font-family:sans-serif;font-size:15px;padding:4px 8px;">Moltskin Rect Probe 159</span>
+  <span id="rectTarget2" style="font-family:serif;font-size:13.5px;padding:2px 6px;">Subpixel Noise Probe</span>
   <script>
     async function sha256Hex(buf) {
       const hash = await crypto.subtle.digest("SHA-256", buf);
@@ -97,9 +98,10 @@ PROBE_HTML = r"""<!doctype html>
       sctx.fillRect(0, 0, 40, 40);
       const px = Array.from(sctx.getImageData(20, 20, 1, 1).data);
 
-      // 3. ClientRects fractional coordinates
-      const rect = document.getElementById("rectTarget").getBoundingClientRect();
-      const rectSig = `${rect.width.toFixed(6)}x${rect.height.toFixed(6)}`;
+      // 3. ClientRects fractional coordinates (inline text elements eligible for patch 0003 noise)
+      const r1 = document.getElementById("rectTarget").getBoundingClientRect();
+      const r2 = document.getElementById("rectTarget2").getBoundingClientRect();
+      const rectSig = `${r1.width.toFixed(6)}x${r1.height.toFixed(6)}, ${r2.width.toFixed(6)}x${r2.height.toFixed(6)}`;
 
       // 4. WebAudio OfflineAudioContext (signal hash + silence preservation)
       async function renderAudio(gainVal) {

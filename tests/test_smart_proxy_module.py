@@ -185,7 +185,7 @@ def test_system_proxy_url_normalization(monkeypatch):
 
 
 @pytest.mark.skipif(os.getenv("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1", reason="needs installed Chromium")
-def test_quick_proxy_modal_parses_curl_and_updates_row_in_panel(data_dir, monkeypatch):
+def test_quick_proxy_modal_parses_curl_and_updates_row_in_panel(builtin_plugins, data_dir, monkeypatch):
     from playwright.sync_api import expect, sync_playwright
     from chromium.native import default_binary, probe
 
