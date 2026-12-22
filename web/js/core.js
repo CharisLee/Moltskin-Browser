@@ -85,11 +85,11 @@ function saveSortPref() {
 
 const COL_WIDTH_STORAGE_KEY = "moltskin.colWidths.v1";
 const COL_WIDTH_SPEC = {
-  name: { def: 268, min: 180, max: 720 },
+  name: { def: 256, min: 180, max: 720 },
   sequence: { def: 54, min: 46, max: 120 },
-  group: { def: 134, min: 88, max: 320 },
-  last_opened: { def: 126, min: 100, max: 240 },
-  proxy: { def: 222, min: 140, max: 420 },
+  group: { def: 128, min: 88, max: 320 },
+  last_opened: { def: 160, min: 110, max: 260 },
+  proxy: { def: 230, min: 140, max: 420 },
   remark: { def: 156, min: 80, max: 480 },
   created_at: { def: 118, min: 92, max: 220 },
   config: { def: 196, min: 120, max: 460 },

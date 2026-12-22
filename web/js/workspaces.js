@@ -462,8 +462,8 @@
     return `
       ${c.sequence ? '<th style="--column-width:56px">序号</th>' : ""}
       <th style="--column-width:355px">窗口名称</th>
-      ${c.last_opened ? '<th style="--column-width:132px">最近打开时间</th>' : ""}
-      ${c.proxy ? '<th style="--column-width:168px">代理 IP</th>' : ""}
+      ${c.last_opened ? '<th style="--column-width:160px">最近打开时间</th>' : ""}
+      ${c.proxy ? '<th style="--column-width:230px">代理 IP</th>' : ""}
       ${c.remark ? '<th style="--column-width:120px">备注</th>' : ""}
       ${c.created ? '<th style="--column-width:110px">创建时间</th>' : ""}
       ${c.config ? '<th style="--column-width:190px">配置</th>' : ""}

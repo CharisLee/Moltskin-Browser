@@ -1722,6 +1722,8 @@ def test_profile_table_sequence_and_column_resize(panel):
     seq_after = seq_th.bounding_box()
     assert abs(name_after["width"] - name_before["width"]) <= 1.5
     assert abs((seq_after["width"] - seq_before["width"]) - 40) <= 2.5
+    seq_th.locator(".col-resizer").dblclick()
+    assert abs(seq_th.bounding_box()["width"] - seq_before["width"]) <= 1.5
 
     proxy_th = panel.locator('th[data-col="proxy"]')
     before_w = proxy_th.bounding_box()["width"]
