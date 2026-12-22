@@ -181,6 +181,9 @@ def build(checkout: Path, *, jobs: int, prepared: bool) -> None:
             if patch.name != windows_support.PATCH_PATH.name
         )
         apply_series_committed(src, series)
+        v8_patches = sorted((MODULE / "patches" / "v8").glob("*.patch"))
+        if v8_patches and (src / "v8" / ".git").exists():
+            apply_series_committed(src / "v8", v8_patches)
         changed = windows_support.apply(src)
         for relative, count in changed.items():
             print(f"{relative}: {count} guard(s) widened", flush=True)
@@ -202,6 +205,9 @@ def build(checkout: Path, *, jobs: int, prepared: bool) -> None:
             if patch.name != windows_support.PATCH_PATH.name
         )
         apply_series_committed(src, series)
+        v8_patches = sorted((MODULE / "patches" / "v8").glob("*.patch"))
+        if v8_patches and (src / "v8" / ".git").exists():
+            apply_series_committed(src / "v8", v8_patches)
         print("Moltskin patches verified and up to date; skipping gclient sync.", flush=True)
 
     apply_windows_branding(src)

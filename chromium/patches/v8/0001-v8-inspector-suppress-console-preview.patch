@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Moltskin Rebase Bot <rebase-bot@moltskin.local>
+Date: Tue, 22 Dec 2026 18:35:00 +0800
+Subject: [PATCH] Suppress V8 Inspector eager console ObjectPreview under CDP stealth
+
+Adds V8InspectorClient::suppressConsolePreview() and honors it in
+V8RuntimeAgentImpl::messageAdded() so Runtime.enable sessions (e.g. standard
+Playwright connect_over_cdp) do not run wrapTable / buildObjectPreview side
+effects on console.table() or console.debug(Error) when --moltskin-hide-webdriver
+is active.
+
+Pinned to Chromium 159.0.8154.59 (v8 f2f87d7723b).
+---
+diff --git a/include/v8-inspector.h b/include/v8-inspector.h
+index c2a2833f46e..6e261a3376b 100644
+--- a/include/v8-inspector.h
++++ b/include/v8-inspector.h
+@@ -290,6 +290,7 @@ class V8_EXPORT V8InspectorClient {
+     return nullptr;
+   }
+   virtual bool isInspectableHeapObject(v8::Local<v8::Object>) { return true; }
++  virtual bool suppressConsolePreview() { return false; }
+ 
+   virtual v8::Local<v8::Context> ensureDefaultContextInGroup(
+       int contextGroupId) {
+diff --git a/src/inspector/v8-runtime-agent-impl.cc b/src/inspector/v8-runtime-agent-impl.cc
+index 7bc03f24bbb..19efe62fed5 100644
+--- a/src/inspector/v8-runtime-agent-impl.cc
++++ b/src/inspector/v8-runtime-agent-impl.cc
+@@ -1310,7 +1310,11 @@ void V8RuntimeAgentImpl::inspect(
+ }
+ 
+ void V8RuntimeAgentImpl::messageAdded(V8ConsoleMessage* message) {
+-  if (m_enabled) reportMessage(message, true);
++  if (m_enabled) {
++    const bool generatePreview =
++        !m_inspector->client()->suppressConsolePreview();
++    reportMessage(message, generatePreview);
++  }
+ }
+ 
+ bool V8RuntimeAgentImpl::reportMessage(V8ConsoleMessage* message,

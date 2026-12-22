@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Moltskin Rebase Bot <rebase-bot@moltskin.local>
-Date: Fri, 11 Dec 2026 17:50:00 +0800
+Date: Tue, 22 Dec 2026 18:35:00 +0800
 Subject: [PATCH] CDP Runtime.enable stealth & automation flag suppression
 
 Rebased to Chromium 159.0.8154.59 (feb46ee808abee961e9321277b70b55697d3f8ad).
@@ -233,7 +233,7 @@ index 7b0b561c8f..ab85b0aca1 100644
  
  void MainThreadDebugger::consoleClear(int context_group_id) {
 diff --git a/third_party/blink/renderer/core/inspector/thread_debugger_common_impl.cc b/third_party/blink/renderer/core/inspector/thread_debugger_common_impl.cc
-index c1f925c66e..be2db2d22a 100644
+index c1f925c66e..8a4e22c2ff 100644
 --- a/third_party/blink/renderer/core/inspector/thread_debugger_common_impl.cc
 +++ b/third_party/blink/renderer/core/inspector/thread_debugger_common_impl.cc
 @@ -7,8 +7,10 @@
@@ -477,8 +477,19 @@ index c1f925c66e..be2db2d22a 100644
    if (TrustedHTML* trusted_html = V8TrustedHTML::ToWrappable(isolate_, value)) {
      return ToV8InspectorStringBuffer(trusted_html->toString());
    } else if (TrustedScript* trusted_script =
+@@ -688,6 +890,10 @@ bool ThreadDebuggerCommonImpl::isInspectableHeapObject(
+   return !object->IsApiWrapper() || V8DOMWrapper::IsWrapper(isolate_, object);
+ }
+ 
++bool ThreadDebuggerCommonImpl::suppressConsolePreview() {
++  return MoltskinRuntimeStealthEnabled();
++}
++
+ static void ReturnDataCallback(
+     const v8::FunctionCallbackInfo<v8::Value>& info) {
+   info.GetReturnValue().Set(info.DataV2().As<v8::Value>());
 diff --git a/third_party/blink/renderer/core/inspector/thread_debugger_common_impl.h b/third_party/blink/renderer/core/inspector/thread_debugger_common_impl.h
-index 952f603822..a952b027e1 100644
+index 952f603822..43586ecff2 100644
 --- a/third_party/blink/renderer/core/inspector/thread_debugger_common_impl.h
 +++ b/third_party/blink/renderer/core/inspector/thread_debugger_common_impl.h
 @@ -11,6 +11,7 @@
@@ -519,7 +530,15 @@ index 952f603822..a952b027e1 100644
   protected:
    virtual int ContextGroupId(ExecutionContext*) = 0;
    virtual void ReportConsoleMessage(ExecutionContext*,
-@@ -123,6 +147,9 @@ class ThreadDebuggerCommonImpl : public ThreadDebugger {
+@@ -87,6 +111,7 @@ class ThreadDebuggerCommonImpl : public ThreadDebugger {
+       v8::Local<v8::Value>) override;
+   double currentTimeMS() override;
+   bool isInspectableHeapObject(v8::Local<v8::Object>) override;
++  bool suppressConsolePreview() override;
+   void consoleTime(v8::Isolate* isolate, v8::Local<v8::String> label) override;
+   void consoleTimeEnd(v8::Isolate* isolate,
+                       v8::Local<v8::String> label) override;
+@@ -123,6 +148,9 @@ class ThreadDebuggerCommonImpl : public ThreadDebugger {
    Vector<std::unique_ptr<TaskRunnerTimer<ThreadDebuggerCommonImpl>>> timers_;
    Vector<v8_inspector::V8InspectorClient::TimerCallback> timer_callbacks_;
    Vector<void*> timer_data_;

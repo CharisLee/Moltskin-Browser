@@ -343,6 +343,10 @@ def test_stealth_kernel_patch_invariants():
     for required in ('"ethernet"', '"wifi"', "network-cost"):
         assert required in p0007, f"0007 missing {required}"
 
+    p0008 = (patches_dir / "0008-navigator-screen-platform-and-mobile.patch").read_text(encoding="utf-8")
+    for token in ("layout_theme.cc", "MoltskinSystemColorOverride", "0xFF0066CC", "CSSValueID::kActivetext"):
+        assert token in p0008, f"0008 missing cross-OS CSS ActiveText token {token}"
+
     p0010 = (patches_dir / "0010-cdp-and-automation-stealth.patch").read_text(encoding="utf-8")
     for token in (
         "MoltskinSuppressPrepareStackTrace",
@@ -351,9 +355,16 @@ def test_stealth_kernel_patch_invariants():
         "MoltskinStackSuppressionScope",
         "MoltskinBeginConsoleApiStackSuppression",
         "MoltskinEndOneConsoleApiNotification",
+        "suppressConsolePreview",
         "devtools_session.cc",
     ):
         assert token in p0010, f"0010 missing {token}"
+
+    v8_patch = patches_dir / "v8" / "0001-v8-inspector-suppress-console-preview.patch"
+    assert v8_patch.is_file(), "Missing companion V8 console preview stealth patch"
+    v8_text = v8_patch.read_text(encoding="utf-8")
+    for token in ("suppressConsolePreview", "V8RuntimeAgentImpl::messageAdded", "generatePreview"):
+        assert token in v8_text, f"V8 patch missing {token}"
 
 
 def test_apple_silicon_presets_strictly_match_official_core_counts_and_hidpi_scales(api):

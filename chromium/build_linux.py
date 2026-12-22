@@ -98,6 +98,9 @@ def build(checkout, *, jobs, install_deps, prepared):
     if args.exists() and args.read_bytes() != settings:
         raise ValueError(f"Build settings differ at {args}. Review your local args.gn before rebuilding.")
     apply_series(src, sorted((MODULE / "patches").glob("*.patch")))
+    v8_patches = sorted((MODULE / "patches" / "v8").glob("*.patch"))
+    if v8_patches and (src / "v8" / ".git").exists():
+        apply_series(src / "v8", v8_patches)
     if not args.exists():
         args.write_bytes(settings)
     subprocess.run(["gn", "gen", str(OUTPUT)], cwd=src, check=True)
