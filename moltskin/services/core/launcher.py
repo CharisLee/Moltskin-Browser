@@ -715,9 +715,11 @@ def _launch_inputs(profile_id: str):
             raise LaunchError("PROFILE_NOT_FOUND", "环境不存在", 404)
         profile_dir = _chromium_directory(profile)
         planned_ext_ids = _enabled_extension_ids(conn, profile_id)
+        from . import default_browser as _default_browser
+
         seq_row = conn.execute(
-            "SELECT COUNT(*) AS seq FROM profiles WHERE created_at < ? OR (created_at = ? AND id <= ?)",
-            (profile["created_at"], profile["created_at"], profile_id),
+            "SELECT COUNT(*) AS seq FROM profiles WHERE id != ? AND (created_at < ? OR (created_at = ? AND id <= ?))",
+            (_default_browser.DEFAULT_BROWSER_ID, profile["created_at"], profile["created_at"], profile_id),
         ).fetchone()
         window_seq = int(seq_row["seq"]) if seq_row and seq_row["seq"] else 1
 

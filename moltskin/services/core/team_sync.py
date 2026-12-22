@@ -27,7 +27,7 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from moltskin._platforms import current as host_platform
 
-from . import backup, chromium_presets, config, cookies as cookie_store, db, sync_storage, vault as secret_vault
+from . import backup, chromium_presets, config, cookies as cookie_store, db, default_browser, sync_storage, vault as secret_vault
 from .secret_store import decrypt, encrypt
 
 BUNDLE_MAGIC = b"MSKIN1\x00\x00"
@@ -927,7 +927,7 @@ def _upsert_profile_from_manifest(
             )
         else:
             limit = int(db.get_setting("profile_limit", 200) or 0)
-            if limit > 0 and conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0] >= limit:
+            if limit > 0 and default_browser.count_user_profiles(conn) >= limit:
                 raise TeamSyncError("PROFILE_LIMIT", f"本地环境数量已达上限（{limit}），可在设置中调高", 409)
             final_name = db.available_profile_name(conn, desired_name)
             conn.execute(

@@ -19,6 +19,7 @@ from ..core import (
     chromium_presets,
     config,
     db,
+    default_browser,
     launcher,
     memory_governor,
     profile_defaults,
@@ -66,7 +67,8 @@ MAX_PROFILE_PAGE_SIZE = 500
 def list_profiles(request: Request, q: str = "", status: str = "", group_id: str = "",
                   tag: str = "", opened: str = "", field: str = "all",
                   op: str = "contains", sort: str = "last_opened", order: str = "desc",
-                  page: int = 1, page_size: int = 50, identity_only: bool = False, status_only: bool = False):
+                  page: int = 1, page_size: int = 50, identity_only: bool = False, status_only: bool = False,
+                  include_personal: bool = False):
     """环境列表：支持关键词 + 字段/运算符、分组、标签、打开状态、排序与分页。"""
     # A single oversized page forces a full-table serialization over a 4-table
     # join. Clamp to the largest size used by our own SDK instead of trusting
@@ -78,6 +80,9 @@ def list_profiles(request: Request, q: str = "", status: str = "", group_id: str
     if not status_only and (not identity_only or status or sort == "status"):
         launcher.reap_stale()
     where, params = [], []
+    if not include_personal:
+        where.append("p.id != ?")
+        params.append(default_browser.DEFAULT_BROWSER_ID)
 
     auth_ctx = getattr(request.state, "auth", None)
     if auth_ctx is not None and not auth_ctx.is_master and "admin" not in auth_ctx.scopes and auth_ctx.profile_ids:
@@ -351,7 +356,7 @@ def create_profile(payload: NewProfile):
             clean_badge_text = re.sub(r"[\r\n\t\x00]+", " ", str(effective.badge_text or "")).strip()[:24]
             clean_badge_color = _validate_badge_color(effective.badge_color)
             clean_external_id = _clean_external_id(effective.external_id)
-            if limit > 0 and conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0] >= limit:
+            if limit > 0 and default_browser.count_user_profiles(conn) >= limit:
                 raise HTTPException(409, detail={
                     "code": "PROFILE_LIMIT", "message": f"环境数量已达上限（{limit}），可在设置中调整",
                 })

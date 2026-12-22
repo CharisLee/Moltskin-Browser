@@ -64,6 +64,11 @@ def is_default_browser_profile(profile_id: str, conn: sqlite3.Connection | None 
     return get_default_browser_id(conn=conn) == str(profile_id)
 
 
+def count_user_profiles(conn: sqlite3.Connection) -> int:
+    """Count user-managed profiles for quota/limit checks, excluding the canonical Personal Browser."""
+    return int(conn.execute("SELECT COUNT(*) FROM profiles WHERE id != ?", (DEFAULT_BROWSER_ID,)).fetchone()[0])
+
+
 def _migrate_legacy_naming(conn: sqlite3.Connection) -> None:
     """Rename the canonical profile from legacy names (e.g. '我的主浏览器') to '个人浏览器'.
 
@@ -254,7 +259,12 @@ def launch_default_browser(
 
 
 def seed_default_browser_on_startup() -> bool:
-    """Create the canonical Default Main Browser on first boot (skipped in isolated pytest runs)."""
+    """Migrate an existing canonical Personal Browser on boot without eagerly creating one.
+
+    The canonical Personal Browser (``pf_default_personal``) is created lazily on first
+    CLI / MCP / ``/default-browser*`` request so multi-account users who never invoke
+    zero-arg automation never see an extra profile row.
+    """
     if os.getenv("MOLTSKIN_DISABLE_STARTER_GROUPS") == "1" or "PYTEST_CURRENT_TEST" in os.environ:
         return False
-    return ensure_default_browser(create_if_missing=True) is not None
+    return ensure_default_browser(create_if_missing=False) is not None

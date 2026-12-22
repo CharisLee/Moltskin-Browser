@@ -222,3 +222,74 @@ def test_legacy_ip_aligned_personal_browser_is_reset_to_system_locale_once(api):
     with db.session() as conn:
         row = conn.execute("SELECT locale_auto, browser_language FROM profiles WHERE id=?", (prof["id"],)).fetchone()
     assert (int(row["locale_auto"]), row["browser_language"]) == (1, "ja-JP")
+
+
+def test_personal_browser_is_hidden_from_lists_stats_tags_and_excluded_from_quota(api, monkeypatch):
+    from moltskin.browser_cli import _find_profile_by_ref
+    from moltskin.services.core import bitbrowser_compat, db
+
+    # 1. Startup hook does NOT eagerly create pf_default_personal when never requested
+    with monkeypatch.context() as mp:
+        mp.delenv("PYTEST_CURRENT_TEST", raising=False)
+        mp.delenv("MOLTSKIN_DISABLE_STARTER_GROUPS", raising=False)
+        assert default_browser.seed_default_browser_on_startup() is False
+    with db.session() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0] == 0
+
+    # 2. Lazy creation via /default-browser still works, while remaining hidden from standard listings/stats/tags/export
+    def_prof = api.get("/api/v1/default-browser").raise_for_status().json()["data"]["profile"]
+    assert def_prof["id"] == default_browser.DEFAULT_BROWSER_ID
+
+    listed = api.get("/api/v1/profiles").raise_for_status().json()["data"]
+    assert listed["total"] == 0 and listed["items"] == []
+
+    listed_with_personal = api.get("/api/v1/profiles", params={"include_personal": "true"}).raise_for_status().json()["data"]
+    assert listed_with_personal["total"] == 1
+    assert listed_with_personal["items"][0]["id"] == default_browser.DEFAULT_BROWSER_ID
+
+    st = api.get("/api/v1/stats").raise_for_status().json()["data"]
+    assert st["profiles_total"] == 0
+    assert st["tags_total"] == 0
+    assert api.get("/api/v1/tags").raise_for_status().json()["data"] == []
+
+    exported = api.get("/api/v1/export/profiles").raise_for_status().json()
+    assert exported["profiles"] == []
+
+    bb_list = bitbrowser_compat.op_browser_list({"page": 0, "pageSize": 20})
+    assert bb_list["success"] is True
+    assert bb_list["data"]["totalNum"] == 0
+
+    # 3. pf_default_personal does NOT consume profile_limit quota (create / trash+restore / BitBrowser compat)
+    api.put("/api/v1/settings", json={"profile_limit": 1}).raise_for_status()
+    u1 = api.post("/api/v1/profiles", json={"name": "Account-1"}).raise_for_status().json()["data"]
+    assert api.get("/api/v1/stats").raise_for_status().json()["data"]["profiles_total"] == 1
+    assert api.get("/api/v1/profiles").raise_for_status().json()["data"]["total"] == 1
+
+    # 2nd user profile hits profile_limit=1
+    u2 = api.post("/api/v1/profiles", json={"name": "Account-2"})
+    assert u2.status_code == 409
+    assert u2.json()["error"]["code"] == "PROFILE_LIMIT"
+
+    # BitBrowser compat create also enforces limit=1 without counting pf_default_personal
+    bb_over = bitbrowser_compat.op_browser_update({"name": "Bit-Over"})
+    assert bb_over["success"] is False
+
+    # Trash u1 -> restore u1 must succeed even though pf_default_personal row exists in DB
+    api.post(f"/api/v1/profiles/{u1['id']}/trash").raise_for_status()
+    api.post(f"/api/v1/trash/profiles/{u1['id']}/restore").raise_for_status()
+
+    # 4. Direct access & explicit CLI ref resolution for pf_default_personal keep working
+    direct = api.get(f"/api/v1/profiles/{default_browser.DEFAULT_BROWSER_ID}").raise_for_status().json()["data"]
+    assert direct["id"] == default_browser.DEFAULT_BROWSER_ID
+
+    class _CliStub:
+        def list_profiles(self, **kw):
+            return api.get("/api/v1/profiles", params={"identity_only": "true"}).raise_for_status().json()["data"]["items"]
+
+        def get_default_browser(self):
+            return api.get("/api/v1/default-browser").raise_for_status().json()["data"]
+
+    assert _find_profile_by_ref(_CliStub(), "pf_default_personal")["id"] == default_browser.DEFAULT_BROWSER_ID
+    assert _find_profile_by_ref(_CliStub(), "个人浏览器")["id"] == default_browser.DEFAULT_BROWSER_ID
+    assert _find_profile_by_ref(_CliStub(), "Account-1")["id"] == u1["id"]
+    assert _find_profile_by_ref(_CliStub(), "NonExistent-Window") is None

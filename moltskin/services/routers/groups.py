@@ -86,9 +86,12 @@ def set_group_members(group_id: str, payload: dict[str, Any]):
 @router.get("/api/v1/tags")
 def list_tags():
     """所有标签及使用次数，用于筛选项。"""
+    from ..core import default_browser
+
     with db.session() as conn:
         rows = conn.execute(
             "SELECT value AS tag, COUNT(*) AS count FROM profiles, json_each(profiles.tags) "
-            "GROUP BY value ORDER BY count DESC, value ASC"
+            "WHERE profiles.id != ? GROUP BY value ORDER BY count DESC, value ASC",
+            (default_browser.DEFAULT_BROWSER_ID,),
         ).fetchall()
     return {"data": [dict(row) for row in rows]}

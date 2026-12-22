@@ -1531,8 +1531,8 @@ def test_vault_csv_uses_browser_multipart_and_blocks_single_window_external_ids(
         conn.executemany("UPDATE profiles SET external_id=? WHERE id=?", zip(("A", "B"), ids))
     panel.evaluate("go('vault')")
     picker = panel.locator("#vaultProfileFilter")
-    # 全部窗口 + 内置个人浏览器 + Vault A + Vault B
-    expect(picker.locator("option")).to_have_count(4)
+    # 全部窗口 + Vault A + Vault B（内置个人浏览器不在前端列表中显示）
+    expect(picker.locator("option")).to_have_count(3)
 
     def upload(contents):
         with panel.expect_file_chooser() as chooser:
@@ -1586,7 +1586,7 @@ def test_table_cookie_retry_keeps_existing_profile_and_reuses_unnumbered_target(
         panel.click("#tiCommitBtn")
         expect(panel.locator("#tiRetryCookiesBtn")).to_have_text(re.compile(r".*\(2\)"))
     with db.session() as conn:
-        before = {r["name"]: r["id"] for r in conn.execute("SELECT id,name FROM profiles WHERE id != 'pf_default_personal'")}
+        before = {r["name"]: r["id"] for r in conn.execute("SELECT id,name FROM profiles")}
     assert set(before) == {"A", "B", "C"}
     with panel.expect_response("**/import/table/commit") as receipt:
         panel.click("#tiRetryCookiesBtn")
@@ -1595,7 +1595,7 @@ def test_table_cookie_retry_keeps_existing_profile_and_reuses_unnumbered_target(
     expect(panel.locator("#tiRetryCookiesBtn")).not_to_be_visible()
     expect(panel.locator("#tiResultGrid .ti-stat-card").first.locator(".ti-stat-val")).to_have_text("2")
     with db.session() as conn:
-        assert {r["name"]: r["id"] for r in conn.execute("SELECT id,name FROM profiles WHERE id != 'pf_default_personal'")} == before
+        assert {r["name"]: r["id"] for r in conn.execute("SELECT id,name FROM profiles")} == before
     assert not cookies.has_stored_cookies(config.profile_directory(before["A"]))
     for name in ("B", "C"):
         assert cookies.read_pending_session_cookies(config.profile_directory(before[name]), strict=True)[0]["name"] == name

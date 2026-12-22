@@ -58,7 +58,6 @@ async function handleProfileAction(e) {
 }
 $("rows").addEventListener("click", handleProfileAction);
 $("cards").addEventListener("click", handleProfileAction);
-$("personalStrip")?.addEventListener("click", handleProfileAction);
 
 /* 页面头部 / 空状态的动作 */
 document.addEventListener("click", (e) => {
@@ -74,19 +73,6 @@ function openRowMenu(anchor, id) {
   const p = state.profiles.find((x) => x.id === id);
   if (!p) return;
   const running = p.status === "running";
-  if (p.is_default_browser || p.id === "pf_default_personal") {
-    openPop(anchor, `
-      <button data-cmd="${running ? "stop" : "start"}" data-id="${id}" ${state.busy.has(id) ? "disabled" : ""}>${icon(running ? "stop" : "play")}${running ? "关闭窗口" : "打开窗口"}</button>
-      ${running
-        ? `<button data-cmd="live-view" data-id="${id}">${icon("expand")}内嵌实时操控（点击/输入/扫码）</button>`
-        : `<button data-cmd="start-live" data-id="${id}" ${state.busy.has(id) ? "disabled" : ""}>${icon("expand")}后台静默打开并内嵌操控</button>`}
-      <button data-cmd="detail" data-id="${id}">${icon("finger")}查看详情</button>
-      <div class="sep"></div>
-      <button data-cmd="edit" data-id="${id}">${icon("edit")}编辑设置</button>
-      <button data-cmd="quick-proxy" data-id="${id}" ${running ? "disabled" : ""}>${icon("globe")}修改代理</button>
-      <button data-cmd="export-mskin" data-id="${id}" ${running ? "disabled" : ""}>${icon("lock")}导出加密备份 (.mskin)</button>`, { align: "right" });
-    return;
-  }
   const hasCreds = Boolean(p.account_username || p.has_account_password || p.has_totp);
   const html = `
     <button data-cmd="${running ? "stop" : "start"}" data-id="${id}" ${state.busy.has(id) ? "disabled" : ""}>${icon(running ? "stop" : "play")}${running ? "关闭窗口" : "打开窗口"}</button>

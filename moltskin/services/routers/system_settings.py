@@ -25,7 +25,7 @@ from moltskin import __version__
 from moltskin._platforms import current as host_platform
 
 from ..core import agent as side_agent
-from ..core import chromium, chromium_presets, config, db, launcher, profile_defaults, profile_helpers, widevine
+from ..core import chromium, chromium_presets, config, db, default_browser, launcher, profile_defaults, profile_helpers, widevine
 from ..core.profile_helpers import (
     _check_chromium_proxy,
     _check_engine_options,
@@ -121,6 +121,9 @@ def _profile_export(ids: list[str] | None = None):
     if ids is not None:
         query += " WHERE p.id IN (SELECT value FROM json_each(?))"
         params = (json.dumps(ids),)
+    else:
+        query += " WHERE p.id != ?"
+        params = (default_browser.DEFAULT_BROWSER_ID,)
     with db.session() as conn:
         rows = conn.execute(query + " ORDER BY p.created_at, p.id", params).fetchall()
     if ids is not None:
@@ -421,13 +424,17 @@ def stats():
         total, running, crashed, opened = conn.execute(
             """SELECT COUNT(*), COUNT(CASE WHEN status='running' THEN 1 END),
                       COUNT(CASE WHEN status='crashed' THEN 1 END), COUNT(last_opened_at)
-               FROM profiles"""
+               FROM profiles WHERE id != ?""",
+            (default_browser.DEFAULT_BROWSER_ID,),
         ).fetchone()
         limits = db.get_settings({"max_concurrent": 10, "profile_limit": 200, "daily_open_limit": 20000}, conn=conn)
         today_opened = db.count_launches_since(conn, today_start)
         proxy_rows = conn.execute("SELECT status, COUNT(*) AS n FROM proxies GROUP BY status").fetchall()
         groups = conn.execute("SELECT COUNT(*) AS n FROM groups").fetchone()["n"]
-        tags = conn.execute("SELECT COUNT(DISTINCT value) AS n FROM profiles, json_each(profiles.tags)").fetchone()["n"]
+        tags = conn.execute(
+            "SELECT COUNT(DISTINCT value) AS n FROM profiles, json_each(profiles.tags) WHERE profiles.id != ?",
+            (default_browser.DEFAULT_BROWSER_ID,),
+        ).fetchone()["n"]
         trashed = conn.execute("SELECT COUNT(*) AS n FROM trashed_profiles").fetchone()["n"]
         pending_cleanups = conn.execute("SELECT COUNT(*) FROM pending_profile_cleanups").fetchone()[0]
     proxy_stats = {"ok": 0, "slow": 0, "failed": 0, "unchecked": 0}

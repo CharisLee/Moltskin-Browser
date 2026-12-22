@@ -189,6 +189,15 @@ def _find_profile_by_ref(client: MoltskinClient, needle: str) -> dict[str, Any] 
             if fallback is None and str(profile.get("name") or "").lower() == folded:
                 fallback = profile
         if len(profiles) < page_size:
+            if fallback is None and hasattr(client, "get_default_browser"):
+                if clean == "pf_default_personal" or folded in ("个人浏览器", "personal browser"):
+                    try:
+                        db_state = client.get_default_browser()
+                        db_prof = db_state.get("profile") if isinstance(db_state, dict) else None
+                        if isinstance(db_prof, dict) and db_prof.get("id"):
+                            return db_prof
+                    except Exception:  # noqa: BLE001
+                        pass
             return fallback
         if profiles[-1]["id"] == last_id:
             raise BrowserCLIError("PROFILE_LIST_CHANGED", "Unable to finish paging profiles.", transient=True)

@@ -238,7 +238,6 @@ async function loadSettings() {
     $("sMax").value = s.max_concurrent;
     $("sHeadless").value = String(s.headless);
     $("sManager").value = String(s.open_manager_on_launch);
-    if ($("sAutoOpenDefaultBrowser")) $("sAutoOpenDefaultBrowser").value = String(Boolean(s.auto_open_default_browser));
     syncBgResidentUi(s.background_resident !== false);
     syncQuitOnCloseUi(s.quit_on_last_window_close !== false);
     $("sProfileLimit").value = s.profile_limit ?? 200;
@@ -859,7 +858,6 @@ $("saveSettings").onclick = async () => {
       max_concurrent: Number($("sMax").value),
       headless: $("sHeadless").value === "true",
       open_manager_on_launch: $("sManager").value === "true",
-      auto_open_default_browser: $("sAutoOpenDefaultBrowser") ? $("sAutoOpenDefaultBrowser").value === "true" : false,
       profile_limit: Number($("sProfileLimit").value),
       daily_open_limit: Number($("sDailyLimit").value),
       proxy_check_url: $("sProxyUrl").value.trim(),
@@ -3400,7 +3398,7 @@ async function refresh({ silent = false, background = false } = {}) {
     }
     dashboardLastFull = Date.now();
     $("errorBanner").style.display = "none";
-    state.profiles = profiles.value.items;
+    state.profiles = profiles.value.items.filter(p => !(p && p.id === "pf_default_personal"));
     if (typeof syncAutomationActivePids === "function") {
       syncAutomationActivePids(
         state.profiles.filter(p => p.status === "running" && p.automation_active).map(p => p.id)

@@ -1830,7 +1830,9 @@ def ensure_default_social_profiles(conn: sqlite3.Connection, *, force: bool = Fa
     if seeded and not force:
         return 0
     if not force:
-        prof_cnt = conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0]
+        prof_cnt = conn.execute(
+            "SELECT COUNT(*) FROM profiles WHERE id != 'pf_default_personal'"
+        ).fetchone()[0]
         trash_cnt = conn.execute("SELECT COUNT(*) FROM trashed_profiles").fetchone()[0]
         if prof_cnt > 0 or trash_cnt > 0:
             conn.execute(

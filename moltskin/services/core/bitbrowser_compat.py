@@ -37,6 +37,7 @@ from . import (
     config,
     cookies as cookie_store,
     db,
+    default_browser,
     geoip,
     launcher,
     live_view,
@@ -106,7 +107,10 @@ def _profile_base_query() -> str:
 
 
 def _profile_seq_map(conn: sqlite3.Connection) -> dict[str, int]:
-    rows = conn.execute("SELECT id FROM profiles ORDER BY created_at ASC, id ASC").fetchall()
+    rows = conn.execute(
+        "SELECT id FROM profiles WHERE id != ? ORDER BY created_at ASC, id ASC",
+        (default_browser.DEFAULT_BROWSER_ID,),
+    ).fetchall()
     return {str(r["id"]): idx for idx, r in enumerate(rows, start=1)}
 
 
@@ -124,8 +128,8 @@ def _resolve_profile(conn: sqlite3.Connection, ref: Any) -> sqlite3.Row | None:
         seq_num = int(raw)
         if seq_num >= 1:
             seq_row = conn.execute(
-                _profile_base_query() + " ORDER BY p.created_at ASC, p.id ASC LIMIT 1 OFFSET ?",
-                (seq_num - 1,),
+                _profile_base_query() + " WHERE p.id != ? ORDER BY p.created_at ASC, p.id ASC LIMIT 1 OFFSET ?",
+                (default_browser.DEFAULT_BROWSER_ID, seq_num - 1),
             ).fetchone()
             if seq_row is not None:
                 return seq_row
@@ -329,7 +333,10 @@ def op_browser_list(
 
     with db.session() as conn:
         seq_map = _profile_seq_map(conn)
-        rows = conn.execute(_profile_base_query() + " ORDER BY p.created_at DESC, p.id DESC").fetchall()
+        rows = conn.execute(
+            _profile_base_query() + " WHERE p.id != ? ORDER BY p.created_at DESC, p.id DESC",
+            (default_browser.DEFAULT_BROWSER_ID,),
+        ).fetchall()
 
     filtered = []
     for r in rows:
@@ -534,7 +541,7 @@ def op_browser_update(
         raw_name = str(body.get("name") or "").strip()[:120] or f"BitAPI-{uuid.uuid4().hex[:6]}"
         with db.session() as conn:
             profile_limit = int(db.get_setting("profile_limit", 200) or 0)
-            cur_cnt = int(conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0])
+            cur_cnt = default_browser.count_user_profiles(conn)
             if profile_limit > 0 and cur_cnt >= profile_limit:
                 return _err(f"已达环境数量上限（{profile_limit}）")
 

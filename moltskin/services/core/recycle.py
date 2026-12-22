@@ -327,9 +327,11 @@ def restore(
             conn.execute("BEGIN IMMEDIATE")
             row = _record(conn, profile_id)
             with reserve_profile(profile_id):
+                from . import default_browser
+
                 if row["purge_started"]:
                     raise _error(409, "PURGE_STARTED", "永久删除已开始，请重试永久删除。")
-                if limit > 0 and conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0] >= limit:
+                if limit > 0 and default_browser.count_user_profiles(conn) >= limit:
                     raise _error(409, "PROFILE_LIMIT", f"环境数量已达上限（{limit}），可在设置中调整")
                 profile = _profile_data(row)
                 path = _profile_dir(profile_id, profile.get("user_data_dir"))

@@ -24,6 +24,7 @@ from . import (
     config,
     cookies as cookie_store,
     db,
+    default_browser,
     email_oauth,
     profile_defaults,
     proxy_parser,
@@ -1701,7 +1702,7 @@ def _analyze_rows(
             existing_proxies[key] = pr["id"]
 
         profile_limit = int(db.get_setting("profile_limit", 200) or 0)
-        current_count = int(conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0])
+        current_count = default_browser.count_user_profiles(conn)
 
     seen_names_in_batch: set[str] = set()
     seen_external_ids_in_batch: set[str] = set()
@@ -2258,7 +2259,7 @@ def commit_table(
                         )
                         continue
 
-                current_total = int(conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0])
+                current_total = default_browser.count_user_profiles(conn)
                 if profile_limit > 0 and current_total >= profile_limit:
                     failed.append(
                         {
