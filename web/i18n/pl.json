@@ -5498,7 +5498,20 @@
     "AI 工具": "Narzędzia AI",
     "插件": "Wtyczka",
     "AI 网页防封工作台": "Przestrzeń AI Web przeciw blokadom",
-    "AI 多账号与额度工作台": "Przestrzeń kont i limitów AI"
+    "AI 多账号与额度工作台": "Przestrzeń kont i limitów AI",
+    "上下拖动或点击数字修改序号": "Przeciągnij wiersz lub kliknij numer, aby zmienić kolejność",
+    "大于": "Większe niż",
+    "大于等于": "Większe lub równe",
+    "小于": "Mniejsze niż",
+    "小于等于": "Mniejsze lub równe",
+    "已恢复该列默认宽度": "Przywrócono domyślną szerokość kolumny",
+    "已恢复默认列宽": "Przywrócono domyślną szerokość kolumn",
+    "恢复默认列宽": "Przywróć szerokość kolumn",
+    "拖动调整列宽，双击恢复默认": "Przeciągnij, aby zmienić szerokość; kliknij dwukrotnie, aby zresetować",
+    "点击输入目标序号": "Kliknij, aby wpisać docelową pozycję",
+    "范围": "Zakres",
+    "调整窗口序号": "Zmień kolejność okna",
+    "输入序号，如 10-50、1,5…": "Nr: 10-50, 1,5…"
   },
   "tpl": [
     [

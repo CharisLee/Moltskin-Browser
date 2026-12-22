@@ -460,14 +460,14 @@
   function roleThead(actionWidth) {
     const c = state.columns;
     return `
+      ${c.sequence ? '<th style="--column-width:56px">序号</th>' : ""}
       <th style="--column-width:355px">窗口名称</th>
-      ${c.sequence ? '<th style="--column-width:42px">序号</th>' : ""}
+      ${c.last_opened ? '<th style="--column-width:132px">最近打开时间</th>' : ""}
       ${c.proxy ? '<th style="--column-width:168px">代理 IP</th>' : ""}
       ${c.remark ? '<th style="--column-width:120px">备注</th>' : ""}
       ${c.created ? '<th style="--column-width:110px">创建时间</th>' : ""}
       ${c.config ? '<th style="--column-width:190px">配置</th>' : ""}
       ${c.browser_version ? '<th style="--column-width:130px">上次启动版本</th>' : ""}
-      ${c.last_opened ? '<th style="--column-width:128px">最近打开时间</th>' : ""}
       <th class="col-actions" style="--column-width:${actionWidth}px">操作</th>`;
   }
 
@@ -476,7 +476,7 @@
     state.columns.group = false;
     let html;
     try {
-      html = rowHtml(p, 0).replace(/<td><input type="checkbox"[\s\S]*?<\/td>/, "");
+      html = rowHtml(p, 0).replace(/<td(?:\s+class="col-select")?><input type="checkbox"[\s\S]*?<\/td>/, "");
     } finally {
       state.columns.group = prevGroup;
     }

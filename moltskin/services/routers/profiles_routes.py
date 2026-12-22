@@ -49,6 +49,7 @@ from ..core.schemas import (
     ChromiumWindowSettings,
     NewProfile,
     PresetPreviewRequest,
+    ProfileMoveRequest,
     ProfileReorderRequest,
     ProfileUpdate,
     TrashBatchRequest,
@@ -143,7 +144,8 @@ def list_profiles(request: Request, q: str = "", status: str = "", group_id: str
     offset = max(page - 1, 0) * page_size
 
     sort_map = {
-        "seq": "p.created_at",
+        "seq": "COALESCE(p.sort_order, 0)",
+        "sequence": "COALESCE(p.sort_order, 0)",
         "name": "p.name",
         "group": "COALESCE(g.name,'')",
         "proxy": "COALESCE(px.exit_ip,'')",
@@ -156,6 +158,13 @@ def list_profiles(request: Request, q: str = "", status: str = "", group_id: str
     sort_sql = sort_map.get(sort, sort_map["last_opened"])
     if sort == "status":
         sort_sql = "(p.status = 'running')"
+    if sort in ("seq", "sequence"):
+        order_clause = (
+            "ORDER BY CASE WHEN COALESCE(p.sort_order, 0) > 0 THEN 0 ELSE 1 END ASC, "
+            f"COALESCE(p.sort_order, 0) {order_sql}, p.created_at {order_sql}, p.id {order_sql}"
+        )
+    else:
+        order_clause = f"ORDER BY {sort_sql} {order_sql}, p.name ASC, p.id ASC"
 
     filtered_profiles = (
         " FROM profiles p "
@@ -170,7 +179,7 @@ def list_profiles(request: Request, q: str = "", status: str = "", group_id: str
     with db.session() as conn:
         total = conn.execute("SELECT COUNT(*) AS n" + filtered_profiles, params).fetchone()["n"]
         rows = conn.execute(
-            listing + f" ORDER BY {sort_sql} {order_sql}, p.name ASC, p.id ASC LIMIT ? OFFSET ?",
+            listing + f" {order_clause} LIMIT ? OFFSET ?",
             (*params, page_size, offset),
         ).fetchall()
         if not (identity_only or status_only):
@@ -829,8 +838,9 @@ def reorder_profiles(payload: ProfileReorderRequest, request: Request):
         raise HTTPException(403, detail={"code": acl_code, "message": acl_msg, "required_scope": "profile-acl"})
     with db.session() as conn:
         rows = conn.execute(
-            "SELECT id FROM profiles "
-            "ORDER BY CASE WHEN sort_order > 0 THEN 0 ELSE 1 END, sort_order ASC, created_at ASC, id ASC"
+            "SELECT id FROM profiles WHERE id != ? "
+            "ORDER BY CASE WHEN sort_order > 0 THEN 0 ELSE 1 END, sort_order ASC, created_at ASC, id ASC",
+            (default_browser.DEFAULT_BROWSER_ID,),
         ).fetchall()
         current_order = [str(r["id"]) for r in rows]
         existing_set = set(current_order)
@@ -851,6 +861,32 @@ def reorder_profiles(payload: ProfileReorderRequest, request: Request):
             conn.execute("UPDATE profiles SET sort_order=? WHERE id=?", (idx, pid))
     db.log("profile.reorder", None, {"count": len(requested)})
     return {"data": {"order": new_order}}
+
+
+@router.post("/api/v1/profiles/{profile_id}/move")
+def move_profile_position(profile_id: str, payload: ProfileMoveRequest, request: Request):
+    """Move a single profile directly to a 1-based display sequence position (clamped to 1..N)."""
+    ok_acl, acl_code, acl_msg = security.check_profile_acl(getattr(request.state, "auth", None), [profile_id])
+    if not ok_acl:
+        raise HTTPException(403, detail={"code": acl_code, "message": acl_msg, "required_scope": "profile-acl"})
+    if profile_id == default_browser.DEFAULT_BROWSER_ID:
+        raise HTTPException(404, detail={"code": "PROFILE_NOT_FOUND", "message": "环境不存在"})
+    with db.session() as conn:
+        rows = conn.execute(
+            "SELECT id FROM profiles WHERE id != ? "
+            "ORDER BY CASE WHEN sort_order > 0 THEN 0 ELSE 1 END, sort_order ASC, created_at ASC, id ASC",
+            (default_browser.DEFAULT_BROWSER_ID,),
+        ).fetchall()
+        current_order = [str(r["id"]) for r in rows]
+        if profile_id not in current_order:
+            raise HTTPException(404, detail={"code": "PROFILE_NOT_FOUND", "message": "环境不存在"})
+        without = [pid for pid in current_order if pid != profile_id]
+        target_idx = max(0, min(len(without), int(payload.position) - 1))
+        without.insert(target_idx, profile_id)
+        for idx, pid in enumerate(without, start=1):
+            conn.execute("UPDATE profiles SET sort_order=? WHERE id=?", (idx, pid))
+    db.log("profile.reorder", profile_id, {"position": target_idx + 1, "total": len(without)})
+    return {"data": {"id": profile_id, "position": target_idx + 1, "total": len(without)}}
 
 
 @router.post("/api/v1/profiles/batch")

@@ -1656,3 +1656,87 @@ def test_damaged_cookie_queue_and_stale_clear_confirmation(panel):
     expect(panel.locator("#confirmMask")).not_to_be_visible()
     assert deletes == []
     assert pending.read_bytes() == b"damaged-pending" and quarantine.read_bytes() == b"damaged-quarantine"
+
+
+def test_profile_table_sequence_and_column_resize(panel):
+    panel.wait_for_function("() => !state.loading && !dashboardLoading")
+    panel.evaluate("""async () => {
+      for (const name of ["Seq-One", "Seq-Two", "Seq-Three", "Seq-Four"]) {
+        await api("/profiles", { method: "POST", body: JSON.stringify({ name }) });
+      }
+      await refresh();
+    }""")
+    expect(panel.locator("#rows tr")).to_have_count(4)
+
+    # 1. Sequence header sort toggles asc -> desc and persists across reload
+    seq_th = panel.locator('th[data-sort="sequence"]')
+    expect(seq_th).to_have_attribute("aria-sort", "ascending")
+    seq_th.locator("button.column-sort").click()
+    expect(seq_th).to_have_attribute("aria-sort", "descending")
+    assert panel.locator("#rows tr .cell-name .txt").all_text_contents() == [
+        "Seq-Four", "Seq-Three", "Seq-Two", "Seq-One",
+    ]
+    panel.reload()
+    panel.wait_for_function("() => !state.loading && !dashboardLoading")
+    expect(panel.locator('th[data-sort="sequence"]')).to_have_attribute("aria-sort", "descending")
+    panel.locator('th[data-sort="sequence"] button.column-sort').click()
+    expect(panel.locator('th[data-sort="sequence"]')).to_have_attribute("aria-sort", "ascending")
+
+    # 2. Inline sequence editing: move row #4 ("Seq-Four") directly to #1
+    row4 = panel.locator("#rows tr").nth(3)
+    expect(row4.locator(".cell-name .txt")).to_have_text("Seq-Four")
+    with panel.expect_response(re.compile(r"/api/v1/profiles/[^/]+/move$")):
+        row4.locator(".seq-num-btn").click()
+        inline_input = panel.locator("#rows input.seq-inline-input")
+        expect(inline_input).to_be_visible()
+        inline_input.fill("1")
+        inline_input.press("Enter")
+    assert panel.locator("#rows tr .cell-name .txt").all_text_contents() == [
+        "Seq-Four", "Seq-One", "Seq-Two", "Seq-Three",
+    ]
+
+    # 3. Sequence filtering: range, multi-list, and > / <= comparisons
+    panel.select_option("#searchField", "sequence")
+    expect(panel.locator("#searchOp")).to_have_value("range")
+    panel.fill("#searchInput", "2-3")
+    expect(panel.locator("#rows tr .cell-name .txt")).to_have_text(["Seq-One", "Seq-Two"])
+    panel.fill("#searchInput", "1,4")
+    expect(panel.locator("#rows tr .cell-name .txt")).to_have_text(["Seq-Four", "Seq-Three"])
+    panel.select_option("#searchOp", "gt")
+    panel.fill("#searchInput", "2")
+    expect(panel.locator("#rows tr .cell-name .txt")).to_have_text(["Seq-Two", "Seq-Three"])
+    panel.locator('#filterChips [data-clear="q"]').click()
+    expect(panel.locator("#rows tr")).to_have_count(4)
+
+    # 4. Draggable column width resize: 1:1 tracking (left columns stay frozen) + persistence + double-click reset
+    name_th = panel.locator('th[data-col="name"]')
+    seq_th = panel.locator('th[data-col="sequence"]')
+    name_before = name_th.bounding_box()
+    seq_before = seq_th.bounding_box()
+    seq_resizer = seq_th.locator(".col-resizer").bounding_box()
+    panel.mouse.move(seq_resizer["x"] + seq_resizer["width"] / 2, seq_resizer["y"] + seq_resizer["height"] / 2)
+    panel.mouse.down()
+    panel.mouse.move(seq_resizer["x"] + seq_resizer["width"] / 2 + 40, seq_resizer["y"] + seq_resizer["height"] / 2, steps=5)
+    panel.mouse.up()
+    name_after = name_th.bounding_box()
+    seq_after = seq_th.bounding_box()
+    assert abs(name_after["width"] - name_before["width"]) <= 1.5
+    assert abs((seq_after["width"] - seq_before["width"]) - 40) <= 2.5
+
+    proxy_th = panel.locator('th[data-col="proxy"]')
+    before_w = proxy_th.bounding_box()["width"]
+    resizer_box = proxy_th.locator(".col-resizer").bounding_box()
+    start_x = resizer_box["x"] + resizer_box["width"] / 2
+    start_y = resizer_box["y"] + resizer_box["height"] / 2
+    panel.mouse.move(start_x, start_y)
+    panel.mouse.down()
+    panel.mouse.move(start_x + 70, start_y, steps=5)
+    panel.mouse.up()
+    after_w = proxy_th.bounding_box()["width"]
+    assert abs((after_w - before_w) - 70) <= 2.5
+    saved_widths = panel.evaluate("() => JSON.parse(localStorage.getItem('moltskin.colWidths.v1') || '{}')")
+    assert abs((saved_widths.get("proxy", 0) - before_w) - 70) <= 2.5
+    proxy_th.locator(".col-resizer").dblclick()
+    reset_widths = panel.evaluate("() => JSON.parse(localStorage.getItem('moltskin.colWidths.v1') || '{}')")
+    assert "proxy" not in reset_widths
+

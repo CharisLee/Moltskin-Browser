@@ -5498,7 +5498,20 @@
     "AI 工具": "Công cụ AI",
     "插件": "Plugin",
     "AI 网页防封工作台": "Không gian AI Web chống khóa",
-    "AI 多账号与额度工作台": "Không gian đa tài khoản & hạn mức AI"
+    "AI 多账号与额度工作台": "Không gian đa tài khoản & hạn mức AI",
+    "上下拖动或点击数字修改序号": "Kéo dòng hoặc nhấp số để đổi thứ tự",
+    "大于": "Lớn hơn",
+    "大于等于": "Lớn hơn hoặc bằng",
+    "小于": "Nhỏ hơn",
+    "小于等于": "Nhỏ hơn hoặc bằng",
+    "已恢复该列默认宽度": "Đã khôi phục độ rộng mặc định cho cột",
+    "已恢复默认列宽": "Đã khôi phục độ rộng cột mặc định",
+    "恢复默认列宽": "Đặt lại độ rộng cột",
+    "拖动调整列宽，双击恢复默认": "Kéo để đổi độ rộng cột, nhấp đúp để đặt lại",
+    "点击输入目标序号": "Nhấp để nhập vị trí đích",
+    "范围": "Khoảng",
+    "调整窗口序号": "Đổi thứ tự cửa sổ",
+    "输入序号，如 10-50、1,5…": "STT: 10-50, 1,5…"
   },
   "tpl": [
     [

@@ -5498,7 +5498,20 @@
     "AI 工具": "KI-Tools",
     "插件": "Plugin",
     "AI 网页防封工作台": "AI-Web-Anti-Sperre-Workspace",
-    "AI 多账号与额度工作台": "KI-Konten- & Kontingent-Workspace"
+    "AI 多账号与额度工作台": "KI-Konten- & Kontingent-Workspace",
+    "上下拖动或点击数字修改序号": "Zeile ziehen oder Nummer anklicken zum Neuordnen",
+    "大于": "Größer als",
+    "大于等于": "Größer oder gleich",
+    "小于": "Kleiner als",
+    "小于等于": "Kleiner oder gleich",
+    "已恢复该列默认宽度": "Spaltenbreite zurückgesetzt",
+    "已恢复默认列宽": "Spaltenbreiten zurückgesetzt",
+    "恢复默认列宽": "Spaltenbreiten zurücksetzen",
+    "拖动调整列宽，双击恢复默认": "Ziehen zum Ändern, Doppelklick zum Zurücksetzen",
+    "点击输入目标序号": "Klicken, um Zielposition einzugeben",
+    "范围": "Bereich",
+    "调整窗口序号": "Fensterreihenfolge ändern",
+    "输入序号，如 10-50、1,5…": "Nr.: 10-50, 1,5…"
   },
   "tpl": [
     [

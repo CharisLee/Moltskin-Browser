@@ -5498,7 +5498,20 @@
     "AI 工具": "Herramientas IA",
     "插件": "Plugin",
     "AI 网页防封工作台": "Espacio AI Web antibloqueo",
-    "AI 多账号与额度工作台": "Espacio de cuentas y cuotas IA"
+    "AI 多账号与额度工作台": "Espacio de cuentas y cuotas IA",
+    "上下拖动或点击数字修改序号": "Arrastra la fila o haz clic en el número para cambiar el orden",
+    "大于": "Mayor que",
+    "大于等于": "Mayor o igual",
+    "小于": "Menor que",
+    "小于等于": "Menor o igual",
+    "已恢复该列默认宽度": "Ancho de columna restablecido",
+    "已恢复默认列宽": "Ancho de columnas restablecido",
+    "恢复默认列宽": "Restablecer ancho de columnas",
+    "拖动调整列宽，双击恢复默认": "Arrastra para redimensionar, doble clic para restablecer",
+    "点击输入目标序号": "Haz clic para ingresar la posición destino",
+    "范围": "Rango",
+    "调整窗口序号": "Reordenar ventana",
+    "输入序号，如 10-50、1,5…": "N.º: 10-50, 1,5…"
   },
   "tpl": [
     [

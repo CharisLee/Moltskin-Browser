@@ -1,27 +1,175 @@
-/* Profiles list: brand marks, table/card rendering, filtering, sorting, selection & drag reorder. */
+/* Profiles list: brand marks, table/card rendering, filtering, sorting, column resizing, selection & drag reorder. */
 /* ---------------- 表格列 ---------------- */
-function theadHtml() {
+const TEXT_SEARCH_OPS = [
+  ["contains", "包含"],
+  ["not_contains", "不包含"],
+  ["equals", "等于"],
+];
+const SEQ_SEARCH_OPS = [
+  ["range", "范围"],
+  ["equals", "等于"],
+  ["gt", "大于"],
+  ["lt", "小于"],
+  ["gte", "大于等于"],
+  ["lte", "小于等于"],
+];
+const DEFAULT_SEARCH_PLACEHOLDER = "搜索名称、备注或 IP…";
+const SEQ_SEARCH_PLACEHOLDER = "输入序号，如 10-50、1,5…";
+
+function syncSearchControlsForField() {
+  const opEl = $("searchOp");
+  const inputEl = $("searchInput");
+  const isSeq = state.field === "sequence";
+  const ops = isSeq ? SEQ_SEARCH_OPS : TEXT_SEARCH_OPS;
+  if (opEl) {
+    opEl.innerHTML = ops.map(([val, lbl]) => `<option value="${val}">${lbl}</option>`).join("");
+    if (!ops.some(([val]) => val === state.op)) {
+      state.op = isSeq ? "range" : "contains";
+    }
+    opEl.value = state.op;
+  }
+  if (inputEl) {
+    inputEl.placeholder = isSeq ? SEQ_SEARCH_PLACEHOLDER : DEFAULT_SEARCH_PLACEHOLDER;
+  }
+}
+
+function matchesSequenceQuery(rawSeq, op, rawQuery) {
+  const seq = Number(rawSeq);
+  if (!Number.isFinite(seq) || seq <= 0) return false;
+  const normalized = String(rawQuery || "")
+    .replace(/[，、；]/g, ",")
+    .replace(/[～—–－]/g, "-")
+    .replace(/＞/g, ">")
+    .replace(/＜/g, "<")
+    .replace(/＝/g, "=")
+    .trim();
+  if (!normalized) return true;
+
+  if (op === "gt" || op === "lt" || op === "gte" || op === "lte") {
+    const cleaned = normalized.replace(/^[><=\s]+/, "");
+    const num = Number.parseInt(cleaned, 10);
+    if (!Number.isFinite(num) || !/^\d+$/.test(cleaned)) return false;
+    if (op === "gt") return seq > num;
+    if (op === "lt") return seq < num;
+    if (op === "gte") return seq >= num;
+    return seq <= num;
+  }
+
+  if (op === "equals") {
+    const parts = normalized.split(/[,\s]+/).filter(Boolean);
+    let hasValid = false;
+    for (const part of parts) {
+      if (/^\d+$/.test(part)) {
+        hasValid = true;
+        if (seq === Number.parseInt(part, 10)) return true;
+      }
+    }
+    return hasValid ? false : false;
+  }
+
+  // range (default): supports 10-50, 10-, -50, 1,5,10-20, >100, >=10, <50, <=50
+  const tokens = normalized.split(/[,\s]+/).filter(Boolean);
+  for (const tok of tokens) {
+    let m;
+    if ((m = tok.match(/^(\d+)-(\d+)$/))) {
+      const a = Number.parseInt(m[1], 10);
+      const b = Number.parseInt(m[2], 10);
+      if (seq >= Math.min(a, b) && seq <= Math.max(a, b)) return true;
+    } else if ((m = tok.match(/^(\d+)-$/))) {
+      if (seq >= Number.parseInt(m[1], 10)) return true;
+    } else if ((m = tok.match(/^-(\d+)$/))) {
+      if (seq <= Number.parseInt(m[1], 10)) return true;
+    } else if ((m = tok.match(/^>=(\d+)$/))) {
+      if (seq >= Number.parseInt(m[1], 10)) return true;
+    } else if ((m = tok.match(/^<=(\d+)$/))) {
+      if (seq <= Number.parseInt(m[1], 10)) return true;
+    } else if ((m = tok.match(/^>(\d+)$/))) {
+      if (seq > Number.parseInt(m[1], 10)) return true;
+    } else if ((m = tok.match(/^<(\d+)$/))) {
+      if (seq < Number.parseInt(m[1], 10)) return true;
+    } else if ((m = tok.match(/^=?(\d+)$/))) {
+      if (seq === Number.parseInt(m[1], 10)) return true;
+    }
+  }
+  return false;
+}
+
+function visibleProfileColKeys() {
   const c = state.columns;
-  const sortBtn = (key, label, width = 210) => {
+  const keys = [];
+  if (c.sequence) keys.push("sequence");
+  keys.push("name");
+  if (c.group) keys.push("group");
+  if (c.last_opened) keys.push("last_opened");
+  if (c.proxy) keys.push("proxy");
+  if (c.remark) keys.push("remark");
+  if (c.created) keys.push("created_at");
+  if (c.config) keys.push("config");
+  if (c.browser_version) keys.push("browser_version");
+  return keys;
+}
+
+let _lastActionsColW = 114;
+function effectiveActionsWidth(pageItems) {
+  if (Array.isArray(pageItems)) {
+    const hasRunning = pageItems.some((p) => p.status === "running" && !state.busy.has(p.id));
+    _lastActionsColW = hasRunning ? 188 : 114;
+  }
+  return _lastActionsColW;
+}
+
+function syncProfileTableScrollShadow() {
+  const scroller = $("profileTable")?.closest(".list-scroll");
+  if (!scroller) return;
+  const hasRightOverflow = scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft > 2;
+  scroller.classList.toggle("has-right-shadow", hasRightOverflow);
+}
+
+function syncProfileTableWidth(pageItems) {
+  const table = $("profileTable");
+  if (!table) return;
+  const actionsW = effectiveActionsWidth(pageItems);
+  const total = 32 + actionsW + visibleProfileColKeys().reduce((sum, k) => sum + colWidthPx(k), 0);
+  table.style.setProperty("--table-total-w", `${total}px`);
+  table.style.setProperty("--actions-col-min", `${actionsW}px`);
+  syncProfileTableScrollShadow();
+}
+
+function theadHtml(pageItems = []) {
+  const c = state.columns;
+  const actionsW = effectiveActionsWidth(pageItems);
+  const resizer = (colKey) =>
+    `<span class="col-resizer" data-resize-col="${colKey}" title="拖动调整列宽，双击恢复默认" aria-hidden="true"></span>`;
+  const thStyle = (colKey) => {
+    const w = colWidthPx(colKey);
+    return `style="width:${w}px;--column-width:${w}px"`;
+  };
+  const sortBtn = (key, label, colKey = key, extraCls = "") => {
     const active = state.sort === key;
     const order = state.order === "desc" ? "descending" : "ascending";
-    return `<th class="sortable ${active ? "sorted" : ""}" data-sort="${key}" aria-sort="${active ? order : "none"}" style="--column-width:${width}px">
-      <button type="button" class="column-sort">${label}
-        ${active ? `<span class="sort" aria-hidden="true"><i class="${state.order === "desc" ? "down" : ""}"></i></span>` : ""}
-      </button></th>`;
+    const dirCls = active ? (state.order === "desc" ? " is-desc" : " is-asc") : "";
+    return `<th class="sortable resizable ${active ? "sorted" : ""}${dirCls}${extraCls ? " " + extraCls : ""}" data-sort="${key}" data-col="${colKey}" aria-sort="${active ? order : "none"}" ${thStyle(colKey)}>
+      <button type="button" class="column-sort"><span class="th-label">${label}</span>
+        <span class="sort" aria-hidden="true"><i class="up"></i><i class="down"></i></span>
+      </button>${resizer(colKey)}</th>`;
+  };
+  const plainTh = (colKey, label, opts = {}) => {
+    const cls = ["resizable", opts.cls || ""].filter(Boolean).join(" ");
+    const titleAttr = opts.title ? ` title="${esc(opts.title)}"` : "";
+    return `<th class="${cls}" data-col="${colKey}" ${thStyle(colKey)}${titleAttr}><span class="th-label">${label}</span>${resizer(colKey)}</th>`;
   };
   return `
-    <th style="--column-width:36px"><input type="checkbox" id="selectAll" aria-label="全选"></th>
-    ${sortBtn("name", "窗口名称", 355)}
-    ${c.sequence ? '<th style="--column-width:42px">序号</th>' : ""}
-    ${c.group ? `<th style="--column-width:98px">所属模块</th>` : ""}
-    ${c.proxy ? `<th style="--column-width:168px">代理 IP</th>` : ""}
-    ${c.remark ? `<th style="--column-width:120px">备注</th>` : ""}
-    ${c.created ? sortBtn("created_at", "创建时间", 110) : ""}
-    ${c.config ? '<th style="--column-width:190px">配置</th>' : ""}
-    ${c.browser_version ? '<th style="--column-width:130px" title="上次成功启动的浏览器内核版本">上次启动版本</th>' : ""}
-    ${c.last_opened ? sortBtn("last_opened", "最近打开时间", 128) : ""}
-    <th class="col-actions" style="--column-width:176px">操作</th>`;
+    <th class="col-select" style="width:32px;--column-width:32px"><input type="checkbox" id="selectAll" aria-label="全选"></th>
+    ${c.sequence ? sortBtn("sequence", "序号", "sequence", "col-seq") : ""}
+    ${sortBtn("name", "窗口名称", "name")}
+    ${c.group ? plainTh("group", "所属模块") : ""}
+    ${c.last_opened ? sortBtn("last_opened", "最近打开时间", "last_opened") : ""}
+    ${c.proxy ? plainTh("proxy", "代理 IP") : ""}
+    ${c.remark ? plainTh("remark", "备注") : ""}
+    ${c.created ? sortBtn("created_at", "创建时间", "created_at") : ""}
+    ${c.config ? plainTh("config", "配置") : ""}
+    ${c.browser_version ? plainTh("browser_version", "上次启动版本", { title: "上次成功启动的浏览器内核版本" }) : ""}
+    <th class="col-actions" data-col="actions" style="width:auto;min-width:${actionsW}px;--column-width:${actionsW}px">操作</th>`;
 }
 
 /* ---------------- 列表逻辑 ---------------- */
@@ -44,22 +192,26 @@ function filtered() {
   if (state.tag) list = list.filter((p) => (p.tags || []).includes(state.tag));
 
   if (q) {
-    const match = (p) => {
-      const values = {
-        name: p.name,
-        remark: p.remark,
-        proxy: p.proxy?.exit_ip || "",
-        group: moduleLabelsText(p),
+    if (state.field === "sequence") {
+      list = list.filter((p) => matchesSequenceQuery(profileSeq(p.id), state.op, state.q));
+    } else {
+      const match = (p) => {
+        const values = {
+          name: p.name,
+          remark: p.remark,
+          proxy: p.proxy?.exit_ip || "",
+          group: moduleLabelsText(p),
+        };
+        const pool = state.field === "all" ? Object.values(values) : [values[state.field] || ""];
+        const matches = (v) => {
+          const text = String(v).toLowerCase();
+          if (state.op === "equals") return text === q;
+          return text.includes(q);
+        };
+        return state.op === "not_contains" ? !pool.some(matches) : pool.some(matches);
       };
-      const pool = state.field === "all" ? Object.values(values) : [values[state.field] || ""];
-      const matches = (v) => {
-        const text = String(v).toLowerCase();
-        if (state.op === "equals") return text === q;
-        return text.includes(q);
-      };
-      return state.op === "not_contains" ? !pool.some(matches) : pool.some(matches);
-    };
-    list = list.filter(match);
+      list = list.filter(match);
+    }
   }
 
   const dir = state.order === "asc" ? 1 : -1;
@@ -217,7 +369,8 @@ function rowHtml(p, index) {
     p.chromium_device_memory && p.chromium_device_memory + " GiB",
     p.hardware_reporting === "limited" && "硬件读数受限", p.chromium_mute_audio && "静音", p.chromium_renderer_limit && p.chromium_renderer_limit + " 个渲染进程"].filter(Boolean).join(" · ");
   return `<tr class="${state.selected.has(p.id) ? "selected" : ""}" data-profile-id="${p.id}" draggable="true">
-    <td><input type="checkbox" data-select="${p.id}" ${state.selected.has(p.id) ? "checked" : ""} aria-label="选择 ${esc(p.name)}"></td>
+    <td class="col-select"><input type="checkbox" data-select="${p.id}" ${state.selected.has(p.id) ? "checked" : ""} aria-label="选择 ${esc(p.name)}"></td>
+    ${c.sequence ? `<td class="dim seq-cell" title="点击数字修改序号，或拖动行调整顺序"><button type="button" class="seq-num-btn" data-action="edit-seq" data-id="${p.id}" title="点击输入目标序号">${profileSeq(p.id)}</button></td>` : ""}
     <td class="profile-identity">
       <div class="cell-name">
         <div class="cell-name-top">
@@ -228,7 +381,6 @@ function rowHtml(p, index) {
         <span class="profile-meta">${statusHtml(p)}<span class="profile-engine" title="${esc(cfg)}" translate="no">Chromium</span>${socialRowBadges(p)}${typeof window.teamSyncRowBadge === "function" ? window.teamSyncRowBadge(p) : ""}</span>
       </div>
     </td>
-    ${c.sequence ? `<td class="dim seq-cell" title="上下拖动可调整序号"><span class="row-drag-handle" aria-hidden="true">⋮⋮</span><span>${profileSeq(p.id)}</span></td>` : ""}
     ${c.group ? `<td>
       ${MODULES.length ? `<div class="group-cell" data-action="quick-module" data-id="${p.id}" title="点击设置所属模块（支持多选）">
         <div class="module-pills-wrap">${profileModulesOf(p).length
@@ -237,12 +389,16 @@ function rowHtml(p, index) {
         <button type="button" class="group-edit-btn" data-action="quick-module" data-id="${p.id}" aria-label="修改所属模块" title="修改所属模块">${icon("edit")}</button>
       </div>` : `<span class="muted">—</span>`}
     </td>` : ""}
+    ${c.last_opened ? `<td class="muted nowrap">${lastOpenedHtml(p.last_opened_at)}</td>` : ""}
     ${c.proxy ? `<td>
       <div class="ip-cell">
         ${proxy.badgeHtml || `<span class="badge">${proxy.flag || icon("globe")}</span>`}
         <div class="stack">
-          <span class="addr">${esc(proxy.text)}</span>
-          ${proxy.geo ? `<span class="geo">${esc(proxy.geo)}</span>` : ""}
+          ${proxy.directIp
+            ? `<span class="ip-head"><span class="addr" title="${esc(proxy.text)}">${esc(proxy.text)}</span>${proxy.directCountry ? `<span class="geo" title="${esc(proxy.directCountry)}">${esc(proxy.directCountry)}</span>` : ""}</span>
+               <span class="ip-exit" title="${esc(proxy.directIp)}">${esc(proxy.directIp)}</span>`
+            : `<span class="addr" title="${esc(proxy.text)}">${esc(proxy.text)}</span>
+               ${proxy.geo ? `<span class="geo" title="${esc(proxy.geo)}">${esc(proxy.geo)}</span>` : ""}`}
         </div>
         <button type="button" class="ip-edit-btn" data-action="quick-proxy" data-id="${p.id}" data-seq="${profileSeq(p.id)}" aria-label="修改代理" title="修改代理">${icon("edit")}</button>
       </div>
@@ -259,7 +415,6 @@ function rowHtml(p, index) {
       </div>
     </td>` : ""}
     ${c.browser_version ? `<td class="muted nowrap">${esc(lastBrowserVersion(p))}</td>` : ""}
-    ${c.last_opened ? `<td class="muted nowrap">${lastOpenedHtml(p.last_opened_at)}</td>` : ""}
     <td class="col-actions">
       <div class="action-cell">
         ${openBtn(p)}
@@ -307,6 +462,10 @@ function cardHtml(p) {
 }
 
 function renderList() {
+  if (_isColResizing) {
+    _pendingRenderAfterResize = true;
+    return;
+  }
   const list = filtered();
   // 个人浏览器不参与批量操作：清理任何残留的勾选
   for (const p of state.profiles) if (isPersonalBrowser(p)) state.selected.delete(p.id);
@@ -324,7 +483,8 @@ function renderList() {
     else if (menu) rowControl = `[data-menu="${CSS.escape(menu)}"]`;
     else if (select) rowControl = `[data-select="${CSS.escape(select)}"]`;
   }
-  $("theadRow").innerHTML = theadHtml();
+  $("theadRow").innerHTML = theadHtml(pageItems);
+  syncProfileTableWidth(pageItems);
   if (focusedSort) $("theadRow").querySelector(`[data-sort="${focusedSort}"] button`)?.focus({ preventScroll: true });
   $("rows").innerHTML = pageItems.map(rowHtml).join("");
   $("cards").innerHTML = pageItems.map(cardHtml).join("");
@@ -342,7 +502,7 @@ function renderList() {
   $("empty").hidden = !empty;
   if (empty) {
     const filteredOut = selectableProfiles(state.profiles).length > 0;
-    const activeGrp = (filteredOut && state.groupId && state.groupId !== "__none__" && !state.search.trim() && !state.tag)
+    const activeGrp = (filteredOut && state.groupId && state.groupId !== "__none__" && !(state.q || "").trim() && !state.tag)
       ? (state.groups || []).find((g) => g.id === state.groupId)
       : null;
     if (activeGrp) {
@@ -474,7 +634,13 @@ function renderFilterBar() {
     chips.push(`<span class="chip">标签：${esc(state.tag)}<button data-clear="tag" aria-label="清除标签筛选">${icon("x")}</button></span>`);
   }
   if (state.q) {
-    chips.push(`<span class="chip">${state.op === "not_contains" ? "排除" : "关键词"}：${esc(state.q)}<button data-clear="q" aria-label="清除关键词">${icon("x")}</button></span>`);
+    if (state.field === "sequence") {
+      const seqOpLabels = { range: "范围", equals: "等于", gt: ">", lt: "<", gte: "≥", lte: "≤" };
+      const opLbl = seqOpLabels[state.op] || "范围";
+      chips.push(`<span class="chip">序号（${opLbl}）：${esc(state.q)}<button data-clear="q" aria-label="清除序号筛选">${icon("x")}</button></span>`);
+    } else {
+      chips.push(`<span class="chip">${state.op === "not_contains" ? "排除" : "关键词"}：${esc(state.q)}<button data-clear="q" aria-label="清除关键词">${icon("x")}</button></span>`);
+    }
   }
   $("filterChips").innerHTML = chips.length
     ? chips.join("") + `<button class="btn small ghost" data-clear="all">清除全部</button>`
@@ -525,8 +691,14 @@ $("searchInput").addEventListener("input", (e) => {
     renderList();
   }, 160);
 });
-$("searchField").addEventListener("change", (e) => { state.field = e.target.value; state.pageNo = 1; renderList(); });
+$("searchField").addEventListener("change", (e) => {
+  state.field = e.target.value;
+  syncSearchControlsForField();
+  state.pageNo = 1;
+  renderList();
+});
 $("searchOp").addEventListener("change", (e) => { state.op = e.target.value; state.pageNo = 1; renderList(); });
+syncSearchControlsForField();
 
 $("mobileFilterBtn").onclick = (e) => {
   const expanded = $("filterBar").classList.toggle("filters-expanded");
@@ -547,7 +719,8 @@ function setView(view, remember = false) {
 
 $("columnsBtn").onclick = (e) => {
   const html = `<div class="pop-title">显示的列</div>` + COLUMNS.map((c) =>
-    `<label class="opt"><input type="checkbox" data-col="${c.key}" ${state.columns[c.key] ? "checked" : ""}>${c.label}</label>`).join("");
+    `<label class="opt"><input type="checkbox" data-col="${c.key}" ${state.columns[c.key] ? "checked" : ""}>${c.label}</label>`).join("")
+    + `<div class="sep"></div><button type="button" data-reset-col-widths="1">${icon("refresh")}恢复默认列宽</button>`;
   openPop(e.currentTarget, html, { align: "right" });
 };
 
@@ -575,6 +748,15 @@ if ($("tagFilterBtn")) $("tagFilterBtn").onclick = (e) => {
 };
 
 pop.addEventListener("click", async (e) => {
+  const resetWidthsBtn = e.target.closest("[data-reset-col-widths]");
+  if (resetWidthsBtn) {
+    state.colWidths = {};
+    saveColWidths();
+    closePop();
+    renderList();
+    toast("已恢复默认列宽");
+    return;
+  }
   const m = e.target.closest("[data-module-pick]");
   const t = e.target.closest("[data-tag-pick]");
   if (m) {
@@ -594,7 +776,7 @@ pop.addEventListener("change", (e) => {
   const box = e.target.closest("[data-col]");
   if (!box) return;
   state.columns[box.dataset.col] = box.checked ? 1 : 0;
-  localStorage.setItem("moltskin.columns.v2", JSON.stringify(state.columns));
+  localStorage.setItem(COLUMNS_STORAGE_KEY, JSON.stringify(state.columns));
   renderList();
 });
 
@@ -626,13 +808,132 @@ $("logPager").addEventListener("change", (e) => {
   }
 });
 
+/* 列宽拖动调整（支持持久化与双击恢复默认） */
+let _justResizedCol = false;
+let _isColResizing = false;
+let _pendingRenderAfterResize = false;
+(function initProfileColumnResize() {
+  const table = $("profileTable");
+  if (!table) return;
+  const scroller = table.closest(".list-scroll");
+  let active = null;
+  let guideEl = null;
+
+  if (scroller) {
+    scroller.addEventListener("scroll", syncProfileTableScrollShadow, { passive: true });
+    if (typeof ResizeObserver === "function") {
+      new ResizeObserver(syncProfileTableScrollShadow).observe(scroller);
+    }
+  }
+  window.addEventListener("resize", syncProfileTableScrollShadow);
+
+  const positionGuide = (th) => {
+    if (!guideEl || !scroller || !th) return;
+    const sr = scroller.getBoundingClientRect();
+    const tr = th.getBoundingClientRect();
+    const isRtl = document.documentElement.dir === "rtl";
+    const x = (isRtl ? tr.left : tr.right) - sr.left + scroller.scrollLeft;
+    guideEl.style.left = `${Math.round(x)}px`;
+    guideEl.style.height = `${Math.max(scroller.clientHeight, table.offsetHeight)}px`;
+  };
+
+  const finish = () => {
+    if (!active) return;
+    active.handle.classList.remove("is-dragging");
+    document.body.classList.remove("is-col-resizing");
+    if (guideEl) {
+      guideEl.remove();
+      guideEl = null;
+    }
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", onUp);
+    window.removeEventListener("pointercancel", onUp);
+    saveColWidths();
+    active = null;
+    _isColResizing = false;
+    _justResizedCol = true;
+    setTimeout(() => { _justResizedCol = false; }, 120);
+    if (_pendingRenderAfterResize) {
+      _pendingRenderAfterResize = false;
+      renderList();
+    } else {
+      syncProfileTableScrollShadow();
+    }
+  };
+
+  const onMove = (e) => {
+    if (!active) return;
+    const isRtl = document.documentElement.dir === "rtl";
+    const delta = isRtl ? (active.startX - e.clientX) : (e.clientX - active.startX);
+    const next = Math.max(active.min, Math.min(active.max, Math.round(active.startW + delta)));
+    state.colWidths[active.colKey] = next;
+    active.th.style.width = `${next}px`;
+    active.th.style.setProperty("--column-width", `${next}px`);
+    syncProfileTableWidth();
+    positionGuide(active.th);
+  };
+
+  const onUp = () => finish();
+
+  table.addEventListener("pointerdown", (e) => {
+    const handle = e.target.closest(".col-resizer[data-resize-col]");
+    if (!handle || e.button !== 0) return;
+    const colKey = handle.dataset.resizeCol;
+    const spec = COL_WIDTH_SPEC[colKey];
+    const th = handle.closest("th");
+    if (!spec || !th) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startW = colWidthPx(colKey);
+    _isColResizing = true;
+    _pendingRenderAfterResize = false;
+    active = {
+      colKey,
+      th,
+      handle,
+      startX: e.clientX,
+      startW,
+      min: spec.min,
+      max: spec.max,
+    };
+    handle.classList.add("is-dragging");
+    document.body.classList.add("is-col-resizing");
+    if (scroller) {
+      guideEl = document.createElement("div");
+      guideEl.className = "col-resize-guide";
+      scroller.appendChild(guideEl);
+      positionGuide(th);
+    }
+    try { handle.setPointerCapture(e.pointerId); } catch { /* ignore synthetic pointer events */ }
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  });
+
+  table.addEventListener("dblclick", (e) => {
+    const handle = e.target.closest(".col-resizer[data-resize-col]");
+    if (!handle) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const colKey = handle.dataset.resizeCol;
+    if (colKey && state.colWidths) {
+      delete state.colWidths[colKey];
+      saveColWidths();
+      renderList();
+      toast("已恢复该列默认宽度");
+    }
+  });
+})();
+
 /* 表头排序 */
 $("profileTable").addEventListener("click", (e) => {
+  if (_justResizedCol || e.target.closest(".col-resizer")) return;
   const th = e.target.closest("th[data-sort]");
   if (!th) return;
   const key = th.dataset.sort;
   if (state.sort === key) state.order = state.order === "desc" ? "asc" : "desc";
-  else { state.sort = key; state.order = key === "name" ? "asc" : "desc"; }
+  else { state.sort = key; state.order = (key === "name" || key === "sequence") ? "asc" : "desc"; }
+  saveSortPref();
   state.pageNo = 1;
   renderList();
 });
@@ -740,7 +1041,7 @@ $("profileTable").addEventListener("change", (e) => {
     if (nextVisible.every((id, i) => id === visibleIds[i])) return;
 
     // Optimistic local sort_order update matching backend slot replacement
-    const globalOrder = orderedProfilesList().map((p) => p.id);
+    const globalOrder = orderedProfilesList(state.profiles.filter((p) => !isPersonalBrowser(p))).map((p) => p.id);
     const visSet = new Set(nextVisible);
     let vi = 0;
     const newGlobal = globalOrder.map((id) => (visSet.has(id) ? nextVisible[vi++] : id));
@@ -751,6 +1052,7 @@ $("profileTable").addEventListener("change", (e) => {
     invalidateProfileSeqCache();
     state.sort = "sequence";
     state.order = "asc";
+    saveSortPref();
     renderList();
 
     try {

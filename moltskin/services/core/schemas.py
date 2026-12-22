@@ -180,6 +180,10 @@ class ProfileReorderRequest(BaseModel):
     ids: list[str] = Field(min_length=1)
 
 
+class ProfileMoveRequest(BaseModel):
+    position: int = Field(ge=1)
+
+
 class ImportedProxy(BaseModel):
     name: str | None = None
     protocol: Literal["http", "https", "socks5"] = "http"

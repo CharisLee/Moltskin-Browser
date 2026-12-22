@@ -844,7 +844,7 @@ tr:hover .tags-edit-btn, .tags-cell:focus-within .tags-edit-btn { opacity: 1; }
 }
 .group-cell-pill {
   display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0;
-  color: var(--muted); font-size: 12.5px; border-radius: 5px; padding: 2px 6px; margin-left: -6px;
+  color: var(--muted); font-size: 12.5px; border-radius: 5px; padding: 2px 6px;
   transition: background .12s, color .12s;
 }
 .group-cell:hover .group-cell-pill { background: var(--panel-2); color: var(--text); }

@@ -44,21 +44,86 @@ $("skipContent").onclick = (event) => {
 const COLUMNS = [
   { key: "sequence", label: "序号" },
   { key: "group", label: "所属模块" },
+  { key: "last_opened", label: "最近打开时间" },
   { key: "proxy", label: "代理 IP" },
   { key: "remark", label: "备注", visible: 0 },
   { key: "created", label: "创建时间", visible: 0 },
   { key: "config", label: "配置", visible: 0 },
   { key: "browser_version", label: "上次启动版本", visible: 0 },
-  { key: "last_opened", label: "最近打开时间", visible: 0 },
 ];
 
+const COLUMNS_STORAGE_KEY = "moltskin.columns.v3";
 function loadColumns() {
   const defaults = Object.fromEntries(COLUMNS.map(({ key, visible = 1 }) => [key, visible]));
   try {
-    return { ...defaults, ...JSON.parse(localStorage.getItem("moltskin.columns.v2")) };
+    const v3 = JSON.parse(localStorage.getItem(COLUMNS_STORAGE_KEY) || "null");
+    if (v3 && typeof v3 === "object") return { ...defaults, ...v3 };
+    const v2 = JSON.parse(localStorage.getItem("moltskin.columns.v2") || "null");
+    if (v2 && typeof v2 === "object") return { ...defaults, ...v2, last_opened: 1 };
+    return defaults;
   } catch {
     return defaults;
   }
+}
+
+const SORT_STORAGE_KEY = "moltskin.sort.v1";
+const VALID_SORT_KEYS = new Set(["sequence", "name", "created_at", "last_opened", "open_count"]);
+function loadSortPref() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SORT_STORAGE_KEY) || "null");
+    if (saved && VALID_SORT_KEYS.has(saved.sort) && (saved.order === "asc" || saved.order === "desc")) {
+      return { sort: saved.sort, order: saved.order };
+    }
+  } catch { /* ignore */ }
+  return { sort: "sequence", order: "asc" };
+}
+function saveSortPref() {
+  try {
+    localStorage.setItem(SORT_STORAGE_KEY, JSON.stringify({ sort: state.sort, order: state.order }));
+  } catch { /* ignore */ }
+}
+
+const COL_WIDTH_STORAGE_KEY = "moltskin.colWidths.v1";
+const COL_WIDTH_SPEC = {
+  name: { def: 268, min: 180, max: 720 },
+  sequence: { def: 54, min: 46, max: 120 },
+  group: { def: 134, min: 88, max: 320 },
+  last_opened: { def: 126, min: 100, max: 240 },
+  proxy: { def: 222, min: 140, max: 420 },
+  remark: { def: 156, min: 80, max: 480 },
+  created_at: { def: 118, min: 92, max: 220 },
+  config: { def: 196, min: 120, max: 460 },
+  browser_version: { def: 130, min: 92, max: 240 },
+  actions: { def: 114, min: 110, max: 280 },
+};
+function loadColWidths() {
+  const out = {};
+  try {
+    const saved = JSON.parse(localStorage.getItem(COL_WIDTH_STORAGE_KEY) || "null");
+    if (saved && typeof saved === "object") {
+      for (const [k, spec] of Object.entries(COL_WIDTH_SPEC)) {
+        const v = Number(saved[k]);
+        if (Number.isFinite(v) && v >= spec.min && v <= spec.max) out[k] = Math.round(v);
+      }
+    }
+  } catch { /* ignore */ }
+  return out;
+}
+function saveColWidths() {
+  try {
+    if (Object.keys(state.colWidths || {}).length) {
+      localStorage.setItem(COL_WIDTH_STORAGE_KEY, JSON.stringify(state.colWidths));
+    } else {
+      localStorage.removeItem(COL_WIDTH_STORAGE_KEY);
+    }
+  } catch { /* ignore */ }
+}
+function colWidthPx(key) {
+  const spec = COL_WIDTH_SPEC[key];
+  if (!spec) return 120;
+  const custom = Number(state.colWidths?.[key]);
+  if (Number.isFinite(custom)) return Math.max(spec.min, Math.min(spec.max, Math.round(custom)));
+  return spec.def;
 }
 
 const phoneLayout = matchMedia("(max-width: 650px)");
@@ -138,15 +203,17 @@ function defaultNewWindowModule() {
   return MODULES.some((m) => m.key === ws) ? ws : "";
 }
 
+const _initSortPref = loadSortPref();
 const state = {
   page: "windows",
   profiles: [], proxies: [], groups: [], stats: null, tags: [], engine: null,
   extensions: [], schedules: [],
   tab: "all", q: "", field: "all", op: "contains", groupId: "", moduleKey: "", tag: "",
-  sort: "sequence", order: "asc",
+  sort: _initSortPref.sort, order: _initSortPref.order,
   pageNo: 1, pageSize: 10,
   view: preferredView(),
   columns: loadColumns(),
+  colWidths: loadColWidths(),
   selected: new Set(), busy: new Set(),
   logs: { page: 1, pageSize: 20, action: "", total: 0 },
   loading: true, sig: "",
@@ -191,6 +258,7 @@ const ACTION_LABEL = {
   "profile.launch": "打开环境",
   "profile.stop": "关闭环境",
   "profile.proxy_assign": "分配代理",
+  "profile.move": "调整窗口序号",
   "profile.batch_update": "批量修改环境",
   "session.start": "会话开始",
   "session.stop": "会话结束",
@@ -292,6 +360,8 @@ function proxyLabel(p) {
       return {
         text: "系统网络",
         geo,
+        directIp: state.directIp.exit_ip,
+        directCountry: countryText,
         flag,
         badgeHtml: `<span class="badge badge-direct" title="${esc(tip)}">${flag || globeIco}</span>`,
       };

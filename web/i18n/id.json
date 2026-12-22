@@ -5498,7 +5498,20 @@
     "AI 工具": "Alat AI",
     "插件": "Plugin",
     "AI 网页防封工作台": "Ruang kerja AI Web anti-blokir",
-    "AI 多账号与额度工作台": "Ruang kerja akun & kuota AI"
+    "AI 多账号与额度工作台": "Ruang kerja akun & kuota AI",
+    "上下拖动或点击数字修改序号": "Seret baris atau klik angka untuk ubah urutan",
+    "大于": "Lebih besar dari",
+    "大于等于": "Lebih besar atau sama",
+    "小于": "Lebih kecil dari",
+    "小于等于": "Lebih kecil atau sama",
+    "已恢复该列默认宽度": "Lebar kolom ini dikembalikan ke default",
+    "已恢复默认列宽": "Lebar kolom dikembalikan ke default",
+    "恢复默认列宽": "Reset lebar kolom",
+    "拖动调整列宽，双击恢复默认": "Seret untuk ubah lebar, klik ganda untuk reset",
+    "点击输入目标序号": "Klik untuk masukkan nomor urutan tujuan",
+    "范围": "Rentang",
+    "调整窗口序号": "Ubah urutan jendela",
+    "输入序号，如 10-50、1,5…": "Urutan: 10-50, 1,5…"
   },
   "tpl": [
     [

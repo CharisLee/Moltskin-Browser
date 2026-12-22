@@ -5501,7 +5501,20 @@
     "AI 工具": "AI Tools",
     "插件": "Plugin",
     "AI 网页防封工作台": "AI Web Anti-Ban Workspace",
-    "AI 多账号与额度工作台": "AI Accounts & Quota Workspace"
+    "AI 多账号与额度工作台": "AI Accounts & Quota Workspace",
+    "上下拖动或点击数字修改序号": "Drag row or click number to change sequence",
+    "大于": "Greater than",
+    "大于等于": "Greater or equal",
+    "小于": "Less than",
+    "小于等于": "Less or equal",
+    "已恢复该列默认宽度": "Column width reset to default",
+    "已恢复默认列宽": "Column widths reset to default",
+    "恢复默认列宽": "Reset column widths",
+    "拖动调整列宽，双击恢复默认": "Drag to resize column, double-click to reset",
+    "点击输入目标序号": "Click to enter target position",
+    "范围": "Range",
+    "调整窗口序号": "Reorder Window",
+    "输入序号，如 10-50、1,5…": "Seq: 10-50, 1,5…"
   },
   "tpl": [
     [

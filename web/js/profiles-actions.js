@@ -10,6 +10,7 @@ async function handleProfileAction(e) {
   if (!el) return;
   const { action, id } = el.dataset;
   if (action === "detail") return openDetail(id);
+  if (action === "edit-seq") return beginInlineSeqEdit(id, el);
   if (action === "quick-module") return openModulePicker([id]);
   if (action === "quick-group") return openQuickGroupModal([id]);
   if (action === "quick-proxy") return openQuickProxyModal(id, el.dataset.seq);
@@ -58,6 +59,83 @@ async function handleProfileAction(e) {
 }
 $("rows").addEventListener("click", handleProfileAction);
 $("cards").addEventListener("click", handleProfileAction);
+
+function beginInlineSeqEdit(id, btnEl) {
+  if (!btnEl || btnEl.dataset.editing === "1") return;
+  const curSeq = Number(profileSeq(id));
+  const eligible = state.profiles.filter((x) => !isPersonalBrowser(x));
+  const maxSeq = Math.max(1, eligible.length);
+  if (!Number.isFinite(curSeq) || curSeq <= 0) return;
+
+  btnEl.dataset.editing = "1";
+  const input = document.createElement("input");
+  input.type = "number";
+  input.className = "seq-inline-input";
+  input.min = "1";
+  input.max = String(maxSeq);
+  input.value = String(curSeq);
+  input.setAttribute("aria-label", "输入目标序号");
+  btnEl.replaceWith(input);
+  input.focus();
+  input.select();
+
+  let settled = false;
+  const restore = () => {
+    if (settled) return;
+    settled = true;
+    btnEl.dataset.editing = "0";
+    if (input.isConnected) input.replaceWith(btnEl);
+  };
+  const commit = async () => {
+    if (settled) return;
+    settled = true;
+    btnEl.dataset.editing = "0";
+    const raw = Number.parseInt(String(input.value || "").trim(), 10);
+    if (!Number.isFinite(raw)) {
+      if (input.isConnected) input.replaceWith(btnEl);
+      return;
+    }
+    const target = Math.max(1, Math.min(maxSeq, raw));
+    if (target === curSeq) {
+      if (input.isConnected) input.replaceWith(btnEl);
+      return;
+    }
+    // Optimistic local reorder matching backend /profiles/{id}/move
+    const orderedIds = orderedProfilesList(eligible).map((x) => x.id).filter((pid) => pid !== id);
+    orderedIds.splice(target - 1, 0, id);
+    const orderMap = new Map(orderedIds.map((pid, idx) => [pid, idx + 1]));
+    for (const item of state.profiles) {
+      if (orderMap.has(item.id)) item.sort_order = orderMap.get(item.id);
+    }
+    invalidateProfileSeqCache();
+    renderList();
+
+    try {
+      await api(`/profiles/${encodeURIComponent(id)}/move`, {
+        method: "POST",
+        body: JSON.stringify({ position: target }),
+      });
+      toast(`已移至第 ${target} 位`);
+      await refresh({ silent: true });
+    } catch (err) {
+      toast(err.message || "调整序号失败", true);
+      await refresh({ silent: true });
+    }
+  };
+
+  input.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+  input.addEventListener("click", (ev) => ev.stopPropagation());
+  input.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      commit();
+    } else if (ev.key === "Escape") {
+      ev.preventDefault();
+      restore();
+    }
+  });
+  input.addEventListener("blur", () => commit());
+}
 
 /* 页面头部 / 空状态的动作 */
 document.addEventListener("click", (e) => {
