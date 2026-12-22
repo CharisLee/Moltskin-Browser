@@ -70,7 +70,7 @@ async def create_profile_page(profile_id: str, payload: dict[str, Any] | None = 
     directory = _running_chromium_dir(profile_id)
     body = payload or {}
     url = str(body.get("url") or "about:blank")
-    background = bool(body.get("background", True))
+    background = bool(body.get("background", False))
     try:
         return {"data": await cdp_async.dispatch("new_page", directory, url=url, background=background)}
     except cdp.CDPError as exc:

@@ -61,12 +61,34 @@ def send_async(method: str, params: dict[str, Any] | None = None, *, session_id:
     return _SessionOp("send_async", (method, params), {"session_id": session_id} if session_id is not None else None)
 
 
-def eval_isolated(session_id: str, expression: str, *, await_promise: bool = True) -> _SessionOp:
-    return _SessionOp("eval_isolated", (session_id, expression), {"await_promise": await_promise} if not await_promise else None)
+def eval_isolated(
+    session_id: str,
+    expression: str,
+    *,
+    await_promise: bool = True,
+    user_gesture: bool = False,
+) -> _SessionOp:
+    kw: dict[str, Any] = {}
+    if not await_promise:
+        kw["await_promise"] = False
+    if user_gesture:
+        kw["user_gesture"] = True
+    return _SessionOp("eval_isolated", (session_id, expression), kw or None)
 
 
-def eval_main(session_id: str, expression: str, *, await_promise: bool = True) -> _SessionOp:
-    return _SessionOp("eval_main", (session_id, expression), {"await_promise": await_promise} if not await_promise else None)
+def eval_main(
+    session_id: str,
+    expression: str,
+    *,
+    await_promise: bool = True,
+    user_gesture: bool = False,
+) -> _SessionOp:
+    kw: dict[str, Any] = {}
+    if not await_promise:
+        kw["await_promise"] = False
+    if user_gesture:
+        kw["user_gesture"] = True
+    return _SessionOp("eval_main", (session_id, expression), kw or None)
 
 
 def attach_page(target_id: str = "", *, activate: bool = False) -> _SessionOp:

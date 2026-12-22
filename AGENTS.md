@@ -323,6 +323,11 @@ PY
 - Windows 编译按 `WINDOWS_AGENT_GUIDE.md` 执行，源码改动并回 `main`，不新建平台分支。
 - 绝不暂存或提交本地未跟踪的 `HANDOFF.md`、`.env`、`chromium/.rebase.lock` 或 `data/`。
 - **Open-Core 扩展隔离与自动分流提交约定**：本地私有/商业扩展位于 `extensions/<name>/`（已由 `.gitignore`、`pyproject.toml` 的 `ruff`/`setuptools` 与 `tests/conftest.py` 强制忽略，各自维护独立 `.git`）。用户说「提交 / 推送」（未单独指定某一个仓）时，采用**自动分流提交**：同时检查主仓与 `extensions/<name>/` 子仓的 `git status`，主仓有改动则提交推送至公开开源仓 `Moltskin`，私有扩展子仓有改动则进入该子目录独立提交推送至其对应私有远端，无改动的仓库跳过不做空提交；严禁将 `extensions/` 下任何商业代码复制或合入公开仓。
+- **推送 `main` 前轻量 CI 安检（保长绿，日常本地迭代不额外拖慢）**：每次执行 `git push` 推送至 `main` 前，按本次实际改动范围自动跑完对应门禁再推：
+  1. **必跑（约 5 秒）**：`uv run ruff check --select E9,F chromium moltskin tests scripts`、前端 JS 语法检查（`for f in web/i18n.js web/js/*.js; do node --check "$f"; done`）、`uv run python -m compileall -q chromium moltskin tests scripts`，以及本次改动直接对应的单测。
+  2. **改动 `web/`、面板交互、插件挂载或 `web/i18n/`（约 30–60 秒）**：加跑 `uv run pytest -q tests/test_panel_assets.py tests/test_i18n_english_completeness.py`，并用 `MOLTSKIN_TEST_NATIVE_BROWSERS=1 MOLTSKIN_KEY_BACKEND=file` 跑受影响的真浏览器 Playwright UI 测试（`tests/test_panel_navigation.py`、`tests/test_smart_proxy_module.py`、`tests/test_ai_accounts_panel.py` 等）。编写 Playwright 测试时，`wait_for_function` 必须传箭头函数（如 `"() => ..."`），禁止传裸表达式字符串以免在严格 CSP（`script-src 'self'`）下偶发 `EvalError`。
+  3. **改动 `packages/js/` 或文档/版本/补丁口径（约 3 秒）**：加跑 `npm --prefix packages/js test` 与 `uv run pytest -q tests/test_docs_consistency.py`。
+  4. **改动 `chromium/`、内核补丁或指纹启动参数（约 10 秒）**：加跑 `MOLTSKIN_KEY_BACKEND=file uv run python chromium/benchmark_fingerprint.py` 确认 20/20 全过（注意 `FP05` ClientRects 噪声只作用于行内文字 `<span>`，不作用于 `inline-block` 块盒）。
 
 ## 8. 标准发版、可复核原生验收与 Chromium 上游升级 SOP
 

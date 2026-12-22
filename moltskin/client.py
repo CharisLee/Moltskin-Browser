@@ -700,8 +700,11 @@ class MoltskinClient:
     def list_pages(self, profile_id: str) -> list[dict[str, Any]]:
         return self._request("GET", f"/profiles/{profile_id}/pages")["pages"]
 
-    def new_page(self, profile_id: str, url: str = "about:blank") -> dict[str, Any]:
-        return self._request("POST", f"/profiles/{profile_id}/pages", json={"url": url})
+    def new_page(self, profile_id: str, url: str = "about:blank", *, background: bool = False) -> dict[str, Any]:
+        payload: dict[str, Any] = {"url": url}
+        if background:
+            payload["background"] = True
+        return self._request("POST", f"/profiles/{profile_id}/pages", json=payload)
 
     def close_page(self, profile_id: str, target_id: str) -> dict[str, Any]:
         return self._request("DELETE", f"/profiles/{profile_id}/pages/{target_id}")

@@ -25,7 +25,7 @@ def list_pages_op():
     return (yield page_targets())
 
 
-def new_page_op(url: str = "about:blank", *, background: bool = True):
+def new_page_op(url: str = "about:blank", *, background: bool = False):
     params: dict[str, Any] = {"url": url or "about:blank"}
     if background:
         params["background"] = True

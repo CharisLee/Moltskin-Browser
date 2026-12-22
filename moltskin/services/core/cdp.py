@@ -350,7 +350,7 @@ class CDPBrowserSession:
             return pages[0]
         if not create_if_empty:
             raise CDPError("NO_PAGE_TARGET", "当前浏览器窗口没有打开的网页标签页", 404)
-        created = self.call("Target.createTarget", {"url": "about:blank", "background": True})
+        created = self.call("Target.createTarget", {"url": "about:blank"})
         new_id = created["targetId"]
         return {"target_id": new_id, "title": "", "url": "about:blank", "attached": False}
 
@@ -377,6 +377,7 @@ class CDPBrowserSession:
         expression: str,
         *,
         await_promise: bool = True,
+        user_gesture: bool = False,
     ) -> Any:
         tree = self.call("Page.getFrameTree", session_id=session_id)
         frame_id = tree["frameTree"]["frame"]["id"]
@@ -391,7 +392,11 @@ class CDPBrowserSession:
         )
         ctx_id = world["executionContextId"]
         return self._evaluate_in_context(
-            session_id, expression, context_id=ctx_id, await_promise=await_promise
+            session_id,
+            expression,
+            context_id=ctx_id,
+            await_promise=await_promise,
+            user_gesture=user_gesture,
         )
 
     def eval_main(
@@ -400,11 +405,16 @@ class CDPBrowserSession:
         expression: str,
         *,
         await_promise: bool = True,
+        user_gesture: bool = False,
     ) -> Any:
         # Runtime.evaluate without contextId uses Blink's ensureDefaultContextInGroup
         # directly WITHOUT requiring Runtime.enable!
         return self._evaluate_in_context(
-            session_id, expression, context_id=None, await_promise=await_promise
+            session_id,
+            expression,
+            context_id=None,
+            await_promise=await_promise,
+            user_gesture=user_gesture,
         )
 
     def _evaluate_in_context(
@@ -414,12 +424,16 @@ class CDPBrowserSession:
         *,
         context_id: int | None,
         await_promise: bool,
+        user_gesture: bool = False,
     ) -> Any:
+        # Keep userGesture=False by default so read-only navigation/snapshot/eval polls
+        # never forge transient user activation (which bypasses popup blocking and trips
+        # bot detectors such as rebrowser's popupBlocking check).
         params: dict[str, Any] = {
             "expression": expression,
             "returnByValue": True,
             "awaitPromise": await_promise,
-            "userGesture": True,
+            "userGesture": user_gesture,
         }
         if context_id is not None:
             params["contextId"] = context_id
@@ -444,7 +458,7 @@ def list_pages(profile_dir: str | Path, *, timeout: float = 30.0) -> list[dict[s
         return cdp_ops.run_sync(session, cdp_ops.list_pages_op())
 
 
-def new_page(profile_dir: str | Path, url: str = "about:blank", *, background: bool = True) -> dict[str, Any]:
+def new_page(profile_dir: str | Path, url: str = "about:blank", *, background: bool = False) -> dict[str, Any]:
     with CDPBrowserSession(profile_dir) as session:
         return cdp_ops.run_sync(session, cdp_ops.new_page_op(url=url, background=background))
 

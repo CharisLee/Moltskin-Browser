@@ -1730,6 +1730,75 @@ def test_cdp_attach_page_emulates_focus_without_os_activate_target():
     assert all(m != "Target.activateTarget" for m, _, _ in async_calls)
 
 
+def test_cdp_eval_defaults_user_gesture_false_and_new_page_defaults_visible():
+    """Read-only evals must not forge userGesture=True (which trips popupBlocking) and new_page defaults visible."""
+    import asyncio
+    from moltskin.services.core import cdp, cdp_async, cdp_ops
+
+    sync_calls: list[tuple[str, dict[str, Any] | None, str | None]] = []
+
+    class _FakeSyncSession(cdp.CDPBrowserSession):
+        def __init__(self):
+            pass
+
+        def call(self, method: str, params=None, *, session_id=None, timeout=None):
+            sync_calls.append((method, params, session_id))
+            if method == "Page.getFrameTree":
+                return {"frameTree": {"frame": {"id": "f1"}}}
+            if method == "Page.createIsolatedWorld":
+                return {"executionContextId": 7}
+            if method == "Target.createTarget":
+                return {"targetId": "t_new"}
+            return {"result": {"value": "ok"}}
+
+    sess = _FakeSyncSession()
+    assert sess.eval_isolated("s1", "document.readyState") == "ok"
+    assert sess.eval_main("s1", "1 + 1") == "ok"
+    assert sess.eval_isolated("s1", "window.focus()", user_gesture=True) == "ok"
+    eval_calls = [p for m, p, _ in sync_calls if m == "Runtime.evaluate"]
+    assert eval_calls[0]["userGesture"] is False
+    assert eval_calls[1]["userGesture"] is False
+    assert eval_calls[2]["userGesture"] is True
+
+    sync_calls.clear()
+    cdp_ops.run_sync(sess, cdp_ops.new_page_op("https://example.com"))
+    cdp_ops.run_sync(sess, cdp_ops.new_page_op("https://example.com", background=True))
+    create_calls = [p for m, p, _ in sync_calls if m == "Target.createTarget"]
+    assert create_calls == [
+        {"url": "https://example.com"},
+        {"url": "https://example.com", "background": True},
+    ]
+
+    async_calls: list[tuple[str, dict[str, Any] | None, str | None]] = []
+
+    class _FakeAsyncSession(cdp_async.AsyncCDPBrowserSession):
+        def __init__(self):
+            pass
+
+        async def call(self, method: str, params=None, *, session_id=None, timeout=None):
+            async_calls.append((method, params, session_id))
+            if method == "Page.getFrameTree":
+                return {"frameTree": {"frame": {"id": "f1"}}}
+            if method == "Page.createIsolatedWorld":
+                return {"executionContextId": 9}
+            if method == "Target.createTarget":
+                return {"targetId": "t_async"}
+            return {"result": {"value": "ok"}}
+
+    async def _run_async_checks():
+        asess = _FakeAsyncSession()
+        assert await asess.eval_isolated("s2", "document.readyState") == "ok"
+        assert await asess.eval_main("s2", "1 + 1", user_gesture=True) == "ok"
+        await cdp_ops.run_async(asess, cdp_ops.new_page_op("https://example.com"))
+
+    asyncio.run(_run_async_checks())
+    async_evals = [p for m, p, _ in async_calls if m == "Runtime.evaluate"]
+    assert async_evals[0]["userGesture"] is False
+    assert async_evals[1]["userGesture"] is True
+    async_creates = [p for m, p, _ in async_calls if m == "Target.createTarget"]
+    assert async_creates == [{"url": "https://example.com"}]
+
+
 def test_agent_live_tab_awareness_cn_platform_matching_and_duplicate_guard(data_dir, monkeypatch):
     """Side Agent discovers already-running windows via live open tabs, matches CN/EN aliases, and blocks duplicate creates."""
     from moltskin.services.core import cdp, config, db, launcher

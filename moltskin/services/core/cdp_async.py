@@ -350,7 +350,7 @@ class AsyncCDPBrowserSession:
             return pages[0]
         if not create_if_empty:
             raise CDPError("NO_PAGE_TARGET", "当前浏览器窗口没有打开的网页标签页", 404)
-        created = await self.call("Target.createTarget", {"url": "about:blank", "background": True})
+        created = await self.call("Target.createTarget", {"url": "about:blank"})
         return {"target_id": created["targetId"], "title": "", "url": "about:blank", "attached": False}
 
     async def attach_page(self, target_id: str = "", *, activate: bool = False) -> tuple[str, dict[str, Any]]:
@@ -373,6 +373,7 @@ class AsyncCDPBrowserSession:
         expression: str,
         *,
         await_promise: bool = True,
+        user_gesture: bool = False,
     ) -> Any:
         tree = await self.call("Page.getFrameTree", session_id=session_id)
         frame_id = tree["frameTree"]["frame"]["id"]
@@ -387,7 +388,11 @@ class AsyncCDPBrowserSession:
         )
         ctx_id = world["executionContextId"]
         return await self._evaluate_in_context(
-            session_id, expression, context_id=ctx_id, await_promise=await_promise
+            session_id,
+            expression,
+            context_id=ctx_id,
+            await_promise=await_promise,
+            user_gesture=user_gesture,
         )
 
     async def eval_main(
@@ -396,9 +401,14 @@ class AsyncCDPBrowserSession:
         expression: str,
         *,
         await_promise: bool = True,
+        user_gesture: bool = False,
     ) -> Any:
         return await self._evaluate_in_context(
-            session_id, expression, context_id=None, await_promise=await_promise
+            session_id,
+            expression,
+            context_id=None,
+            await_promise=await_promise,
+            user_gesture=user_gesture,
         )
 
     async def _evaluate_in_context(
@@ -408,12 +418,13 @@ class AsyncCDPBrowserSession:
         *,
         context_id: int | None,
         await_promise: bool,
+        user_gesture: bool = False,
     ) -> Any:
         params: dict[str, Any] = {
             "expression": expression,
             "returnByValue": True,
             "awaitPromise": await_promise,
-            "userGesture": True,
+            "userGesture": user_gesture,
         }
         if context_id is not None:
             params["contextId"] = context_id
@@ -443,7 +454,7 @@ async def list_pages(profile_dir: str | Path, *, timeout: float = 30.0) -> list[
         return await cdp_ops.run_async(session, cdp_ops.list_pages_op())
 
 
-async def new_page(profile_dir: str | Path, url: str = "about:blank", *, background: bool = True) -> dict[str, Any]:
+async def new_page(profile_dir: str | Path, url: str = "about:blank", *, background: bool = False) -> dict[str, Any]:
     async with AsyncCDPBrowserSession(profile_dir) as session:
         return await cdp_ops.run_async(session, cdp_ops.new_page_op(url=url, background=background))
 
