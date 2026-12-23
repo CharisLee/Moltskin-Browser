@@ -60,7 +60,7 @@
     wheelAcc: null,
     wheelRaf: 0,
     composing: false,
-    frameCache: new Map(), // profileId -> ImageBitmap (0ms instant switch preview)
+    frameCache: new Map(), // accountId -> ImageBitmap (0ms instant switch preview)
     touchedProfiles: new Set(), // relays to release cleanly when leaving AI Accounts page
     decoder: new TextDecoder("utf-8"),
   };
@@ -216,10 +216,14 @@
         acc.provider_short, acc.proxy_name, acc.proxy_exit_ip, acc.proxy_country]
         .some((value) => value?.toLowerCase().includes(query));
     });
+    const previousId = aia.activeAccountId;
     if (!getActiveAccount()) {
       aia.activeAccountId = visibleAccounts()[0]?.id || "";
       aia.embedAccountId = "";
       setDetails(false);
+    }
+    if (dock.active && aia.activeAccountId && previousId !== aia.activeAccountId) {
+      dockActiveAccount(getActiveAccount());
     }
     renderPlatformRail();
     renderPoolBar();
@@ -235,10 +239,9 @@
       const data = await api(`${EXT_API}/state`);
       if (version !== loadVersion) return;
       aia.providers = sortProvidersForUi(data.providers || []);
-      const order = new Map(aia.providers.map((p, index) => [p.id, index]));
-      // Preserve the server's order within each provider, with pinned accounts first.
+      // Keep the platform rail stable while surfacing new accounts across all providers.
       aia.allAccounts = (data.accounts || []).sort((a, b) =>
-        Number(b.pinned) - Number(a.pinned) || order.get(a.provider_id) - order.get(b.provider_id));
+        Number(b.pinned) - Number(a.pinned) || String(b.created_at).localeCompare(String(a.created_at)));
       aia.stats = data.stats;
       aia.settings = data.settings;
       setNavBadge("navAiAccountsCount", aia.stats.total);
@@ -443,11 +446,12 @@
       : status.text;
     $("aiaStageRefreshQuotaBtn").disabled = aia.refreshing.has(acc.id);
     if (inWebView) {
+      if (aia.busyIds.has(acc.id)) return;
       if (liveReady) {
         if (embed.profileId !== acc.profile_id || embed.ws?.readyState > WebSocket.OPEN) {
-          connectEmbedStream(acc.profile_id);
+          connectEmbedStream(acc);
         }
-      } else if (!aia.busyIds.has(acc.id)) {
+      } else {
         activateAccountForEmbed(acc);
       }
       return;
@@ -481,14 +485,14 @@
     embed.frameCache.clear();
   }
 
-  function storeCachedFrame(profileId, bmp) {
-    if (!profileId || !bmp) return;
-    const prev = embed.frameCache.get(profileId);
+  function storeCachedFrame(accountId, bmp) {
+    if (!accountId || !bmp) return;
+    const prev = embed.frameCache.get(accountId);
     if (prev && prev !== bmp) {
       try { prev.close(); } catch (_) {}
     }
-    embed.frameCache.delete(profileId);
-    embed.frameCache.set(profileId, bmp);
+    embed.frameCache.delete(accountId);
+    embed.frameCache.set(accountId, bmp);
     while (embed.frameCache.size > 10) {
       const oldestKey = embed.frameCache.keys().next().value;
       const oldBmp = embed.frameCache.get(oldestKey);
@@ -497,8 +501,8 @@
     }
   }
 
-  function paintCachedFrame(profileId) {
-    const bmp = embed.frameCache.get(profileId);
+  function paintCachedFrame(accountId) {
+    const bmp = embed.frameCache.get(accountId);
     const canvas = $("aiaEmbedCanvas");
     if (!bmp || !canvas) return false;
     try {
@@ -510,7 +514,7 @@
       ctx.drawImage(bmp, 0, 0);
       return true;
     } catch (_) {
-      embed.frameCache.delete(profileId);
+      embed.frameCache.delete(accountId);
       return false;
     }
   }
@@ -623,7 +627,7 @@
         const blob = new Blob([new Uint8Array(buf, 4 + metaLen)], { type: "image/jpeg" });
         if (typeof createImageBitmap === "function") {
           const source = embed.ws;
-          const pidAtDecode = embed.profileId;
+          const accountAtDecode = aia.embedAccountId;
           const bmp = await createImageBitmap(blob);
           if (source !== embed.ws) {
             bmp.close();
@@ -637,7 +641,7 @@
             canvas.height = bmp.height;
           }
           ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-          storeCachedFrame(pidAtDecode, bmp);
+          storeCachedFrame(accountAtDecode, bmp);
         }
         const overlay = $("aiaEmbedOverlay");
         if (overlay) {
@@ -677,7 +681,42 @@
     embed.resizeObserver.observe(wrap);
   }
 
-  async function connectEmbedStream(profileId) {
+  // A profile can host multiple providers. Keep project tabs intact and never use
+  // shared sign-in domains (e.g. accounts.google.com) to identify a provider.
+  async function providerTab(acc, isCurrent, { cold = false, activate = false } = {}) {
+    if (!acc.entry_url) return "";
+    const entry = new URL(acc.entry_url);
+    const custom = providerById(acc.provider_id)?.is_custom;
+    const path = `/profiles/${encodeURIComponent(acc.profile_id)}/pages`;
+    const matches = (tab) => {
+      try {
+        const url = new URL(tab.url);
+        return url.origin === entry.origin && (!custom || url.href === entry.href);
+      } catch (_) { return false; }
+    };
+    // A just-launched Chromium may still expose an empty target before the startup URL.
+    for (let attempt = 0; isCurrent(); attempt++) {
+      const { pages = [] } = await api(path);
+      if (!isCurrent()) return "";
+      const tab = pages.find(matches);
+      if (tab) {
+        if (activate) await api(path + "/activate", {
+          method: "POST", body: JSON.stringify({ target_id: tab.target_id }),
+        });
+        return tab.target_id;
+      }
+      if (!cold || attempt >= 6 || pages.some((p) => /^https?:/.test(p.url))) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (!isCurrent()) return "";
+    const created = await api(path, {
+      method: "POST", body: JSON.stringify({ url: entry.href, background: !activate }),
+    });
+    return created.target_id;
+  }
+
+  async function connectEmbedStream(acc, cold = false) {
+    const profileId = acc.profile_id;
     teardownEmbedStream();
     const cseq = ++embed.connectSeq;
     embed.profileId = profileId;
@@ -686,7 +725,7 @@
     embed.connectedAt = performance.now();
     ensureEmbedResizeObserver();
 
-    const hadCached = paintCachedFrame(profileId);
+    const hadCached = paintCachedFrame(acc.id);
     if (!hadCached) {
       $("aiaEmbedCanvas").width = 0;
       $("aiaEmbedUrlInput").value = "";
@@ -710,9 +749,12 @@
       const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
       embed.lastFitW = sw;
       embed.lastFitH = sh;
+      const current = () => cseq === embed.connectSeq && aia.pageOpen && aia.activeAccountId === acc.id;
+      const targetId = await providerTab(acc, current, { cold });
+      if (!current()) return;
       const sess = await api(`/profiles/${encodeURIComponent(profileId)}/live/session`, {
         method: "POST",
-        body: JSON.stringify({ width: sw, height: sh, dpr, quality: 85 }),
+        body: JSON.stringify({ width: sw, height: sh, dpr, quality: 85, target_id: targetId }),
       });
       if (cseq !== embed.connectSeq || !aia.pageOpen || embed.profileId !== profileId) return;
       applyEmbedMeta(sess);
@@ -1156,7 +1198,7 @@
         height: Math.round(window.outerHeight),
       };
       const acc = getActiveAccount();
-      if (acc) dockActiveAccount(acc, { forceBounds: true });
+      if (acc && !aia.busyIds.has(acc.id)) dockActiveAccount(acc, { forceBounds: true, realignOnly: true });
     }, 320);
   }
 
@@ -1174,7 +1216,7 @@
     }, 1100);
   }
 
-  async function dockActiveAccount(acc, { forceBounds = false } = {}) {
+  async function dockActiveAccount(acc, { forceBounds = false, realignOnly = false } = {}) {
     if (!acc || !aia.pageOpen) return;
     const seq = ++aia.activateSeq;
     const isWarm = acc.profile_status === "running";
@@ -1186,7 +1228,10 @@
         method: "POST",
         body: JSON.stringify({ bounds: rightBounds, force_bounds: Boolean(forceBounds) }),
       });
-      if (seq !== aia.activateSeq || !aia.pageOpen || !dock.active) return;
+      const current = () => seq === aia.activateSeq && aia.pageOpen && dock.active && aia.activeAccountId === acc.id;
+      if (!current()) return;
+      if (!realignOnly) await providerTab(acc, current, { cold: res?.launched, activate: true });
+      if (!current()) return;
       const updatedAcc = res?.account;
       if (updatedAcc) {
         const row = aia.allAccounts.find((x) => x.id === updatedAcc.id);
@@ -1305,10 +1350,8 @@
 
   async function activateAccountForEmbed(acc) {
     if (!acc || !aia.pageOpen) return;
-    if (embed.profileId === acc.profile_id && embed.ws && embed.ws.readyState <= WebSocket.OPEN) {
-      aia.embedAccountId = acc.id;
-      return;
-    }
+    if (aia.embedAccountId === acc.id && embed.profileId === acc.profile_id && embed.ws?.readyState <= WebSocket.OPEN) return;
+    if (embed.profileId) teardownEmbedStream();
     const seq = ++aia.activateSeq;
     aia.stageView = "web";
     localStorage.setItem("moltskin.aia.stageView", "web");
@@ -1319,7 +1362,7 @@
 
     // Paint cached preview immediately (0ms perceived switch) while activating & connecting WS
     const overlay = $("aiaEmbedOverlay");
-    const hadCached = paintCachedFrame(acc.profile_id);
+    const hadCached = paintCachedFrame(acc.id);
     if (!hadCached) {
       $("aiaEmbedCanvas").width = 0;
     }
@@ -1334,15 +1377,6 @@
 
     aia.busyIds.add(acc.id);
     try {
-      if (acc.profile_status === "running") {
-        // Already warm in background: touch LRU asynchronously and attach WS immediately (<100ms switch!)
-        api(`${EXT_API}/accounts/${encodeURIComponent(acc.id)}/activate`, {
-          method: "POST",
-          body: "{}",
-        }).catch(() => {});
-        await connectEmbedStream(acc.profile_id);
-        return;
-      }
       const res = await api(`${EXT_API}/accounts/${encodeURIComponent(acc.id)}/activate`, {
         method: "POST",
         body: "{}",
@@ -1365,7 +1399,7 @@
       }
       renderPoolBar();
       renderAccountList();
-      await connectEmbedStream(acc.profile_id);
+      await connectEmbedStream(acc, res?.launched);
       if (typeof refresh === "function") refresh({ silent: true, background: true }).catch(() => {});
     } catch (err) {
       if (seq !== aia.activateSeq) return;
@@ -1460,9 +1494,12 @@
     aia.busyIds.add(acc.id);
     renderStageHeaderAndBody();
     try {
-      await api(`/profiles/${encodeURIComponent(acc.profile_id)}/focus`, {
+      const res = await api(`/profiles/${encodeURIComponent(acc.profile_id)}/focus`, {
         method: "POST",
-        body: JSON.stringify({ url: acc.entry_url || "", launch_if_stopped: true }),
+        body: JSON.stringify({ launch_if_stopped: true }),
+      });
+      await providerTab(acc, () => aia.activeAccountId === acc.id && aia.pageOpen, {
+        cold: res?.launched_now, activate: true,
       });
       if (aia.activeAccountId === acc.id && aia.pageOpen) {
         aia.embedAccountId = "";

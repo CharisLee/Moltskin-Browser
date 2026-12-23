@@ -110,7 +110,7 @@ $("confirmBatch").onclick = async () => {
   const btn = $("confirmBatch");
   btn.disabled = true;
   btn.textContent = `创建中 0/${count}`;
-  let ok = 0, failed = 0, firstError = "";
+  let ok = 0, failed = 0, firstError = "", lastCreatedId = "";
   const batchUsedSignatures = [];
   const batchSigCounts = new Map();
   let hwPoolExhausted = false;
@@ -171,10 +171,11 @@ $("confirmBatch").onclick = async () => {
           };
         }
       }
-      await api("/profiles", {
+      const created = await api("/profiles", {
         method: "POST",
         body: JSON.stringify(rowPayload),
       });
+      lastCreatedId = created.id;
       if (rowHwSig) {
         batchUsedSignatures.push(rowHwSig);
         batchSigCounts.set(rowHwSig, (batchSigCounts.get(rowHwSig) || 0) + 1);
@@ -207,6 +208,7 @@ $("confirmBatch").onclick = async () => {
   if (failed > 0) summaryMsg += `，失败 ${failed} 个。首条错误：${firstError}`;
   toast(summaryMsg, failed > 0);
   await refresh();
+  revealCreatedProfile(lastCreatedId);
 };
 
 /* ---------------- 导入导出 ---------------- */

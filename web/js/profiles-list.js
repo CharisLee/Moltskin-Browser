@@ -461,6 +461,27 @@ function cardHtml(p) {
   </article>`;
 }
 
+// Preserve filters and explicit sort choices, including when creating from a later page.
+function revealCreatedProfile(id) {
+  if (!id || state.page !== "windows") return;
+  const index = filtered().findIndex((p) => p.id === id);
+  if (index < 0) return;
+  const page = Math.floor(index / state.pageSize) + 1;
+  if (state.pageNo !== page) {
+    state.pageNo = page;
+    renderList();
+  }
+  const list = $(state.view === "table" ? "rows" : "cards");
+  const item = list.querySelector(`[data-action="detail"][data-id="${CSS.escape(id)}"]`)?.closest("tr, .env-card");
+  if (!item) return;
+  const scroller = list.closest(".list-scroll");
+  if (scroller && index % state.pageSize === 0) scroller.scrollTop = 0;
+  else item.scrollIntoView({ block: "center", inline: "nearest" });
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    item.animate([{ backgroundColor: "var(--accent-soft)" }, { backgroundColor: "transparent" }], 2200);
+  }
+}
+
 function renderList() {
   if (_isColResizing) {
     _pendingRenderAfterResize = true;

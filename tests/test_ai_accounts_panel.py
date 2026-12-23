@@ -54,7 +54,7 @@ def test_account_panel_switch_quota_sort_and_drawer(account_panel):
 
     page = account_panel
     ids = {}
-    for alias, remaining in [("primary", 36), ("empty", 0), ("unknown", None), ("work", 92)]:
+    for alias, remaining in [("work", 92), ("empty", 0), ("unknown", None), ("primary", 36)]:
         account = store.create_account({"provider_id": "chatgpt", "alias": alias})
         ids[alias] = account["id"]
         with db.session() as conn:
@@ -74,6 +74,7 @@ def test_account_panel_switch_quota_sort_and_drawer(account_panel):
     drawer = page.locator("#aiaDetailCol")
     expect(rows).to_have_count(len(ids))
     expect(drawer).to_be_hidden()
+    expect(rows.first).to_have_attribute("data-aia-account", ids["primary"])
     expect(gauge).to_have_text("36%")
     expect(page.locator("#aiaReset")).to_contain_text("16:30")
     expect(page.locator("#aiaUsed")).to_have_text("64%")
@@ -137,9 +138,81 @@ def test_account_panel_switch_quota_sort_and_drawer(account_panel):
     page.click("#confirmProfile")
     expect(page.locator("#aiaProfBar")).to_have_count(0)
     expect(rows).to_have_count(len(ids) + 1)
+    expect(rows.first).to_contain_text("writer")
     expect(page.locator("#aiaIdentity")).to_contain_text("writer")
     expect(gauge).to_have_text("—")
+    store.set_pinned(ids["empty"], True)
+    page.reload()
+    expect(rows.first).to_have_attribute("data-aia-account", ids["empty"])
+    expect(rows.nth(1)).to_contain_text("writer")
     page.select_option("#aiaProviderFilter", "claude")
     expect(rows).to_have_count(1)
     expect(rows.first).to_contain_text("writer")
     assert not errors
+
+
+@pytest.mark.skipif(os.getenv("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1", reason="needs installed Chromium")
+def test_shared_window_opens_selected_provider_tab(account_panel):
+    from playwright.sync_api import expect
+
+    page = account_panel
+    muse = store.create_account({"provider_id": "muse", "alias": "video"})
+    pid = muse["profile_id"]
+    store.create_account({"provider_id": "claude", "profile_id": pid, "alias": "writer"})
+    with db.session() as conn:
+        conn.execute("UPDATE profiles SET status='running' WHERE id=?", (pid,))
+
+    # All browser control endpoints are simulated. No provider traffic or native OS focus.
+    root = f"**/api/v1/profiles/{pid}"
+    pages = [
+        {"target_id": "other", "url": "https://muse.ai.example.org/"},
+        {"target_id": "project", "url": "https://muse.ai/project/42"},
+    ]
+    calls = []
+
+    def browser_api(route):
+        req = route.request
+        path = urlsplit(req.url).path.split(pid + "/")[1]
+        body = req.post_data_json if req.method == "POST" else {}
+        calls.append((path, body))
+        result = {}
+        if path == "pages" and req.method == "GET":
+            result = {"pages": pages}
+        elif path == "pages":
+            result = {"target_id": "writer", "url": body["url"]}
+            pages.append(result)
+        route.fulfill(json={"data": result})
+
+    def warm(route):
+        route.fulfill(json={"data": {"already_running": True}})
+
+    page.goto("http://panel.test/#/extensions")
+    page.route(root + "/**", browser_api)
+    page.route("**/api/v1/ext/ai-accounts/accounts/*/activate", warm)
+    page.route("**/api/v1/ext/ai-accounts/accounts/*/dock", warm)
+    page.route("**/api/v1/ext/ai-accounts/dock/panel", lambda route: route.fulfill(
+        json={"data": {"ok": True, "bounds": route.request.post_data_json["bounds"]}},
+    ))
+    page.locator('[data-ext-tab="plugins"]').click()
+    page.locator('[data-app-plugin-open="ai_accounts"]').click()
+    page.select_option("#aiaProviderFilter", "muse")
+    expect(page.locator("#aiaIdentity")).to_contain_text("video")
+    with page.expect_request(root + "/live/session") as stream:
+        page.locator('[data-aia-launch-mode="embed"]').click()
+    assert stream.value.post_data_json.get("target_id") == "project"
+    with page.expect_request(root + "/live/session") as stream:
+        page.select_option("#aiaProviderFilter", "claude")
+    assert stream.value.post_data_json.get("target_id") == "writer"
+    page.locator('[data-aia-view="quota"]').click()
+    page.select_option("#aiaProviderFilter", "muse")
+    with page.expect_request(root + "/pages/activate") as popup:
+        page.locator('[data-aia-launch-mode="window"]').click()
+    assert popup.value.post_data_json["target_id"] == "project"
+    with page.expect_request(root + "/pages/activate") as dock:
+        page.locator('[data-aia-launch-mode="dock"]').click()
+    assert dock.value.post_data_json["target_id"] == "project"
+    with page.expect_request(root + "/pages/activate") as switched:
+        page.locator('[data-aia-rail="claude"]').click()
+    assert switched.value.post_data_json["target_id"] == "writer"
+    assert [body["url"] for path, body in calls if path == "pages" and "url" in body] == ["https://claude.ai/new"]
+    assert not any(path == "pages/navigate" for path, _ in calls)

@@ -75,7 +75,7 @@ function loadSortPref() {
       return { sort: saved.sort, order: saved.order };
     }
   } catch { /* ignore */ }
-  return { sort: "sequence", order: "asc" };
+  return { sort: "created_at", order: "desc" };
 }
 function saveSortPref() {
   try {

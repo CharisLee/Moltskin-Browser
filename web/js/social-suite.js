@@ -361,7 +361,19 @@ function renderSocialPlatformPicker() {
       const cur = getSelectedSocialPlatformList();
       const adding = !cur.includes(k);
       const next = adding ? [...cur, k] : cur.filter((x) => x !== k);
+      const mode = $("fStartupPage").value;
+      const previous = platformStartupUrls(cur);
+      const current = parseStartupUrlsInput("f");
+      const followsSelection = mode === "default" || (mode === "custom" && previous.length &&
+        previous.length === current.length && previous.every((url, i) => url === current[i]));
       setSelectedSocialPlatforms(next, adding ? k : "");
+      // Keep an explicit startup choice (including hand-edited project links) intact.
+      if (followsSelection) {
+        const urls = platformStartupUrls(next);
+        $("fStartupPage").value = urls.length ? "custom" : "default";
+        $("fStartupUrls").value = urls.join("\n");
+        renderEditorSettings();
+      }
     };
   });
 }
@@ -410,9 +422,7 @@ $("fAccountPass").addEventListener("input", () => { flushActiveSocialCredDraft()
 $("fTotpSecret").addEventListener("input", () => { flushActiveSocialCredDraft(); });
 renderSocialPlatformPicker();
 
-$("fApplyPlatformUrl").onclick = () => {
-  flushActiveSocialCredDraft();
-  const keys = String($("fSocialPlatform").value || "").split(",").map((x) => x.trim()).filter(Boolean);
+function platformStartupUrls(keys) {
   const normalizeUrl = (u) => {
     const s = String(u || "").trim();
     if (!s) return "";
@@ -421,6 +431,13 @@ $("fApplyPlatformUrl").onclick = () => {
   const urls = keys
     .map((k) => normalizeUrl(SOCIAL_META[k]?.url || getSocialCredDraft(k)?.site_url || ""))
     .filter(Boolean);
+  return [...new Set(urls)].slice(0, 10);
+}
+
+$("fApplyPlatformUrl").onclick = () => {
+  flushActiveSocialCredDraft();
+  const keys = getSelectedSocialPlatformList();
+  const urls = platformStartupUrls(keys);
   if (!urls.length) {
     return toast(
       keys.some((k) => k === "custom" || k === "email")

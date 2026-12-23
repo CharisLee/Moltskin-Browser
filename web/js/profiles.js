@@ -1167,6 +1167,7 @@ $("confirmProfile").onclick = async () => {
     if (profileForm === form) closeModal("profileMask");
     await refreshProxies();
     await refresh();
+    if (!isEditing) revealCreatedProfile(savedProfile?.id);
   } catch (err) {
     if (profileForm !== form) return;
     if (err.code === "PROFILE_NAME_EXISTS") return reportNameError("已有同名窗口，请换一个名称");

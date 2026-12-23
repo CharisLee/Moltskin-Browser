@@ -108,6 +108,11 @@ function beginInlineSeqEdit(id, btnEl) {
       if (orderMap.has(item.id)) item.sort_order = orderMap.get(item.id);
     }
     invalidateProfileSeqCache();
+    state.sort = "sequence";
+    state.order = "asc";
+    saveSortPref();
+    const index = filtered().findIndex((p) => p.id === id);
+    if (index >= 0) state.pageNo = Math.floor(index / state.pageSize) + 1;
     renderList();
 
     try {
@@ -394,6 +399,7 @@ async function duplicateProfile(id) {
     const data = await api(`/profiles/${id}/duplicate`, { method: "POST" });
     toast(`已复制：${data.name}`);
     await refresh();
+    revealCreatedProfile(data.id);
   } catch (err) { toast(err.message, true); }
 }
 async function trashProfile(id) {
