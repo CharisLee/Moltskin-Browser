@@ -61,6 +61,7 @@ from .agent_providers import (  # noqa: F401
     AgentError,
     _anthropic_messages_url,
     _candidate_models_urls,
+    _candidate_openai_chat_urls,
     _decrypt_safe,
     _extract_models_from_payload,
     _load_decrypted_api_key,
@@ -542,6 +543,43 @@ def _build_anthropic_request_payload(messages: list[dict[str, Any]], model: str)
 
 
 
+def _extract_api_error_message(obj: Any) -> str:
+    """Extract an upstream error message embedded inside an HTTP 200 JSON or SSE payload."""
+    if not isinstance(obj, dict):
+        return ""
+    err = obj.get("error")
+    if err:
+        if isinstance(err, dict):
+            return str(err.get("message") or err.get("msg") or err.get("detail") or err.get("type") or err).strip()
+        return str(err).strip()
+    if obj.get("type") == "error":
+        return str(obj.get("message") or obj.get("msg") or obj.get("detail") or "上游返回错误事件").strip()
+    # Common Chinese relay / gateway HTTP 200 error envelopes without `choices` / `content`
+    if "choices" not in obj and "content" not in obj:
+        code = obj.get("code")
+        if code not in (None, 0, 200, "0", "200"):
+            msg = str(obj.get("msg") or obj.get("message") or obj.get("detail") or "").strip()
+            if msg:
+                return f"[{code}] {msg}"
+    return ""
+
+
+def _coerce_text_content(val: Any) -> str:
+    if isinstance(val, str):
+        return val
+    if isinstance(val, list):
+        parts: list[str] = []
+        for item in val:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict):
+                txt = item.get("text") if isinstance(item.get("text"), str) else item.get("content")
+                if isinstance(txt, str):
+                    parts.append(txt)
+        return "".join(parts)
+    return ""
+
+
 def _stream_anthropic_messages(
     messages: list[dict[str, Any]],
     *,
@@ -553,9 +591,45 @@ def _stream_anthropic_messages(
 ) -> Iterator[dict[str, Any]]:
     payload = _build_anthropic_request_payload(messages, model)
     content_parts: list[str] = []
+    reasoning_parts: list[str] = []
     tool_map: dict[int, dict[str, str]] = {}
     usage_in = 0
     usage_out = 0
+    non_sse_lines: list[str] = []
+
+    def _consume_anthropic_json(body_obj: Any) -> Iterator[dict[str, Any]]:
+        nonlocal usage_in, usage_out
+        err_msg = _extract_api_error_message(body_obj)
+        if err_msg:
+            raise AgentError(f"{provider_name} API 错误：{err_msg}")
+        if not isinstance(body_obj, dict) or not isinstance(body_obj.get("content"), list):
+            raise AgentError(f"{provider_name} 返回了非标准 Anthropic JSON 响应，请检查接口地址与模型名")
+        u = body_obj.get("usage") or {}
+        if isinstance(u, dict):
+            if u.get("input_tokens"):
+                usage_in = int(u["input_tokens"])
+            if u.get("output_tokens"):
+                usage_out = int(u["output_tokens"])
+        for idx, cb in enumerate(body_obj.get("content") or []):
+            if not isinstance(cb, dict):
+                continue
+            ctype_b = cb.get("type")
+            if ctype_b == "thinking" and cb.get("thinking"):
+                t_val = str(cb["thinking"])
+                reasoning_parts.append(t_val)
+                yield {"type": "reasoning", "delta": t_val}
+            elif ctype_b == "text" and cb.get("text"):
+                txt_val = str(cb["text"])
+                content_parts.append(txt_val)
+                yield {"type": "text", "delta": txt_val}
+            elif ctype_b == "tool_use":
+                raw_in = cb.get("input")
+                args_str = json.dumps(raw_in, ensure_ascii=False) if isinstance(raw_in, dict) else str(raw_in or "{}")
+                tool_map[idx] = {
+                    "id": str(cb.get("id") or f"toolu_{uuid.uuid4().hex[:10]}"),
+                    "name": str(cb.get("name") or ""),
+                    "arguments": args_str,
+                }
 
     try:
         with httpx.Client(timeout=httpx.Timeout(95.0, connect=15.0), trust_env=_should_trust_env(base_url)) as client:
@@ -577,51 +651,77 @@ def _stream_anthropic_messages(
                         msg = raw_err[:240]
                     raise AgentError(f"{provider_name} API 错误 (HTTP {resp.status_code})：{msg}")
 
-                for line in resp.iter_lines():
-                    if cancel_event.is_set():
-                        raise AgentError("已手动停止当前 Agent 任务")
-                    if not line or not line.startswith("data:"):
-                        continue
-                    data_str = line[5:].strip()
-                    if not data_str or data_str == "[DONE]":
-                        continue
+                ctype = (resp.headers.get("content-type") or "").lower()
+                if "application/json" in ctype:
+                    raw_body = resp.read().decode("utf-8", errors="replace").strip()
                     try:
-                        chunk = json.loads(data_str)
-                    except json.JSONDecodeError:
-                        continue
-                    ev_type = chunk.get("type")
-                    if ev_type == "message_start":
-                        u = (chunk.get("message") or {}).get("usage") or {}
-                        if u.get("input_tokens"):
-                            usage_in = int(u["input_tokens"])
-                    elif ev_type == "message_delta":
-                        u = chunk.get("usage") or {}
-                        if u.get("output_tokens"):
-                            usage_out = int(u["output_tokens"])
-                    elif ev_type == "content_block_start":
-                        idx = int(chunk.get("index", 0))
-                        cb = chunk.get("content_block") or {}
-                        if cb.get("type") == "tool_use":
-                            tool_map[idx] = {
-                                "id": str(cb.get("id") or f"toolu_{uuid.uuid4().hex[:10]}"),
-                                "name": str(cb.get("name") or ""),
-                                "arguments": "",
-                            }
-                    elif ev_type == "content_block_delta":
-                        idx = int(chunk.get("index", 0))
-                        delta = chunk.get("delta") or {}
-                        dtype = delta.get("type")
-                        if dtype == "text_delta" and delta.get("text"):
-                            content_parts.append(delta["text"])
-                            yield {"type": "text", "delta": delta["text"]}
-                        elif dtype == "thinking_delta" and delta.get("thinking"):
-                            yield {"type": "reasoning", "delta": delta["thinking"]}
-                        elif dtype == "input_json_delta" and delta.get("partial_json") and idx in tool_map:
-                            tool_map[idx]["arguments"] += delta["partial_json"]
-                    elif ev_type == "message_stop":
-                        break
+                        parsed_body = json.loads(raw_body)
+                    except ValueError as exc:
+                        raise AgentError(f"{provider_name} 返回了非 JSON 响应：{raw_body[:180]}") from exc
+                    yield from _consume_anthropic_json(parsed_body)
+                else:
+                    for line in resp.iter_lines():
+                        if cancel_event.is_set():
+                            raise AgentError("已手动停止当前 Agent 任务")
+                        if not line:
+                            continue
+                        if not line.startswith("data:"):
+                            if not line.startswith(("event:", ":")) and len(non_sse_lines) < 12:
+                                non_sse_lines.append(line.strip())
+                            continue
+                        data_str = line[5:].strip()
+                        if not data_str or data_str == "[DONE]":
+                            continue
+                        try:
+                            chunk = json.loads(data_str)
+                        except json.JSONDecodeError:
+                            continue
+                        err_msg = _extract_api_error_message(chunk)
+                        if err_msg:
+                            raise AgentError(f"{provider_name} 接口流式错误：{err_msg}")
+                        ev_type = chunk.get("type")
+                        if ev_type == "message_start":
+                            u = (chunk.get("message") or {}).get("usage") or {}
+                            if u.get("input_tokens"):
+                                usage_in = int(u["input_tokens"])
+                        elif ev_type == "message_delta":
+                            u = chunk.get("usage") or {}
+                            if u.get("output_tokens"):
+                                usage_out = int(u["output_tokens"])
+                        elif ev_type == "content_block_start":
+                            idx = int(chunk.get("index", 0))
+                            cb = chunk.get("content_block") or {}
+                            if cb.get("type") == "tool_use":
+                                tool_map[idx] = {
+                                    "id": str(cb.get("id") or f"toolu_{uuid.uuid4().hex[:10]}"),
+                                    "name": str(cb.get("name") or ""),
+                                    "arguments": "",
+                                }
+                        elif ev_type == "content_block_delta":
+                            idx = int(chunk.get("index", 0))
+                            delta = chunk.get("delta") or {}
+                            dtype = delta.get("type")
+                            if dtype == "text_delta" and delta.get("text"):
+                                content_parts.append(delta["text"])
+                                yield {"type": "text", "delta": delta["text"]}
+                            elif dtype == "thinking_delta" and delta.get("thinking"):
+                                reasoning_parts.append(delta["thinking"])
+                                yield {"type": "reasoning", "delta": delta["thinking"]}
+                            elif dtype == "input_json_delta" and delta.get("partial_json") and idx in tool_map:
+                                tool_map[idx]["arguments"] += delta["partial_json"]
+                        elif ev_type == "message_stop":
+                            break
     except httpx.HTTPError as exc:
         raise AgentError(f"网络请求 {provider_name} 失败：{exc}") from exc
+
+    if not content_parts and not reasoning_parts and not tool_map and non_sse_lines:
+        raw_fallback = "\n".join(non_sse_lines).strip()
+        try:
+            yield from _consume_anthropic_json(json.loads(raw_fallback))
+        except AgentError:
+            raise
+        except Exception:  # noqa: BLE001
+            pass
 
     tool_calls_out: list[dict[str, Any]] = []
     for idx in sorted(tool_map):
@@ -633,6 +733,11 @@ def _stream_anthropic_messages(
                 "function": {"name": item["name"], "arguments": item["arguments"] or "{}"},
             }
         )
+
+    if not content_parts and not reasoning_parts and not tool_calls_out:
+        sample = " ".join(non_sse_lines)[:200].strip()
+        extra = f"；响应片段：{sample}" if sample else "（请检查接口地址、模型兼容性或上游状态）"
+        raise AgentError(f"{provider_name}（{model}）未返回任何有效内容{extra}")
 
     assistant_msg: dict[str, Any] = {
         "role": "assistant",
@@ -699,69 +804,153 @@ def stream_deepseek_completion(
     tool_map: dict[int, dict[str, str]] = {}
     usage_in = 0
     usage_out = 0
+    non_sse_lines: list[str] = []
 
+    def _consume_openai_chunk(chunk: Any) -> Iterator[dict[str, Any]]:
+        nonlocal usage_in, usage_out
+        err_msg = _extract_api_error_message(chunk)
+        if err_msg:
+            raise AgentError(f"{prov_name} 接口返回错误：{err_msg}")
+        if not isinstance(chunk, dict):
+            return
+        u = chunk.get("usage")
+        if isinstance(u, dict):
+            if u.get("prompt_tokens") is not None:
+                usage_in = int(u["prompt_tokens"])
+            if u.get("completion_tokens") is not None:
+                usage_out = int(u["completion_tokens"])
+        choices = chunk.get("choices") or []
+        if not choices or not isinstance(choices[0], dict):
+            return
+        delta = choices[0].get("delta") or choices[0].get("message") or {}
+        if not isinstance(delta, dict):
+            return
+
+        r_delta = _coerce_text_content(
+            delta.get("reasoning_content") or delta.get("reasoning") or delta.get("thinking")
+        )
+        if r_delta:
+            reasoning_parts.append(r_delta)
+            yield {"type": "reasoning", "delta": r_delta}
+
+        c_delta = _coerce_text_content(delta.get("content"))
+        if c_delta:
+            content_parts.append(c_delta)
+            yield {"type": "text", "delta": c_delta}
+
+        for tc_pos, tc in enumerate(delta.get("tool_calls") or []):
+            if not isinstance(tc, dict):
+                continue
+            raw_idx = tc.get("index")
+            if raw_idx is not None:
+                idx = int(raw_idx)
+            elif tc.get("id") and any(v.get("id") != tc.get("id") for v in tool_map.values()):
+                idx = len(tool_map)
+            else:
+                idx = tc_pos
+            entry = tool_map.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+            if tc.get("id"):
+                entry["id"] = str(tc["id"])
+            fn = tc.get("function") or {}
+            if isinstance(fn, dict):
+                if fn.get("name"):
+                    entry["name"] += str(fn["name"])
+                raw_args = fn.get("arguments")
+                if isinstance(raw_args, dict):
+                    entry["arguments"] = json.dumps(raw_args, ensure_ascii=False)
+                elif raw_args:
+                    entry["arguments"] += str(raw_args)
+
+    def _consume_sse_lines(lines: Iterator[str]) -> Iterator[dict[str, Any]]:
+        for line in lines:
+            if cancel_event.is_set():
+                raise AgentError("已手动停止当前 Agent 任务")
+            if not line:
+                continue
+            if not line.startswith("data:"):
+                if not line.startswith(("event:", ":")) and len(non_sse_lines) < 12:
+                    non_sse_lines.append(line.strip())
+                continue
+            data_str = line[5:].strip()
+            if not data_str or data_str == "[DONE]":
+                if data_str == "[DONE]":
+                    break
+                continue
+            try:
+                chunk = json.loads(data_str)
+            except json.JSONDecodeError:
+                continue
+            yield from _consume_openai_chunk(chunk)
+
+    chat_urls = _candidate_openai_chat_urls(target["base_url"])
     try:
         with httpx.Client(timeout=httpx.Timeout(90.0, connect=15.0), trust_env=_should_trust_env(target["base_url"])) as client:
-            with client.stream(
-                "POST",
-                _openai_chat_url(target["base_url"]),
-                headers=headers,
-                json=payload,
-            ) as resp:
-                if resp.status_code >= 400:
-                    raw_err = resp.read().decode("utf-8", errors="replace")
-                    try:
-                        err_obj = json.loads(raw_err).get("error")
-                        msg = err_obj.get("message") if isinstance(err_obj, dict) else (str(err_obj) if err_obj else raw_err[:240])
-                    except Exception:  # noqa: BLE001
-                        msg = raw_err[:240]
-                    raise AgentError(f"{prov_name} API 错误 (HTTP {resp.status_code})：{msg}")
+            for url_idx, chat_url in enumerate(chat_urls):
+                has_fallback_url = url_idx + 1 < len(chat_urls)
+                non_sse_lines.clear()
+                with client.stream(
+                    "POST",
+                    chat_url,
+                    headers=headers,
+                    json=payload,
+                ) as resp:
+                    if resp.status_code >= 400:
+                        if has_fallback_url and resp.status_code in (404, 405):
+                            resp.read()
+                            continue
+                        raw_err = resp.read().decode("utf-8", errors="replace")
+                        try:
+                            err_obj = json.loads(raw_err).get("error")
+                            msg = err_obj.get("message") if isinstance(err_obj, dict) else (str(err_obj) if err_obj else raw_err[:240])
+                        except Exception:  # noqa: BLE001
+                            msg = raw_err[:240]
+                        raise AgentError(f"{prov_name} API 错误 (HTTP {resp.status_code})：{msg}")
 
-                for line in resp.iter_lines():
-                    if cancel_event.is_set():
-                        raise AgentError("已手动停止当前 Agent 任务")
-                    if not line or not line.startswith("data:"):
-                        continue
-                    data_str = line[5:].strip()
-                    if data_str == "[DONE]":
+                    ctype = (resp.headers.get("content-type") or "").lower()
+                    if "text/event-stream" in ctype:
+                        yield from _consume_sse_lines(resp.iter_lines())
                         break
-                    try:
-                        chunk = json.loads(data_str)
-                    except json.JSONDecodeError:
+
+                    raw_body = resp.read().decode("utf-8", errors="replace").strip()
+                    low_head = raw_body[:64].lower()
+                    if "text/html" in ctype or low_head.startswith(("<!doctype", "<html")):
+                        if has_fallback_url:
+                            continue
+                        raise AgentError(
+                            f"{prov_name} 接口返回了 HTML 网页而非 OpenAI 对话格式（请检查 Base URL 是否缺少 /v1）：{raw_body[:160]}"
+                        )
+                    if raw_body.startswith("{"):
+                        try:
+                            parsed_obj = json.loads(raw_body)
+                        except ValueError as exc:
+                            raise AgentError(f"{prov_name} 返回了无法解析的 JSON 响应：{raw_body[:180]}") from exc
+                        err_msg = _extract_api_error_message(parsed_obj)
+                        if err_msg:
+                            raise AgentError(f"{prov_name} API 错误：{err_msg}")
+                        if isinstance(parsed_obj, dict) and isinstance(parsed_obj.get("choices"), list) and parsed_obj["choices"]:
+                            yield from _consume_openai_chunk(parsed_obj)
+                            break
+                        raise AgentError(f"{prov_name} 返回了非标准 JSON 响应（缺少 choices 字段）：{raw_body[:200]}")
+                    if "data:" in raw_body:
+                        yield from _consume_sse_lines(iter(raw_body.splitlines()))
+                        break
+                    if has_fallback_url:
                         continue
-                    u = chunk.get("usage")
-                    if isinstance(u, dict):
-                        if u.get("prompt_tokens") is not None:
-                            usage_in = int(u["prompt_tokens"])
-                        if u.get("completion_tokens") is not None:
-                            usage_out = int(u["completion_tokens"])
-                    choices = chunk.get("choices") or []
-                    if not choices:
-                        continue
-                    delta = choices[0].get("delta") or {}
-
-                    r_delta = delta.get("reasoning_content")
-                    if r_delta:
-                        reasoning_parts.append(r_delta)
-                        yield {"type": "reasoning", "delta": r_delta}
-
-                    c_delta = delta.get("content")
-                    if c_delta:
-                        content_parts.append(c_delta)
-                        yield {"type": "text", "delta": c_delta}
-
-                    for tc in delta.get("tool_calls") or []:
-                        idx = int(tc.get("index", 0))
-                        entry = tool_map.setdefault(idx, {"id": "", "name": "", "arguments": ""})
-                        if tc.get("id"):
-                            entry["id"] = tc["id"]
-                        fn = tc.get("function") or {}
-                        if fn.get("name"):
-                            entry["name"] += fn["name"]
-                        if fn.get("arguments"):
-                            entry["arguments"] += fn["arguments"]
+                    raise AgentError(
+                        f"{prov_name} 接口返回了非 OpenAI 对话格式（HTTP {resp.status_code}，{ctype or 'unknown'}）：{raw_body[:180]}"
+                    )
     except httpx.HTTPError as exc:
         raise AgentError(f"网络请求 {prov_name} 失败：{exc}") from exc
+
+    if not content_parts and not reasoning_parts and not tool_map and non_sse_lines:
+        raw_fallback = "\n".join(non_sse_lines).strip()
+        if raw_fallback.startswith("{"):
+            try:
+                parsed_fb = json.loads(raw_fallback)
+            except ValueError:
+                parsed_fb = None
+            if parsed_fb is not None:
+                yield from _consume_openai_chunk(parsed_fb)
 
     tool_calls_out: list[dict[str, Any]] = []
     for idx in sorted(tool_map):
@@ -773,6 +962,15 @@ def stream_deepseek_completion(
                 "function": {"name": item["name"], "arguments": item["arguments"] or "{}"},
             }
         )
+
+    if not content_parts and not reasoning_parts and not tool_calls_out:
+        sample = " ".join(non_sse_lines)[:200].strip()
+        extra = (
+            f"；响应片段：{sample}"
+            if sample
+            else "（上游返回了空内容；常见原因：Base URL 路径有误、该模型不支持工具调用 tools 或上游流中断）"
+        )
+        raise AgentError(f"{prov_name}（{eff_model}）未返回任何有效内容{extra}")
 
     assistant_msg: dict[str, Any] = {
         "role": "assistant",

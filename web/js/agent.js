@@ -9,6 +9,7 @@ async function consumeAgentSSE(path, payload, botContainer) {
   let reasoningEl = null;
   let textEl = null;
   let rawTextBuf = "";
+  let hasVisibleOutput = false;
   const stepEls = new Map();
 
   const resetTextSegment = () => {
@@ -45,167 +46,191 @@ async function consumeAgentSSE(path, payload, botContainer) {
     const decoder = new TextDecoder("utf-8");
     let buf = "";
 
+    const processFrame = (rawFrame) => {
+      const frame = String(rawFrame || "").trim();
+      if (!frame.startsWith("data:")) return;
+      let ev;
+      try { ev = JSON.parse(frame.slice(5).trim()); } catch (_) { return; }
+
+      if (ev.type === "session") {
+        agentState.sessionId = ev.session_id || agentState.sessionId;
+        if (ev.title) {
+          agentState.title = ev.title;
+          syncAgentModeUI();
+        }
+      } else if (ev.type === "reasoning") {
+        hasVisibleOutput = true;
+        if (!reasoningEl) {
+          reasoningEl = document.createElement("details");
+          reasoningEl.className = "agent-reasoning";
+          reasoningEl.open = true;
+          reasoningEl.innerHTML = `<summary>思考过程</summary><pre></pre>`;
+          botContainer.appendChild(reasoningEl);
+        }
+        reasoningEl.querySelector("pre").textContent += ev.delta || "";
+        resetTextSegment();
+      } else if (ev.type === "text") {
+        hasVisibleOutput = true;
+        if (reasoningEl) reasoningEl.open = false;
+        rawTextBuf += ev.delta || "";
+        ensureTextEl().innerHTML = renderAgentMarkdown(rawTextBuf);
+      } else if (ev.type === "step_start") {
+        hasVisibleOutput = true;
+        resetTextSegment();
+        markAiStepStart(ev.call_id, ev.tool, ev.profile, ev.profiles, ev.title || "");
+        const step = document.createElement("div");
+        step.className = "agent-step";
+        step.innerHTML = `
+          <span class="agent-step-ico"><svg class="agent-spin-svg" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-opacity="0.18" stroke-width="1.8"/><path d="M8 2a6 6 0 0 1 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+          <div class="agent-step-body">
+            <strong>${esc(ev.title || ev.tool)}</strong>
+            ${ev.detail ? `<small>${esc(ev.detail)}</small>` : `<small>执行中…</small>`}
+          </div>`;
+        botContainer.appendChild(step);
+        stepEls.set(ev.call_id, step);
+      } else if (ev.type === "step_done") {
+        hasVisibleOutput = true;
+        markAiStepDone(ev.call_id);
+        const step = stepEls.get(ev.call_id);
+        if (step) {
+          step.className = "agent-step " + (ev.ok ? "ok" : "err");
+          step.querySelector(".agent-step-ico").innerHTML = agentStepIcon(ev.ok ? "ok" : "err");
+          const sub = step.querySelector("small");
+          if (sub) sub.textContent = agentStepSummary(ev);
+        }
+        if (ev.tool === "stop_profile" && ev.profile?.id) {
+          if (typeof stopProfileAiActing === "function") stopProfileAiActing(ev.profile.id);
+          teardownMonitorStream(ev.profile.id);
+        }
+        if (Array.isArray(ev.window_frames) && ev.window_frames.length) {
+          for (const wf of ev.window_frames) {
+            if (wf.preview_image) upsertMonitorFrame(wf.profile, wf.preview_image);
+          }
+          if (ev.window_frames.length > 1) {
+            agentState.userChoseSingle = false;
+            agentState.monitorGrid = true;
+            renderAgentMonitor();
+          }
+        } else if (ev.preview_image) {
+          upsertMonitorFrame(ev.profile, ev.preview_image);
+        }
+        if (ev.cursors && typeof ev.cursors === "object") {
+          for (const [cpid, cmsg] of Object.entries(ev.cursors)) {
+            if (cmsg) _handleAiCursorPacket(cpid, { ...cmsg, replay: true });
+          }
+        }
+        if (ev.card) {
+          botContainer.appendChild(renderStructuredCard(ev.card));
+        }
+        if ((ev.tool === "schedule_calendar_post" || ev.tool === "manage_calendar_post") && ev.ok) {
+          if (typeof window.loadSocialCalendar === "function") {
+            window.loadSocialCalendar();
+          }
+          if (ev.tool === "schedule_calendar_post") {
+            const calJump = document.createElement("button");
+            calJump.type = "button";
+            calJump.className = "btn small";
+            calJump.style.marginTop = "6px";
+            calJump.textContent = "前往定时发帖日历查看";
+            calJump.onclick = () => {
+              if (!document.getElementById("page-social-calendar")) {
+                toast("请先在「扩展中心 → 工作台插件」启用社媒运营工作台", true);
+                return;
+              }
+              if (typeof window.setWorkspaceMode === "function") window.setWorkspaceMode("social", false);
+              go("social-calendar");
+            };
+            botContainer.appendChild(calJump);
+          }
+        }
+        if (ev.tool === "check_proxy_purity" && ev.ok && typeof refreshProxies === "function") {
+          refreshProxies().catch(() => {});
+        }
+        if (ev.tool === "ai_window_manage" && ev.ok) {
+          if (typeof window.loadAiWebHub === "function") window.loadAiWebHub();
+          refresh({ silent: true }).catch(() => {});
+        }
+        if (ev.tool === "create_recurring_schedule" && ev.ok && typeof refreshSchedules === "function") {
+          refreshSchedules().catch(() => {});
+        }
+        if (["create_profile", "launch_profile", "batch_launch_profiles", "batch_dispatch_windows", "stop_profile", "assign_profile_proxy", "warmup_profile"].includes(ev.tool)) {
+          refresh({ silent: true }).catch(() => {});
+        }
+      } else if (ev.type === "confirm_required") {
+        hasVisibleOutput = true;
+        resetTextSegment();
+        const gateProfs = Array.isArray(ev.profiles) && ev.profiles.length ? ev.profiles : (ev.profile ? [ev.profile] : []);
+        agentState.awaitingConfirmPids = new Set(gateProfs.map((p) => p?.id).filter(Boolean));
+        if (Array.isArray(ev.window_frames) && ev.window_frames.length) {
+          for (const wf of ev.window_frames) {
+            if (wf.preview_image) upsertMonitorFrame(wf.profile, wf.preview_image);
+          }
+        } else {
+          for (const gp of gateProfs) {
+            if (gp?.id && gp.status === "running" && !agentState.windowFrames.has(gp.id)) {
+              upsertMonitorFrame(gp, "");
+            }
+          }
+        }
+        if (ev.cursors && typeof ev.cursors === "object") {
+          for (const [cpid, cmsg] of Object.entries(ev.cursors)) {
+            if (cmsg) _handleAiCursorPacket(cpid, { ...cmsg, replay: true });
+          }
+        }
+        syncAgentMonitorChrome();
+        botContainer.appendChild(buildInteractiveConfirmCard(ev, botContainer));
+      } else if (ev.type === "confirm_resolved") {
+        agentState.awaitingConfirmPids.clear();
+        syncAgentMonitorChrome();
+      } else if (ev.type === "notice") {
+        hasVisibleOutput = true;
+        resetTextSegment();
+        botContainer.appendChild(renderAgentNoticeEl(ev));
+      } else if (ev.type === "error") {
+        hasVisibleOutput = true;
+        const errBox = document.createElement("div");
+        errBox.className = "agent-bot-err";
+        errBox.textContent = ev.message || "发生错误";
+        if (ev.code === "NO_API_KEY") {
+          const cfgBtn = document.createElement("button");
+          cfgBtn.type = "button";
+          cfgBtn.className = "btn small";
+          cfgBtn.style.marginLeft = "8px";
+          cfgBtn.textContent = "前往设置配置";
+          cfgBtn.onclick = () => {
+            go("settings");
+            window.openSettingsSection?.("ai");
+            setTimeout(() => $("sDeepseekKey")?.focus(), 80);
+          };
+          errBox.appendChild(cfgBtn);
+        }
+        botContainer.appendChild(errBox);
+      }
+      scrollAgentBottom();
+    };
+
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
-      buf += decoder.decode(value, { stream: true });
+      buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
       let sepIdx;
       while ((sepIdx = buf.indexOf("\n\n")) !== -1) {
-        const frame = buf.slice(0, sepIdx).trim();
+        const frame = buf.slice(0, sepIdx);
         buf = buf.slice(sepIdx + 2);
-        if (!frame.startsWith("data:")) continue;
-        let ev;
-        try { ev = JSON.parse(frame.slice(5).trim()); } catch (_) { continue; }
-
-        if (ev.type === "session") {
-          agentState.sessionId = ev.session_id || agentState.sessionId;
-          if (ev.title) {
-            agentState.title = ev.title;
-            syncAgentModeUI();
-          }
-        } else if (ev.type === "reasoning") {
-          if (!reasoningEl) {
-            reasoningEl = document.createElement("details");
-            reasoningEl.className = "agent-reasoning";
-            reasoningEl.open = true;
-            reasoningEl.innerHTML = `<summary>思考过程</summary><pre></pre>`;
-            botContainer.appendChild(reasoningEl);
-          }
-          reasoningEl.querySelector("pre").textContent += ev.delta || "";
-          resetTextSegment();
-        } else if (ev.type === "text") {
-          if (reasoningEl) reasoningEl.open = false;
-          rawTextBuf += ev.delta || "";
-          ensureTextEl().innerHTML = renderAgentMarkdown(rawTextBuf);
-        } else if (ev.type === "step_start") {
-          resetTextSegment();
-          markAiStepStart(ev.call_id, ev.tool, ev.profile, ev.profiles, ev.title || "");
-          const step = document.createElement("div");
-          step.className = "agent-step";
-          step.innerHTML = `
-            <span class="agent-step-ico"><svg class="agent-spin-svg" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-opacity="0.18" stroke-width="1.8"/><path d="M8 2a6 6 0 0 1 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
-            <div class="agent-step-body">
-              <strong>${esc(ev.title || ev.tool)}</strong>
-              ${ev.detail ? `<small>${esc(ev.detail)}</small>` : `<small>执行中…</small>`}
-            </div>`;
-          botContainer.appendChild(step);
-          stepEls.set(ev.call_id, step);
-        } else if (ev.type === "step_done") {
-          markAiStepDone(ev.call_id);
-          const step = stepEls.get(ev.call_id);
-          if (step) {
-            step.className = "agent-step " + (ev.ok ? "ok" : "err");
-            step.querySelector(".agent-step-ico").innerHTML = agentStepIcon(ev.ok ? "ok" : "err");
-            const sub = step.querySelector("small");
-            if (sub) sub.textContent = agentStepSummary(ev);
-          }
-          if (ev.tool === "stop_profile" && ev.profile?.id) {
-            if (typeof stopProfileAiActing === "function") stopProfileAiActing(ev.profile.id);
-            teardownMonitorStream(ev.profile.id);
-          }
-          if (Array.isArray(ev.window_frames) && ev.window_frames.length) {
-            for (const wf of ev.window_frames) {
-              if (wf.preview_image) upsertMonitorFrame(wf.profile, wf.preview_image);
-            }
-            if (ev.window_frames.length > 1) {
-              agentState.userChoseSingle = false;
-              agentState.monitorGrid = true;
-              renderAgentMonitor();
-            }
-          } else if (ev.preview_image) {
-            upsertMonitorFrame(ev.profile, ev.preview_image);
-          }
-          if (ev.cursors && typeof ev.cursors === "object") {
-            for (const [cpid, cmsg] of Object.entries(ev.cursors)) {
-              if (cmsg) _handleAiCursorPacket(cpid, { ...cmsg, replay: true });
-            }
-          }
-          if (ev.card) {
-            botContainer.appendChild(renderStructuredCard(ev.card));
-          }
-          if ((ev.tool === "schedule_calendar_post" || ev.tool === "manage_calendar_post") && ev.ok) {
-            if (typeof window.loadSocialCalendar === "function") {
-              window.loadSocialCalendar();
-            }
-            if (ev.tool === "schedule_calendar_post") {
-              const calJump = document.createElement("button");
-              calJump.type = "button";
-              calJump.className = "btn small";
-              calJump.style.marginTop = "6px";
-              calJump.textContent = "前往定时发帖日历查看";
-              calJump.onclick = () => {
-                if (!document.getElementById("page-social-calendar")) {
-                  toast("请先在「扩展中心 → 工作台插件」启用社媒运营工作台", true);
-                  return;
-                }
-                if (typeof window.setWorkspaceMode === "function") window.setWorkspaceMode("social", false);
-                go("social-calendar");
-              };
-              botContainer.appendChild(calJump);
-            }
-          }
-          if (ev.tool === "check_proxy_purity" && ev.ok && typeof refreshProxies === "function") {
-            refreshProxies().catch(() => {});
-          }
-          if (ev.tool === "ai_window_manage" && ev.ok) {
-            if (typeof window.loadAiWebHub === "function") window.loadAiWebHub();
-            refresh({ silent: true }).catch(() => {});
-          }
-          if (ev.tool === "create_recurring_schedule" && ev.ok && typeof refreshSchedules === "function") {
-            refreshSchedules().catch(() => {});
-          }
-          if (["create_profile", "launch_profile", "batch_launch_profiles", "batch_dispatch_windows", "stop_profile", "assign_profile_proxy", "warmup_profile"].includes(ev.tool)) {
-            refresh({ silent: true }).catch(() => {});
-          }
-        } else if (ev.type === "confirm_required") {
-          resetTextSegment();
-          const gateProfs = Array.isArray(ev.profiles) && ev.profiles.length ? ev.profiles : (ev.profile ? [ev.profile] : []);
-          agentState.awaitingConfirmPids = new Set(gateProfs.map((p) => p?.id).filter(Boolean));
-          if (Array.isArray(ev.window_frames) && ev.window_frames.length) {
-            for (const wf of ev.window_frames) {
-              if (wf.preview_image) upsertMonitorFrame(wf.profile, wf.preview_image);
-            }
-          } else {
-            for (const gp of gateProfs) {
-              if (gp?.id && gp.status === "running" && !agentState.windowFrames.has(gp.id)) {
-                upsertMonitorFrame(gp, "");
-              }
-            }
-          }
-          if (ev.cursors && typeof ev.cursors === "object") {
-            for (const [cpid, cmsg] of Object.entries(ev.cursors)) {
-              if (cmsg) _handleAiCursorPacket(cpid, { ...cmsg, replay: true });
-            }
-          }
-          syncAgentMonitorChrome();
-          botContainer.appendChild(buildInteractiveConfirmCard(ev, botContainer));
-        } else if (ev.type === "confirm_resolved") {
-          agentState.awaitingConfirmPids.clear();
-          syncAgentMonitorChrome();
-        } else if (ev.type === "notice") {
-          resetTextSegment();
-          botContainer.appendChild(renderAgentNoticeEl(ev));
-        } else if (ev.type === "error") {
-          const errBox = document.createElement("div");
-          errBox.className = "agent-bot-err";
-          errBox.textContent = ev.message || "发生错误";
-          if (ev.code === "NO_API_KEY") {
-            const cfgBtn = document.createElement("button");
-            cfgBtn.type = "button";
-            cfgBtn.className = "btn small";
-            cfgBtn.style.marginLeft = "8px";
-            cfgBtn.textContent = "前往设置配置";
-            cfgBtn.onclick = () => {
-              go("settings");
-              window.openSettingsSection?.("ai");
-              setTimeout(() => $("sDeepseekKey")?.focus(), 80);
-            };
-            errBox.appendChild(cfgBtn);
-          }
-          botContainer.appendChild(errBox);
-        }
-        scrollAgentBottom();
+        processFrame(frame);
       }
+    }
+    const tail = (buf + decoder.decode()).replace(/\r\n/g, "\n").trim();
+    if (tail) {
+      for (const part of tail.split("\n\n")) {
+        processFrame(part);
+      }
+    }
+    if (!aborted && !hasVisibleOutput) {
+      const errBox = document.createElement("div");
+      errBox.className = "agent-bot-err";
+      errBox.textContent = "模型未返回任何内容，请检查接口地址（Base URL）、API Key 或所选模型兼容性。";
+      botContainer.appendChild(errBox);
     }
   } catch (err) {
     if (err.name === "AbortError") {

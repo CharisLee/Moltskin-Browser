@@ -452,6 +452,17 @@ def _openai_chat_url(base_url: str) -> str:
     return f"{b}/chat/completions"
 
 
+def _candidate_openai_chat_urls(base_url: str) -> list[str]:
+    b = (base_url or DEEPSEEK_BASE_URL).strip().rstrip("/")
+    primary = _openai_chat_url(b)
+    urls = [primary]
+    if not b.endswith(("/chat/completions", "/v1", "/v2", "/v3", "/v4", "/openai", "/v1beta")):
+        fallback = f"{b}/v1/chat/completions"
+        if fallback not in urls:
+            urls.append(fallback)
+    return urls
+
+
 def _anthropic_messages_url(base_url: str) -> str:
     b = (base_url or "https://api.anthropic.com/v1").strip().rstrip("/")
     if b.endswith("/messages"):
@@ -543,6 +554,7 @@ def fetch_provider_models(
     candidates = _candidate_models_urls(base_url)
     last_err = ""
     models: list[dict[str, str]] = []
+    matched_url = ""
 
     try:
         with httpx.Client(timeout=15.0, follow_redirects=True, trust_env=_should_trust_env(base_url)) as client:
@@ -565,6 +577,7 @@ def fetch_provider_models(
                     strip_models_prefix=(target["protocol"] == "openai"),
                 )
                 if models:
+                    matched_url = url
                     break
     except httpx.HTTPError as exc:
         raise AgentError(f"连接接口地址失败：{exc}") from exc
@@ -573,13 +586,21 @@ def fetch_provider_models(
         detail = f"（{last_err}）" if last_err else ""
         raise AgentError(f"未从该接口地址获取到可用模型列表{detail}")
 
-    # Persist fetched models (and base_url / api_key if supplied) into provider vault
+    # Persist fetched models (and base_url / api_key if supplied) into provider vault.
+    # If a bare host URL succeeded via `/v1/models` or Ollama `/api/tags`, normalize to `<origin>/v1`
+    # so subsequent OpenAI-compatible `/chat/completions` calls hit the working endpoint directly.
     vault = _load_provider_vault()
     entry = dict(vault.get(prov_id) or {})
     default_u = AGENT_PROVIDERS[prov_id]["default_base_url"]
-    if base_url_override and base_url_override.strip():
-        clean_b = base_url_override.strip()
-        entry["base_url"] = "" if clean_b == default_u else clean_b[:300]
+    effective_base = (base_url_override or "").strip() or str(entry.get("base_url") or "").strip()
+    if effective_base and target["protocol"] == "openai":
+        stripped = effective_base.rstrip("/")
+        if matched_url.endswith("/v1/models") and not stripped.endswith(("/v1", "/v3", "/openai", "/chat/completions")):
+            effective_base = f"{stripped}/v1"
+        elif matched_url.endswith("/api/tags") and not stripped.endswith(("/v1", "/chat/completions")):
+            effective_base = f"{re.sub(r'/api/tags$', '', stripped)}/v1"
+    if effective_base:
+        entry["base_url"] = "" if effective_base == default_u else effective_base[:300]
     if api_key_override and api_key_override.strip():
         enc_key = encrypt(api_key_override.strip()) or ""
         entry["api_key"] = enc_key
@@ -692,6 +713,7 @@ def test_deepseek_connection(
         raise AgentError("请先选择或填写模型名称")
 
     t0 = time.monotonic()
+    resp = None
     try:
         with httpx.Client(timeout=20.0, trust_env=_should_trust_env(target["base_url"])) as client:
             if target["protocol"] == "anthropic":
@@ -712,19 +734,28 @@ def test_deepseek_connection(
                 hdrs = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
                 if target["provider"] == "openrouter":
                     hdrs["X-Title"] = "Moltskin Studio"
-                resp = client.post(
-                    _openai_chat_url(target["base_url"]),
-                    headers=hdrs,
-                    json={
-                        "model": model,
-                        "messages": [{"role": "user", "content": "ping"}],
-                        "max_tokens": 8,
-                        "stream": False,
-                    },
-                )
+                chat_urls = _candidate_openai_chat_urls(target["base_url"])
+                for idx, chat_url in enumerate(chat_urls):
+                    resp = client.post(
+                        chat_url,
+                        headers=hdrs,
+                        json={
+                            "model": model,
+                            "messages": [{"role": "user", "content": "ping"}],
+                            "max_tokens": 8,
+                            "stream": False,
+                        },
+                    )
+                    has_next = idx + 1 < len(chat_urls)
+                    ctype = (resp.headers.get("content-type") or "").lower()
+                    is_html = "text/html" in ctype or resp.text.lstrip().lower().startswith(("<!doctype", "<html"))
+                    if has_next and (resp.status_code in (404, 405) or is_html):
+                        continue
+                    break
     except httpx.HTTPError as exc:
         raise AgentError(f"连接 {prov_name} 接口失败：{exc}") from exc
 
+    assert resp is not None
     latency_ms = round((time.monotonic() - t0) * 1000)
     if resp.status_code >= 400:
         try:
@@ -737,8 +768,26 @@ def test_deepseek_connection(
 
     try:
         body = resp.json()
-    except Exception:  # noqa: BLE001
-        body = {}
+    except Exception as exc:  # noqa: BLE001
+        snippet = resp.text.strip()[:160]
+        raise AgentError(
+            f"{prov_name} 接口返回了非 JSON 响应（请检查 Base URL 是否缺少 /v1）：{snippet}"
+        ) from exc
+
+    if not isinstance(body, dict):
+        raise AgentError(f"{prov_name} 接口返回了非对象 JSON 响应，请检查 Base URL 是否正确")
+    err_obj = body.get("error")
+    if err_obj:
+        detail = err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj)
+        raise AgentError(f"{prov_name} 接口返回错误：{detail}")
+    if target["protocol"] == "anthropic":
+        if not isinstance(body.get("content"), list):
+            raise AgentError(f"{prov_name} 接口响应缺少 content 字段，请检查 Anthropic 接口地址与模型名")
+    else:
+        if not isinstance(body.get("choices"), list) or not body["choices"]:
+            msg_hint = str(body.get("msg") or body.get("message") or "").strip()
+            extra = f"（{msg_hint}）" if msg_hint else "（响应缺少 choices 字段，请检查 Base URL 是否正确）"
+            raise AgentError(f"{prov_name} 接口未返回标准对话结果{extra}")
     return {
         "ok": True,
         "provider": target["provider"],
