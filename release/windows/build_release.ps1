@@ -68,13 +68,28 @@ function Invoke-MoltskinSign {
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $WinDir = $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($Version)) {
-    $upstream = Get-Content (Join-Path $RepoRoot "chromium\upstream.json") -Raw | ConvertFrom-Json
-    $Version = $upstream.version
+    $InitFile = Join-Path $RepoRoot "moltskin\__init__.py"
+    if (Test-Path $InitFile) {
+        $VersionLine = Select-String -Path $InitFile -Pattern '^__version__\s*=\s*"([^"]+)"' | Select-Object -First 1
+        if ($VersionLine) { $Version = $VersionLine.Matches[0].Groups[1].Value }
+    }
+}
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    throw "Unable to determine Moltskin app version from moltskin\__init__.py; pass -Version explicitly."
 }
 if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
     $OutputRoot = Join-Path $RepoRoot "dist"
 }
 New-Item -ItemType Directory -Force -Path $OutputRoot | Out-Null
+
+$PythonExe = Join-Path $PythonDir "python.exe"
+if (-not (Test-Path $PythonExe)) {
+    throw "Portable Python not found: $PythonExe"
+}
+$DepsCheck = & $PythonExe -c "import fastapi, uvicorn, httpx, cryptography, maxminddb, platformdirs, psutil, PIL, mcp, tzdata; print('ok')" 2>&1
+if ($LASTEXITCODE -ne 0) {
+    throw "Portable Python is missing Moltskin runtime dependencies. Install them first: `"$PythonExe`" -m pip install -r requirements.txt`n$DepsCheck"
+}
 
 Write-Host "==> [1/5] Compiling Moltskin.exe launcher with icon & HiDPI manifest..." -ForegroundColor Cyan
 $BuildTmp = Join-Path $OutputRoot "_launcher_build"
@@ -123,6 +138,20 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "windows_bundle.py failed" }
     & python "scripts\verify_panel_assets.py" (Join-Path $BundleDir "web")
     if ($LASTEXITCODE -ne 0) { throw "Panel asset verification failed" }
+    $PluginsRoot = Join-Path $RepoRoot "moltskin\plugins"
+    if (Test-Path $PluginsRoot) {
+        Get-ChildItem -Path $PluginsRoot -Directory | ForEach-Object {
+            $PluginWeb = Join-Path $_.FullName "web"
+            if (Test-Path $PluginWeb) {
+                $StagedPluginWeb = Join-Path $BundleDir "moltskin\plugins\$($_.Name)\web"
+                & python "scripts\verify_panel_assets.py" $StagedPluginWeb --source $PluginWeb
+                if ($LASTEXITCODE -ne 0) { throw "Plugin asset verification failed: $($_.Name)" }
+            }
+        }
+    }
+    if (-not (Test-Path (Join-Path $BundleDir "skills\moltskin-browser\SKILL.md"))) {
+        throw "Skill assets are missing from the bundle"
+    }
     if (-not [string]::IsNullOrWhiteSpace($ExtensionBundleDir) -and (Test-Path $ExtensionBundleDir)) {
         $ExtDest = Join-Path $BundleDir "extensions"
         New-Item -ItemType Directory -Force -Path $ExtDest | Out-Null

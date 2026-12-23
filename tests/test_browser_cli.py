@@ -7,6 +7,7 @@ from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor
 import io
 import json
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -510,7 +511,10 @@ def test_api_help_and_install_skills(tmp_path: Path) -> None:
     res = install_skills(home=tmp_path, install_bin=True)
     for agent in ("claude", "codex", "antigravity", "cursor"):
         dest = Path(res["installed"][agent])
-        assert dest.is_symlink()
+        if sys.platform != "win32":
+            assert dest.is_symlink()
+        else:
+            assert dest.is_dir() and not dest.is_symlink()
         assert (dest / "SKILL.md").exists()
     bin_path = Path(res["bin"])
     assert bin_path.exists()

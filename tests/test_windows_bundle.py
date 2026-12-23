@@ -44,6 +44,8 @@ def _fake_control(root: Path) -> None:
     (root / "chromium" / "patches" / "0001.patch").write_text("diff")
     (root / "web").mkdir()
     (root / "web" / "index.html").write_text("<html>")
+    (root / "skills" / "moltskin-browser").mkdir(parents=True)
+    (root / "skills" / "moltskin-browser" / "SKILL.md").write_text("# skill")
     (root / "run.py").write_text("print('run')")
     (root / "requirements.txt").write_text("fastapi")
     (root / "LICENSE").write_text("MIT")
@@ -72,6 +74,7 @@ def test_build_bundle_copies_runtime_and_control(tmp_path):
     assert not (destination / "moltskin" / "__pycache__").exists()
     assert (destination / "platforms" / "windows.py").is_file()
     assert (destination / "web" / "index.html").is_file()
+    assert (destination / "skills" / "moltskin-browser" / "SKILL.md").is_file()
     assert (destination / "VERSION").read_text(encoding="ascii").strip() == "158.0.8127.88"
     assert windows_bundle.verify_bundle(destination) == []
     assert report.size_bytes > 0

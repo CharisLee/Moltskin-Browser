@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import random
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -2042,10 +2043,15 @@ def default_skill_targets(home: Path | None = None) -> dict[str, Path]:
     }
 
 
+def _skill_bin_path(home: Path) -> Path:
+    name = "moltskin-browser.cmd" if sys.platform == "win32" else "moltskin-browser"
+    return home / ".local" / "bin" / name
+
+
 def detect_agent_skills(home: Path | None = None) -> dict[str, Any]:
     h = home or Path.home()
     targets = default_skill_targets(h)
-    bin_path = h / ".local" / "bin" / "moltskin-browser"
+    bin_path = _skill_bin_path(h)
     agents: list[dict[str, Any]] = []
     for meta in AGENT_META:
         aid = meta["id"]
@@ -2070,9 +2076,10 @@ def detect_agent_skills(home: Path | None = None) -> dict[str, Any]:
 
 
 def _find_python_executable() -> str:
-    venv_py = ROOT / ".venv" / "bin" / "python"
-    if venv_py.exists():
-        return str(venv_py)
+    for rel in ((".venv", "bin", "python"), (".venv", "Scripts", "python.exe")):
+        venv_py = ROOT.joinpath(*rel)
+        if venv_py.exists():
+            return str(venv_py)
     return sys.executable
 
 
@@ -2104,29 +2111,44 @@ def install_skills(
             if dest.is_symlink():
                 dest.unlink()
             elif dest.is_dir():
-                # Keep user's custom directory intact if non-symlink; overwrite SKILL.md inside
-                (dest / "SKILL.md").write_text((SKILL_SOURCE_DIR / "SKILL.md").read_text(encoding="utf-8"), encoding="utf-8")
+                # Keep user's custom directory intact if non-symlink; refresh bundled skill files inside.
+                shutil.copytree(SKILL_SOURCE_DIR, dest, dirs_exist_ok=True)
                 installed[name] = str(dest)
                 continue
             else:
                 dest.unlink()
-        dest.symlink_to(SKILL_SOURCE_DIR)
+        if sys.platform == "win32":
+            # Creating symlinks on Windows needs Developer Mode / elevation; copy the skill directory instead.
+            shutil.copytree(SKILL_SOURCE_DIR, dest, dirs_exist_ok=True)
+        else:
+            try:
+                dest.symlink_to(SKILL_SOURCE_DIR)
+            except OSError:
+                shutil.copytree(SKILL_SOURCE_DIR, dest, dirs_exist_ok=True)
         installed[name] = str(dest)
 
     bin_path_str = ""
     if install_bin:
         bin_dir = h / ".local" / "bin"
         bin_dir.mkdir(parents=True, exist_ok=True)
-        bin_path = bin_dir / "moltskin-browser"
+        bin_path = _skill_bin_path(h)
         py_exec = _find_python_executable()
-        wrapper = (
-            "#!/usr/bin/env bash\n"
-            "set -euo pipefail\n"
-            f'export PYTHONPATH="{ROOT}:${{PYTHONPATH:-}}"\n'
-            f'exec "{py_exec}" -m moltskin.browser_cli "$@"\n'
-        )
-        bin_path.write_text(wrapper, encoding="utf-8")
-        bin_path.chmod(bin_path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        if sys.platform == "win32":
+            wrapper = (
+                "@echo off\r\n"
+                f'set "PYTHONPATH={ROOT};%PYTHONPATH%"\r\n'
+                f'"{py_exec}" -m moltskin.browser_cli %*\r\n'
+            )
+            bin_path.write_text(wrapper, encoding="utf-8", newline="")
+        else:
+            wrapper = (
+                "#!/usr/bin/env bash\n"
+                "set -euo pipefail\n"
+                f'export PYTHONPATH="{ROOT}:${{PYTHONPATH:-}}"\n'
+                f'exec "{py_exec}" -m moltskin.browser_cli "$@"\n'
+            )
+            bin_path.write_text(wrapper, encoding="utf-8")
+            bin_path.chmod(bin_path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         bin_path_str = str(bin_path)
 
     return {"skill_source": str(SKILL_SOURCE_DIR), "installed": installed, "bin": bin_path_str}

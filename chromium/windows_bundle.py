@@ -64,8 +64,8 @@ OPTIONAL_RUNTIME = (
 EXCLUDED_SUFFIXES = {".pdb", ".dylib", ".lib", ".exp", ".obj", ".pyc", ".pyo", ".patch", ".log"}
 EXCLUDED_DIRS = {"obj", "gen", "__pycache__", "out", "dist", "data", ".git", "test_data", "patches"}
 
-CONTROL_DIRS = ("moltskin", "platforms", "chromium", "web")
-CONTROL_FILES = ("run.py", "requirements.txt", "LICENSE", "README.md")
+CONTROL_DIRS = ("moltskin", "platforms", "chromium", "web", "skills")
+CONTROL_FILES = ("run.py", "requirements.txt", "LICENSE", "README.md", "NOTICE", "TRADEMARK.md")
 
 BUNDLE_NAME = "Moltskin-{version}-Windows-x64"
 
@@ -298,6 +298,7 @@ def verify_bundle(destination: Path, *, launcher: bool = False) -> list[str]:
         "chromium/open_panel.py",
         "platforms/windows.py",
         "web/index.html",
+        "skills/moltskin-browser/SKILL.md",
         "VERSION",
         "Setup.bat",
         "Start Moltskin.bat",

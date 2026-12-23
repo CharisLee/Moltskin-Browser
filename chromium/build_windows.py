@@ -182,7 +182,9 @@ def build(checkout: Path, *, jobs: int, prepared: bool) -> None:
         )
         apply_series_committed(src, series)
         v8_patches = sorted((MODULE / "patches" / "v8").glob("*.patch"))
-        if v8_patches and (src / "v8" / ".git").exists():
+        if v8_patches:
+            if not (src / "v8" / ".git").exists():
+                raise ValueError("V8 patch series exists but src/v8 is not a Git checkout; cannot apply V8 patches")
             apply_series_committed(src / "v8", v8_patches)
         changed = windows_support.apply(src)
         for relative, count in changed.items():
@@ -206,7 +208,9 @@ def build(checkout: Path, *, jobs: int, prepared: bool) -> None:
         )
         apply_series_committed(src, series)
         v8_patches = sorted((MODULE / "patches" / "v8").glob("*.patch"))
-        if v8_patches and (src / "v8" / ".git").exists():
+        if v8_patches:
+            if not (src / "v8" / ".git").exists():
+                raise ValueError("V8 patch series exists but src/v8 is not a Git checkout; cannot apply V8 patches")
             apply_series_committed(src / "v8", v8_patches)
         print("Moltskin patches verified and up to date; skipping gclient sync.", flush=True)
 

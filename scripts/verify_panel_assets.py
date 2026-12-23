@@ -25,6 +25,8 @@ def check_assets(staged: Path, source: Path = WEB) -> list[str]:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("staged", type=Path, help="staged web directory")
-    errors = check_assets(parser.parse_args().staged)
+    parser.add_argument("--source", type=Path, default=WEB, help="source web directory (default: repo web/)")
+    args = parser.parse_args()
+    errors = check_assets(args.staged, args.source)
     if errors:
         raise SystemExit("\n".join(errors))

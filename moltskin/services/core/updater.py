@@ -616,13 +616,26 @@ class UpdateManager:
             # Fallback for source checkouts / Windows installer handoff: reveal or open verified installer
             if sys.platform == "darwin":
                 subprocess.Popen(["/usr/bin/open", str(dest_file)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                ready_message = (
+                    f"v{info['latest_version']} 安装包已校验通过并为您打开，拖入 Applications 覆盖即可"
+                    "（本地窗口数据与登录态 100% 保留）。"
+                )
             elif sys.platform == "win32":
                 os.startfile(str(dest_file))  # type: ignore[attr-defined]
+                ready_message = (
+                    f"v{info['latest_version']} 安装程序已校验通过并启动，请按安装向导完成升级"
+                    "（本地窗口数据与登录态将保留）。"
+                )
+            else:
+                ready_message = (
+                    f"v{info['latest_version']} 安装包已校验通过，请在本地完成安装"
+                    "（本地窗口数据与登录态将保留）。"
+                )
             self._set_job(
                 state="ready_manual",
                 percent=100,
                 saved_path=str(dest_file),
-                message=f"v{info['latest_version']} 安装包已校验通过并为您打开，拖入 Applications 覆盖即可（本地窗口数据与登录态 100% 保留）。",
+                message=ready_message,
             )
         except Exception as exc:  # noqa: BLE001
             part_file.unlink(missing_ok=True)
