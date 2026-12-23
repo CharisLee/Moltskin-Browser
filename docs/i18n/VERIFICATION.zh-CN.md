@@ -48,22 +48,22 @@ python3 scripts/verify_moltskin.py --proxy socks5://user:pass@host:port
 
 ---
 
-## 4. 平台成熟度与核心 / 实验边界
+## 4. 多平台发行矩阵与模块化插件生态
 
-### 平台成熟度矩阵
+### 平台发行与验收矩阵
 
-| 平台 | 当前发布状态 | 内核与分发形态 | 当前验证范围 |
+| 平台 | 当前发行版 | 内核与分发形态 | 验证覆盖范围 |
 | :--- | :--- | :--- | :--- |
-| **macOS (`arm64`)** | **Beta（`v1.0.16`）** | 主力 10 组补丁 Chromium `159`（`v116` + V8 隐身；`158`/`156` 归档）· Developer ID 签名与 Apple 公证 `.dmg` | 本机真机编译 + `39/39` C++ 能力探针 + 成熟检测站真网实测（Rebrowser 0 红 0 黄、Sannysoft `31/0`、BotD `false`、AreYouABot `You are human!`、CreepJS `0% headless / 0% stealth`、BrowserLeaks WebRTC `No Leak`）+ 4 路 Playwright 操控验证 + 右侧 AI 多模态实测与 Playwright UI `58/58` 已随 [v1.0.16](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.16) 发布 |
-| **Windows (`x64`)** | **Beta（`v1.0.15`）** | 主力 10 组补丁 Chromium `159`（`158`/`156` 归档）· Inno Setup `.exe` 与便携 `.zip`（未签名，已备好 Azure Trusted Signing 钩子，详见 [docs/windows-code-signing.md](../windows-code-signing.md)） | 重编 Windows `159` 内核（`v115`）、`38/38` C++ 能力探针、Widevine CDM、`tzdata` 时区修复与 Moltskin 窗口/任务栏图标已随 [`v1.0.15`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.15) 发布（附 `SHA256SUMS.txt`） |
-| **Linux (`x86_64`)** | **Beta（`v1.0.8`）** | 主力 10 组补丁 Chromium `159.0.8154.59` · Ubuntu/Debian `.deb` 与免安装 `.tar.gz`（亦支持通过 `chromium/build_linux.py` 源码编译） | Ubuntu 24.04 x86_64 真机编译 + `37/37` C++ 能力探针 + 真实桌面与 Xvfb 验收已随 [`v1.0.8`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.8) 发布（附 `SHA256SUMS-linux.txt`） |
+| **macOS (`arm64`)** | **`v1.0.16`** | 主力 10 组补丁 Chromium `159`（`v116` + V8 隐身；`158`/`156` 按需切换）· Apple Developer ID 签名与公证 `.dmg` | 本机真机编译 + `39/39` C++ 能力探针 + 成熟检测站真网实测（Rebrowser 0 红 0 黄、Sannysoft `31/0`、BotD `false`、AreYouABot `You are human!`、CreepJS `0% headless / 0% stealth`、BrowserLeaks WebRTC `No Leak`）+ 4 路 Playwright 操控验证 + 右侧 AI 多模态实测与 Playwright UI `58/58`（[v1.0.16](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.16)） |
+| **Windows (`x64`)** | **`v1.0.15`** | 主力 10 组补丁 Chromium `159`（`v115`；`158`/`156` 按需切换）· Inno Setup `.exe` 与便携 `.zip`，全量 `SHA256SUMS.txt` 闭环校验（Azure Trusted Signing 接入方案见 [docs/windows-code-signing.md](../windows-code-signing.md)） | Windows `159` 内核（`v115`）、`38/38` C++ 能力探针、Widevine CDM、`tzdata` 时区修复与 Moltskin 窗口/任务栏图标（[`v1.0.15`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.15)） |
+| **Linux (`x86_64`)** | **`v1.0.8`** | 主力 10 组补丁 Chromium `159.0.8154.59` · Ubuntu/Debian `.deb` 与免安装 `.tar.gz`（亦支持通过 `chromium/build_linux.py` 源码编译） | Ubuntu 24.04 x86_64 真机编译 + `37/37` C++ 能力探针 + 真实桌面与 Xvfb 验收（[`v1.0.8`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.8)，附 `SHA256SUMS-linux.txt`） |
 
-### 核心能力 vs. 实验扩展边界
+### 核心底座 vs. 可选插件生态
 
-| 层级 | 包含范围 | 维护承诺 |
+| 层级 | 包含模块 | 架构与扩展机制 |
 | :--- | :--- | :--- |
-| **Core（主力维护）** | 10 组 C++ 补丁 Chromium `159` 主线（`158`/`156` 按需归档）、环境/代理/Cookie/凭证物理隔离、Fail-Closed 更新器与便携口令备份、Scoped Token + 每环境 ACL，以及 **15 个核心 MCP/CLI 浏览器原语**（`list/create/launch/stop_profile`、`assign_profile_proxy`、`navigate/snapshot/click/fill/hover/scroll/press_key/upload/screenshot/wait_for_page`）。 | 持续维护、回归测试覆盖、优先修复 Bug。 |
-| **Experimental / 社区共建** | 针对特定站点的 DOM 适配器（`moltskin/site_adapters/`：X/TikTok/IG 等）、垂直工作台（社媒运营、跨境电商、数据采集）、Open-Core 扩展挂载机制（`extensions_loader.py`）及上层业务封装工具。 | 尽力而为、不承诺 SLA；AI Agent 可直接通过通用 `snapshot_page` + `click`/`fill`/`upload` 驱动任意网站，欢迎社区 PR。 |
+| **Core 核心底座** | 10 组 C++ 补丁 Chromium `159` 主线（`158`/`156` 按需切换）、环境/代理/Cookie/凭证物理隔离、Fail-Closed 更新器与便携口令备份、Scoped Token + 每环境 ACL，以及 **15 个核心 MCP/CLI 浏览器原语**（`list/create/launch/stop_profile`、`assign_profile_proxy`、`navigate/snapshot/click/fill/hover/scroll/press_key/upload/screenshot/wait_for_page`）。 | 持续回归测试与上游同步的主力核心底座。 |
+| **可选插件与站点适配器** | 可按需启停的内置垂直工作台插件（AI 叠号台、AI 网页、社媒运营、跨境电商、数据采集）、Open-Core 外部扩展加载机制（`extensions_loader.py`），以及 12 平台 193 条站点快捷命令（`moltskin-browser site`）。 | 模块化热插拔架构：控制台内随时开关或加载本地插件目录，站点命令支持 `~/.moltskin/adapters/*.py` 热扩展并在网站改版时自动回退通用 `snapshot_page` 原语。 |
 
 ### 生产维护与自动化上游跟进
 

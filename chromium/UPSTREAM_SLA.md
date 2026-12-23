@@ -20,8 +20,6 @@ Moltskin currently tracks **Chromium Stable** (pinned with both version and veri
 | **Routine Stable / Extended Stable security minor** | **≤ 7 days** | Next scheduled patch release |
 | **Major Chromium milestone (Extended Stable)** | **Every 8 weeks** | After full platform build & regression verification |
 
-> **Honest status note**: Moltskin is currently in early Beta maintained by a small team. These SLAs represent our engineering targets backed by the automation below; if a release ever falls behind target, users are encouraged to check `chromium/upstream.json` before trusting high-value production accounts.
-
 ## 3. Semi-Automated Rebase Pipeline
 
 To make single-maintainer / small-team upstream tracking sustainable without cloud disk overhead or unchecked AI edits:

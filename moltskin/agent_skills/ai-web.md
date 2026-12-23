@@ -5,7 +5,7 @@ summary: 为 Claude、ChatGPT、Gemini 等 AI 网站准备防封稳定窗口，�
 workspace: ai_web
 tools: list_profiles, launch_profile, assign_profile_proxy, navigate_page, snapshot_page, type_text_human, click_element, autofill_login, read_window_memory, save_window_memory
 ---
-# AI 网页（Beta）
+# AI 网页
 
 ## 什么时候用
 用户要在 Claude / ChatGPT / Gemini / Grok / Perplexity / DeepSeek 等网页端工作，或检查这些窗口的稳定性。

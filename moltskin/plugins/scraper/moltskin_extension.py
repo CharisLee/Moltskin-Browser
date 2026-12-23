@@ -129,7 +129,7 @@ def register() -> MoltskinExtension:
                     "scraper-results",
                 ],
                 "special": True,
-                "beta": True,
+                "beta": False,
             },
         ),
         profile_modules=(

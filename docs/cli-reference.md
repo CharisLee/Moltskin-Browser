@@ -7,7 +7,7 @@
 Installing `moltskin` (`pip install moltskin` or from source) provides three entrypoints:
 - **`moltskin`**: kernel installer, standalone stealth launcher (no daemon required), local control server, and MCP server;
 - **`moltskin-mcp`**: direct stdio MCP server entrypoint for Claude Code, OpenAI Codex, Cursor, and Windsurf;
-- **`moltskin-browser`**: batch browser scripting (`run`), local status inspection, AI skill installation, and experimental site adapters.
+- **`moltskin-browser`**: batch browser scripting (`run`), local status inspection, AI skill installation, and pluggable multi-platform site adapters.
 
 ---
 
@@ -51,9 +51,9 @@ Common `moltskin launch` options also include `--language <tag>`, `--timezone <I
 
 ---
 
-## 3. Experimental / Community-Maintained Site Commands (Quick Reference)
+## 3. Pluggable Site Commands (12 Platforms · 193 Actions)
 
-> **Maintenance status**: The site adapters below are **experimental and community-maintained** with no SLA, and new site adapters are paused. Run `moltskin-browser site list` to view all 12 built-in platforms (193 actions, including Threads & Facebook). When upstream DOMs change, adapters automatically fall back to generic `snapshot_page` snapshots and can be hot-patched locally via `~/.moltskin/adapters/*.py` (see [SITE_ADAPTERS.md](SITE_ADAPTERS.md)). For arbitrary or changing websites, prefer `moltskin-browser run` or generic MCP primitives (`snapshot_page` + `click` / `fill` / `upload`).
+> **Extensibility & Resilience**: Run `moltskin-browser site list` to view all 12 built-in platforms (193 actions, including Threads & Facebook). Adapters automatically fall back to generic `snapshot_page` semantic snapshots whenever an upstream page redesigns, and support zero-rebuild hot-extension via `~/.moltskin/adapters/*.py` (see [SITE_ADAPTERS.md](SITE_ADAPTERS.md)). For arbitrary websites, use `moltskin-browser run` or generic MCP primitives (`snapshot_page` + `click` / `fill` / `upload`).
 >
 > Platform aliases: `yt` → `youtube`, `twitter` → `x`, `ig`/`ins` → `instagram`, `li` → `linkedin`, `dy` → `douyin`, `amz` → `amazon`, `th` → `threads`, `fb`/`meta` → `facebook`, `gh` → `github`, `hackernews` → `hn`.
 

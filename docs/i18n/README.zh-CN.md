@@ -68,7 +68,7 @@
 
 </details>
 
-> **适用场景与安全护栏（Beta）**：面向合规的多区域品牌/店铺管理、代运营客户隔离、本地化 QA 与 AI Agent 独立沙盒。默认开启高危操作人工审批、**不内置任何验证码破解或绕过功能**、本地密码库完全可选、零云端遥测。详见 [SECURITY.md](../../SECURITY.md) 与 [验证与边界说明](VERIFICATION.zh-CN.md)。
+> **适用场景与安全护栏**：面向合规的多区域品牌/店铺管理、代运营客户隔离、本地化 QA 与 AI Agent 独立沙盒。默认开启高危操作人工审批、**不内置任何验证码破解或绕过功能**、本地密码库完全可选、零云端遥测。详见 [SECURITY.md](../../SECURITY.md) 与 [验证与边界说明](VERIFICATION.zh-CN.md)。
 
 ---
 
@@ -79,10 +79,10 @@
 | 平台 | 安装形态 | 直链下载 | 说明与校验 |
 | :--- | :--- | :--- | :--- |
 | **macOS (`arm64`)** | Apple Silicon `.dmg`（`v1.0.16`） | [`Moltskin-1.0.16-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.16/Moltskin-1.0.16-macOS-arm64.dmg) | Developer ID 签名 + Apple 公证（**`39/39` Chromium `159` `v116` 内核** · V8 隐身、右侧 AI 看图、插件化工作台） · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.16/Moltskin-1.0.16-macOS-arm64.dmg.sha256) |
-| **Windows (`x64`)** | 安装向导 `.exe`（`v1.0.15`） | [`Moltskin-1.0.15-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/Moltskin-1.0.15-Setup-x64.exe) | Windows 10/11 Inno Setup 6（`38/38` 内核 `v115` · Widevine CDM · `tzdata` 时区修复 · `v1.0.16` 待出包） · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/SHA256SUMS.txt) |
-| **Windows (`x64`)** | 免安装便携 `.zip`（`v1.0.15`） | [`Moltskin-1.0.15-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/Moltskin-1.0.15-Windows-x64.zip) | 解压至无空格英文目录运行 `Moltskin.exe`（`v1.0.16` 待出包） · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/SHA256SUMS.txt) |
-| **Linux (`x86_64`)** | Ubuntu / Debian `.deb`（`v1.0.8`） | [`Moltskin-1.0.8-Linux-x64.deb`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/Moltskin-1.0.8-Linux-x64.deb) | 内置 Python 3.12 + Chromium `159` + AppArmor 沙盒（`v1.0.16` 待重编） · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/SHA256SUMS-linux.txt) |
-| **Linux (`x86_64`)** | 免安装便携 `.tar.gz`（`v1.0.8`） | [`Moltskin-1.0.8-Linux-x64.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/Moltskin-1.0.8-Linux-x64.tar.gz) | 解压后运行 `./moltskin`（`v1.0.16` 待重编） · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/SHA256SUMS-linux.txt) |
+| **Windows (`x64`)** | 安装向导 `.exe`（`v1.0.15`） | [`Moltskin-1.0.15-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/Moltskin-1.0.15-Setup-x64.exe) | Windows 10/11 Inno Setup 6（`38/38` Chromium `159` `v115` · Widevine CDM · `tzdata` 时区修复） · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/SHA256SUMS.txt) |
+| **Windows (`x64`)** | 免安装便携 `.zip`（`v1.0.15`） | [`Moltskin-1.0.15-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/Moltskin-1.0.15-Windows-x64.zip) | 绿色免安装，解压至无空格英文目录运行 `Moltskin.exe` · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/SHA256SUMS.txt) |
+| **Linux (`x86_64`)** | Ubuntu / Debian `.deb`（`v1.0.8`） | [`Moltskin-1.0.8-Linux-x64.deb`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/Moltskin-1.0.8-Linux-x64.deb) | 内置 Python 3.12 + Chromium `159` + AppArmor 沙盒 · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/SHA256SUMS-linux.txt) |
+| **Linux (`x86_64`)** | 免安装便携 `.tar.gz`（`v1.0.8`） | [`Moltskin-1.0.8-Linux-x64.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/Moltskin-1.0.8-Linux-x64.tar.gz) | 绿色免安装，解压后运行 `./moltskin` · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/SHA256SUMS-linux.txt) |
 
 <details>
 <summary><strong>展开查看：独立 Chromium 内核下载（<code>159</code> / <code>158</code> / <code>156</code>）与从源码运行</strong></summary>

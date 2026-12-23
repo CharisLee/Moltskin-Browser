@@ -50,22 +50,22 @@ Commercial WAFs and platform risk engines (Cloudflare, Akamai, DataDome, social 
 
 ---
 
-## 4. Platform Maturity & Core vs. Experimental Scope
+## 4. Platform Releases & Modular Architecture Scope
 
-### Platform Maturity Matrix
+### Platform Release Matrix
 
-| Platform | Current Release Status | Kernel & Distribution | Verification Scope |
+| Platform | Current Release | Kernel & Distribution | Verification Scope |
 | :--- | :--- | :--- | :--- |
-| **macOS (`arm64`)** | **Beta (`v1.0.16`)** | Primary 10-patch Chromium `159` (`v116` + V8 stealth; `158`/`156` archived) · Developer ID signed & Apple-notarized `.dmg` | Local native compile + `39/39` C++ capability probe + live mature-site audit (`rebrowser` 0 red/0 yellow, Sannysoft `31/0`, BotD `false`, AreYouABot `You are human!`, CreepJS `0% headless / 0% stealth`, BrowserLeaks WebRTC `No Leak`) + 4-path Playwright `connect_over_cdp` audit + multimodal Side Agent & UI Playwright `58/58` on [v1.0.16](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.16) |
-| **Windows (`x64`)** | **Beta (`v1.0.15`)** | Primary 10-patch Chromium `159` (`158`/`156` archived) · Inno Setup `.exe` & Portable `.zip` (unsigned; Azure Trusted Signing ready in [docs/windows-code-signing.md](windows-code-signing.md)) | Rebuilt Windows `159` kernel (`v115`) + `38/38` C++ capability probe + Widevine CDM + `tzdata` timezone fix + Moltskin window/taskbar icon published to [`v1.0.15`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.15) with `SHA256SUMS.txt` |
-| **Linux (`x86_64`)** | **Beta (`v1.0.8`)** | Primary 10-patch Chromium `159.0.8154.59` · Ubuntu/Debian `.deb` & Portable `.tar.gz` (plus source build via `chromium/build_linux.py`) | Native Ubuntu 24.04 x86_64 compile + `37/37` C++ capability probe + real desktop & Xvfb verification published to [`v1.0.8`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.8) with `SHA256SUMS-linux.txt` |
+| **macOS (`arm64`)** | **`v1.0.16`** | Primary 10-patch Chromium `159` (`v116` + V8 stealth; `158`/`156` available on demand) · Apple Developer ID signed & notarized `.dmg` | Native compile + `39/39` C++ capability probe + live mature-site audit (`rebrowser` 0 red/0 yellow, Sannysoft `31/0`, BotD `false`, AreYouABot `You are human!`, CreepJS `0% headless / 0% stealth`, BrowserLeaks WebRTC `No Leak`) + 4-path Playwright `connect_over_cdp` audit + multimodal Side Agent & UI Playwright `58/58` on [v1.0.16](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.16) |
+| **Windows (`x64`)** | **`v1.0.15`** | Primary 10-patch Chromium `159` (`v115`; `158`/`156` available on demand) · Inno Setup `.exe` & Portable `.zip` with fail-closed `SHA256SUMS.txt` verification (Azure Trusted Signing ready in [docs/windows-code-signing.md](windows-code-signing.md)) | Native Windows `159` kernel (`v115`) + `38/38` C++ capability probe + Widevine CDM + `tzdata` timezone fix + Moltskin window/taskbar icon published to [`v1.0.15`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.15) |
+| **Linux (`x86_64`)** | **`v1.0.8`** | Primary 10-patch Chromium `159.0.8154.59` · Ubuntu/Debian `.deb` & Portable `.tar.gz` (plus source build via `chromium/build_linux.py`) | Native Ubuntu 24.04 x86_64 compile + `37/37` C++ capability probe + real desktop & Xvfb verification published to [`v1.0.8`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.8) with `SHA256SUMS-linux.txt` |
 
-### Core vs. Experimental Scope
+### Core Runtime vs. Modular Plugin Ecosystem
 
-| Tier | Scope | Support Policy |
+| Layer | Included Modules | Architecture & Extensibility |
 | :--- | :--- | :--- |
-| **Core (First-Class)** | 10-patch Chromium `159` (primary line; `158`/`156` archived on demand), isolated profiles/proxies/cookies/vault, fail-closed updater & portable backups, Scoped API Tokens + Per-Profile ACL, and the **15 Core MCP/CLI browser primitives** (`list/create/launch/stop_profile`, `assign_profile_proxy`, `navigate/snapshot/click/fill/hover/scroll/press_key/upload/screenshot/wait_for_page`). | Actively maintained, regression-tested, priority bug fixes. |
-| **Experimental / Community** | Site-specific DOM adapters (`moltskin/site_adapters/` for X/TikTok/IG/etc.), vertical workspaces (Social Ops, E-Commerce, Scraper), pluggable Open-Core extensions (`extensions_loader.py`), and extra high-level MCP wrappers. | Best-effort, no SLA; AI Agents can drive any site directly via generic `snapshot_page` + `click`/`fill`/`upload` without depending on site DOM adapters. PRs welcome. |
+| **Core Runtime** | 10-patch Chromium `159` primary line (`158`/`156` on demand), isolated profiles/proxies/cookies/vault, fail-closed updater & portable backups, Scoped API Tokens + Per-Profile ACL, and the **15 Core MCP/CLI browser primitives** (`list/create/launch/stop_profile`, `assign_profile_proxy`, `navigate/snapshot/click/fill/hover/scroll/press_key/upload/screenshot/wait_for_page`). | Regression-tested first-class foundation with priority upstream tracking and security fixes. |
+| **Modular Plugins & Site Adapters** | Toggleable built-in workbench plugins (`ai_accounts`, `ai_web`, `social`, `ecommerce`, `scraper`), Open-Core external plugins (`extensions_loader.py`), and 12-platform / 193-action structured site adapters (`moltskin-browser site`). | On-demand modular architecture: toggle at runtime without restarts, hot-patch adapters via `~/.moltskin/adapters/*.py`, and fall back automatically to generic `snapshot_page` + `click`/`fill`/`upload` primitives on DOM changes. |
 
 ### Production Maintenance & Automated Upstream Sync
 

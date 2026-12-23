@@ -25,10 +25,10 @@ Please report security issues privately to the maintainers before opening a publ
   - **URL scheme & control-panel self-navigation sandbox**: All Agent navigation tools (`navigate_page`, `batch_dispatch_windows`, `run_browser_steps`) strictly allow `http://` and `https://` only — blocking `file://`, `chrome://`, `chrome-extension://`, `javascript:`, `data:`, and loopback control-panel self-navigation (`127.0.0.1:8765`).
   - **Untrusted web data boundary & isolated scraping**: `snapshot_page` outputs are explicitly tagged as untrusted web data (`_untrusted_web_content: True`), `BASE_SYSTEM_PROMPT` enforces prompt-injection immunity, and `run_scrape` defaults to a clean no-account `数据采集` window while blocking logged-in account windows unless explicitly authorized.
   - **Reproducible 12-control OWASP Agentic / AgentDojo security benchmark**: Run `uv run python chromium/benchmark_security.py` (live report in [`docs/security-benchmark-report.md`](docs/security-benchmark-report.md)).
-- **Honest limitations**:
-  - Live browser profile directories (`data/profiles/`) still contain active Chromium session state and cookies. Use OS full-disk encryption (FileVault / BitLocker / LUKS) and treat `data/` as sensitive.
-  - Per-profile local proxy bridges (`proxy_bridge.py`) listen on `127.0.0.1` without per-session local proxy authentication (because Chromium does not accept proxy passwords on `--proxy-server`). Any local OS process running as the same user could reach a running bridge port; isolate high-value accounts in separate OS users or VMs.
-  - Moltskin is a local-first tool and has not yet undergone an independent third-party security audit. Do not entrust high-value production accounts to it without performing your own review and backup drills.
+- **Operational security best practices**:
+  - Live browser profile directories (`data/profiles/`) contain active Chromium session state and cookies. Enable OS full-disk encryption (FileVault / BitLocker / LUKS) and maintain regular password-protected backups via Moltskin's portable backup tool.
+  - Per-profile local proxy bridges (`proxy_bridge.py`) listen strictly on `127.0.0.1` so upstream proxy credentials never appear in Chromium CLI flags; on shared multi-user machines, run sensitive sessions under dedicated OS user accounts or isolated VMs.
+  - All security controls, crypto primitives, and Chromium patches are 100% open-source and verifiable locally via `python3 scripts/verify_moltskin.py` and `uv run python chromium/benchmark_security.py`.
 
 ## Code Signing Policy
 

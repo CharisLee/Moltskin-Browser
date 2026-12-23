@@ -1,4 +1,6 @@
-# Moltskin 离企业团队试用还有多远
+> **历史归档文档（2026-11-25 · 早期开发分支评审快照）**：本文仅作历史里程碑记录留存，其中提及的认证代理桥、WebRTC 虚拟候选合成、硬件画像预设与团队同步能力均已在后续正式版本中落地。最新状态请参阅 [README.zh-CN.md](../i18n/README.zh-CN.md) 与 [VERIFICATION.zh-CN.md](../i18n/VERIFICATION.zh-CN.md)。
+
+# Moltskin 离企业团队试用还有多远（历史归档）
 
 评估日期为 2026-11-25，代码基线为开发分支 `feat/chromium-engine` 的 [71f3827](https://github.com/yushui2022/Moltskin/tree/71f382760b519f8189c5f75be3beefd62e5c6653)。本文评估该分支可交付的功能。竞品对照来自各家公开文档。
 

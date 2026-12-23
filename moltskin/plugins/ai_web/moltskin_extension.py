@@ -116,7 +116,7 @@ def register() -> MoltskinExtension:
                 "defaultPage": "ai-web-hub",
                 "pages": ["ai-web-hub"],
                 "special": True,
-                "beta": True,
+                "beta": False,
             },
         ),
         profile_modules=(

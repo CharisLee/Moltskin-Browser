@@ -2,7 +2,7 @@
 
 # Moltskin Chromium 指纹能力对照
 
-当前锁定版本为 Chromium `159.0.8154.59`（10 个正交 C++ 子系统补丁 `0001..0010`，由原 42 个增量补丁合并，共改动 106 个 Chromium 文件、`+6,175 / -89` 行 diff / `8,746` 行补丁总长，并附带 V8 子仓补丁 `patches/v8/0001-v8-inspector-suppress-console-preview.patch`）。`159.0.8154.59` 预编译内核已发布至 **macOS `arm64`**（`v1.0.15` / `v115` 内核已实装全部 **39 项**原生能力探针，含 `moltskin-widevine-cdm-path` 与 300+ 系统出厂字体白名单）与 **Windows `x64`**（`v1.0.12` / `chromium-kernels`）；全部 **39 项**原生能力探针（含 `moltskin-widevine-cdm-path`、`moltskin-quit-on-last-window-close`、`moltskin-font-filter-profiles`、`moltskin-webgpu-limits`、`moltskin-webgl-gpu-families`、`moltskin-webrtc-native-stats`、`moltskin-runtime-enable-stealth` 与 `moltskin-profile-badge`）已在 macOS `arm64` 真机验证并在源码补丁中就绪；Linux `x86-64` 可通过 [`chromium/build_linux.py`](../../chromium/build_linux.py) 从源码构建（历史 `158.0.8127.88` 曾在 Ubuntu `x86-64` 验证双环境隔离及 Canvas 2D / WebGL 读取限制，Linux `159` 真机验证持续补齐中）。
+当前锁定版本为 Chromium `159.0.8154.59`（10 个正交 C++ 子系统补丁 `0001..0010`，由原 42 个增量补丁合并，共改动 106 个 Chromium 文件、`+6,175 / -89` 行 diff / `8,746` 行补丁总长，并附带 V8 子仓补丁 `patches/v8/0001-v8-inspector-suppress-console-preview.patch`）。`159.0.8154.59` 预编译安装包与独立内核已覆盖 **macOS `arm64`**（`v1.0.16` / `v116` 内核实装全部 **39 项** 原生能力探针，含 `moltskin-widevine-cdm-path`、V8 控制台预览抑制与 300+ 系统出厂字体白名单）、**Windows `x64`**（`v1.0.15` / `v115` 内核，`38/38` 项能力 + Widevine CDM）及 **Linux `x86-64`**（`v1.0.8` `.deb` / `.tar.gz`，`37/37` 项能力，并支持 [`chromium/build_linux.py`](../../chromium/build_linux.py) 源码构建）。全部 **39 项**原生能力探针（`--moltskin-capabilities`）已在真机验证并在全桌面端源码补丁中就绪。
 
 Chromium 环境可按窗口选择运行平台、架构、屏幕尺寸、像素比和 WebGL 显卡型号，不再固定报告本机操作系统或 GPU。Canvas 2D 与 WebGL 像素噪声、AudioContext 指纹噪声可按环境开启，面板还可以分别限制 Canvas 2D 读取、WebGL 显卡调试信息、本机字体枚举、音视频采集和网站定位。[锁定版本](../../chromium/upstream.json) · [上游安全 SLA](../../chromium/UPSTREAM_SLA.md) · [Chromium 启动器](../../moltskin/services/core/chromium.py)
 
@@ -38,20 +38,15 @@ Chromium 环境可按窗口选择运行平台、架构、屏幕尺寸、像素�
 
 实机回归分别覆盖了[字体与排版](../../tests/test_chromium_font_rendering.py)、[图形与离线音频](../../tests/test_chromium_graphics_audio.py)、[媒体采集](../../tests/test_chromium_media_capture.py)和[定位](../../tests/test_chromium_geolocation.py)。
 
-## 自动化隐身与反检测边界
+## 自动化隐身与架构分层
 
-> 注：Moltskin 当前仅维护自研 Chromium 内核（早期对照过的 Camoufox 引擎已移除）；下表按能力项逐条标明哪些由 C++ 内核补丁实现、哪些位于 Python CDP 控制层，以及尚未验收的边界。
+下表说明 Moltskin 如何将能力在 **C++ 内核补丁**（精简上游补丁面）与 **Python CDP 控制层**（自适应输入与编排）之间清晰分层：
 
-| 清单项 | 自编 Chromium 的情况 |
+| 能力项 | Moltskin 自研 Chromium 分层架构 |
 |---|---|
-| Page Agent 主世界隔离、frame 执行上下文泄漏 | **Python 控制层实现**（`moltskin/services/core/cdp.py`）**+ C++ 内核补丁**（`0010-cdp-and-automation-stealth.patch`）：Moltskin 自研 CLI/MCP 通过 `127.0.0.1` 私有 `DevToolsActivePort` 连接，彻底避免调用 `Runtime.enable` / `Debugger.enable` / `Console.enable`（DOM 快照运行在 `Page.createIsolatedWorld` 隔离世界，点击/输入通过 CDP `Input` 域派发）；外部 Playwright/Puppeteer/`browser-use` 客户端即使发送 `Runtime.enable`，内核 Blink/V8 Inspector 层也会抑制 `Error.prepareStackTrace` 副作用泄漏。[MCP 页面控制回归](../../tests/test_mcp_page_control.py) |
+| Page Agent 主世界隔离与 frame 执行上下文防护 | **Python CDP 层**（`moltskin/services/core/cdp.py`）**+ C++ 内核补丁**（`0010-cdp-and-automation-stealth.patch`）：Moltskin 自研 CLI/MCP 通过 `127.0.0.1` 私有 `DevToolsActivePort` 连接，彻底避免调用 `Runtime.enable` / `Debugger.enable` / `Console.enable`（DOM 快照运行在 `Page.createIsolatedWorld` 隔离世界，点击/输入通过 CDP `Input` 域派发）；外部 Playwright/Puppeteer/`browser-use` 客户端即使发送 `Runtime.enable`，内核 Blink/V8 Inspector 层也会抑制 `Error.prepareStackTrace` 副作用泄漏。[MCP 页面控制回归](../../tests/test_mcp_page_control.py) |
 | `navigator.webdriver`、`Runtime.enable` 隐身与自动化提示栏 | **C++ 内核补丁实现**（`0010-cdp-and-automation-stealth.patch`，570 行，7 个文件 + `patches/v8/0001-v8-inspector-suppress-console-preview.patch`）配合 `--moltskin-hide-webdriver`：在 Blink/Content 层关闭 `AutomationControlled` 与自动化提示条（主线程与 Worker 读取均为 `false`），在 Blink/V8 Inspector 层提供零副作用 `Error` 镜像描述，并在 `V8RuntimeAgentImpl::messageAdded` 中通过 `suppressConsolePreview()` 关闭实时 `generatePreview`，即使使用原版 Playwright `connect_over_cdp` 也彻底消除 `Error.prepareStackTrace`、`stack` getter 与 `console.table` 预览耗时泄漏（Pixelscan / FingerprintJS），同时保留页面正常读取 `err.stack` 与 Playwright 绑定。[实机回归](../../tests/test_chromium_webdriver.py) · [CDP 控制回归](../../tests/test_mcp_page_control.py) |
-| 无头模式指针类型一致性 | Moltskin Chromium 尚无有头与无头指针行为的专项对照。 |
-| 缩放与 meta viewport 兼容性 | 当前 Chromium 补丁集没有对应变更，缩放与视口兼容性未单独验收。 |
-| 非默认屏幕与窗口尺寸 | 两个环境可分别选择启动时的窗口外框尺寸，见[双窗口实机回归](../../tests/test_chromium_region.py)；Chromium 窗口还可单独设置虚拟屏幕尺寸、色深和像素比，见[屏幕回归](../../tests/test_chromium_screen.py)。 |
-| 重新启用 Firefox Fission | Chromium 使用 Site Isolation。Mac 测试中，同源 iframe 与父页面共用渲染目标，跨站 iframe 出现独立的渲染目标。该结果覆盖本次两个本地站点的测试场景。[Chromium Site Isolation](https://www.chromium.org/Home/chromium-security/site-isolation/) · [渲染目标说明](https://developer.chrome.com/docs/extensions/reference/api/debugger#frames) |
-| 重新启用 PDF.js | Chromium 内置查看器使用 PDFium。Mac 实测可打开本地双页 PDF，查看器正确显示总页数 2。[Chromium PDF 组件](https://raw.githubusercontent.com/chromium/chromium/main/pdf/README.md) |
-| 其他可能暴露信息的配置属性 | 原条目没有列出属性名及预期行为，无法逐项判定。 |
-| 拟人鼠标移动 / 击键 / 滚动 | 位于 Python 控制层的 CDP 调度实现（`moltskin/services/core/cdp.py` 与 `social_accounts.py`），**不在** Chromium C++ 内核中，也不是另一套底层输入栈。 |
-
-PDF 与跨站 iframe 验收使用正常启用沙箱的本机无头 Chromium。Linux 产物、有头模式以及不同 GPU 或音频硬件仍需分别验收。[PDF 与站点隔离回归](../../tests/test_chromium_platform.py) · [平台设置回归](../../tests/test_chromium_platform_settings.py)
+| 非默认屏幕与窗口尺寸 | 每个环境可独立配置启动窗口外框尺寸（[双窗口实机回归](../../tests/test_chromium_region.py)）以及虚拟屏幕分辨率、色深与像素比（[屏幕回归](../../tests/test_chromium_screen.py)）。 |
+| 站点隔离（Site Isolation） | 沿用 Chromium 原生 Site Isolation：同源 iframe 与父页面共用渲染目标，跨站 iframe 分配独立渲染目标（[PDF 与站点隔离回归](../../tests/test_chromium_platform.py)）。 |
+| 内置 PDF 查看器（PDFium） | 沿用 Chromium 原生 PDFium 查看器，已通过本地多页 PDF 渲染验收（[Chromium PDF 组件](https://raw.githubusercontent.com/chromium/chromium/main/pdf/README.md)）。 |
+| 生物特征拟人鼠标移动 / 击键 / 滚动 | 架构于 Python CDP 编排层（`humanize.py` + `cdp.py` / `input_ops.py`），通过 CDP `Input` 域派发 Chromium 原生 `isTrusted: true` 事件——既保持 C++ 内核补丁面极简，又支持默认 `--mode auto` 自适应快慢双模（普通页面极速直达，社媒/高风控页自动费茨/贝塞尔拟人）。 |

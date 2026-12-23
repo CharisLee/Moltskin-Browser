@@ -55,7 +55,7 @@ def register() -> MoltskinExtension:
                 "defaultPage": "ai-accounts",
                 "pages": ["ai-accounts"],
                 "special": True,
-                "beta": True,
+                "beta": False,
             },
         ),
         profile_modules=(

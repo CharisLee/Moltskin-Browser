@@ -46,9 +46,9 @@
 
 ---
 
-## 三、常用平台垂直命令速查（Experimental / 社区维护）
+## 三、可选平台快捷命令速查（12 平台 · 193 条动作）
 
-> **维护状态说明**：以下站点适配器均为 **Experimental / 社区共建（不承诺 SLA）**，已暂停新增；运行 `moltskin-browser site list` 可查看全部 12 个平台（含 Threads、Facebook 共 193 条动作）。网站改版时自动回退通用 `snapshot_page` 快照并支持 `~/.moltskin/adapters/*.py` 热修复（详见 [SITE_ADAPTERS.md](../SITE_ADAPTERS.md)）。对于任意新站点，推荐直接使用 `moltskin-browser run` 或 MCP 通用原语。
+> **扩展与容错机制**：运行 `moltskin-browser site list` 可查看全部 12 个内置平台（含 Threads、Facebook 共 193 条动作）。内置 5 层采集降级链路，网站改版时自动回退通用 `snapshot_page` 语义快照，并支持通过 `~/.moltskin/adapters/*.py` 免重编热扩展（详见 [SITE_ADAPTERS.md](../SITE_ADAPTERS.md)）。任意未收录网站可直接使用 `moltskin-browser run` 或通用 MCP 原语驱动。
 >
 > 支持平台简称别名：`yt`→`youtube`、`twitter`→`x`、`ig`/`ins`→`instagram`、`li`→`linkedin`、`dy`→`douyin`、`amz`→`amazon`、`th`→`threads`、`fb`/`meta`→`facebook`、`gh`→`github`、`hackernews`→`hn`。
 

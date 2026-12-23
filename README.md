@@ -68,7 +68,7 @@
 
 </details>
 
-> **Intended Use & Built-In Safeguards (`Beta`)**: Built for authorized multi-region store/brand ops, agency client isolation, localization QA, privacy isolation, and sandboxed AI agents. Ships with default human-approval gates, zero built-in CAPTCHA bypasses, optional local vault, and zero cloud telemetry. See [SECURITY.md](SECURITY.md) & [docs/VERIFICATION.md](docs/VERIFICATION.md).
+> **Intended Use & Built-In Safeguards**: Built for authorized multi-region store/brand ops, agency client isolation, localization QA, privacy isolation, and sandboxed AI agents. Ships with default human-approval gates, zero built-in CAPTCHA bypasses, optional local vault, and zero cloud telemetry. See [SECURITY.md](SECURITY.md) & [docs/VERIFICATION.md](docs/VERIFICATION.md).
 
 ---
 
@@ -79,10 +79,10 @@ Desktop builds ship with Chromium `159.0.8154.59` bundled out of the box.
 | Platform | Package | Direct Download | Notes & Checksums |
 | :--- | :--- | :--- | :--- |
 | **macOS (`arm64`)** | Apple Silicon `.dmg` (`v1.0.16`) | [`Moltskin-1.0.16-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.16/Moltskin-1.0.16-macOS-arm64.dmg) | Developer ID signed & Apple-notarized (**`39/39` Chromium `159` `v116` kernel** · V8 stealth, Side Agent vision, Open-Core plugins) · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.16/Moltskin-1.0.16-macOS-arm64.dmg.sha256) |
-| **Windows (`x64`)** | Installer `.exe` (`v1.0.15`) | [`Moltskin-1.0.15-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/Moltskin-1.0.15-Setup-x64.exe) | Windows 10/11 Inno Setup 6 (`38/38` C++ kernel `v115` · Widevine CDM · `tzdata` fix · `v1.0.16` pending) · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/SHA256SUMS.txt) |
-| **Windows (`x64`)** | Portable `.zip` (`v1.0.15`) | [`Moltskin-1.0.15-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/Moltskin-1.0.15-Windows-x64.zip) | Extract to ASCII path & run `Moltskin.exe` (`v1.0.16` pending) · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/SHA256SUMS.txt) |
-| **Linux (`x86_64`)** | Ubuntu / Debian `.deb` (`v1.0.8`) | [`Moltskin-1.0.8-Linux-x64.deb`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/Moltskin-1.0.8-Linux-x64.deb) | Self-contained Python 3.12 + Chromium `159` + AppArmor sandbox (`v1.0.16` pending) · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/SHA256SUMS-linux.txt) |
-| **Linux (`x86_64`)** | Portable `.tar.gz` (`v1.0.8`) | [`Moltskin-1.0.8-Linux-x64.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/Moltskin-1.0.8-Linux-x64.tar.gz) | Extract & run `./moltskin` (`v1.0.16` pending) · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/SHA256SUMS-linux.txt) |
+| **Windows (`x64`)** | Installer `.exe` (`v1.0.15`) | [`Moltskin-1.0.15-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/Moltskin-1.0.15-Setup-x64.exe) | Windows 10/11 Inno Setup 6 (`38/38` Chromium `159` `v115` · Widevine CDM · `tzdata` fix) · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/SHA256SUMS.txt) |
+| **Windows (`x64`)** | Portable `.zip` (`v1.0.15`) | [`Moltskin-1.0.15-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/Moltskin-1.0.15-Windows-x64.zip) | Portable archive — extract to ASCII path & run `Moltskin.exe` · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/SHA256SUMS.txt) |
+| **Linux (`x86_64`)** | Ubuntu / Debian `.deb` (`v1.0.8`) | [`Moltskin-1.0.8-Linux-x64.deb`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/Moltskin-1.0.8-Linux-x64.deb) | Self-contained Python 3.12 + Chromium `159` + AppArmor sandbox · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/SHA256SUMS-linux.txt) |
+| **Linux (`x86_64`)** | Portable `.tar.gz` (`v1.0.8`) | [`Moltskin-1.0.8-Linux-x64.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/Moltskin-1.0.8-Linux-x64.tar.gz) | Portable archive — extract & run `./moltskin` · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/SHA256SUMS-linux.txt) |
 
 <details>
 <summary><strong>Standalone Chromium Kernels (<code>159</code> / <code>158</code> / <code>156</code>) &amp; Run from Source</strong></summary>

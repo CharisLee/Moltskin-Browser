@@ -1,10 +1,10 @@
+> **历史归档文档（2026-10-25 · v0.1.0 早期立项草稿）**：本文仅作为早期 Camoufox 原型阶段的历史档案留存，已不代表当前 Chromium `159` 自研内核与 `v1.0.16+` 正式架构。最新文档请参阅 [README.zh-CN.md](../i18n/README.zh-CN.md) 与 [ARCHITECTURE.md](../ARCHITECTURE.md)。
+
 # Moltskin
 
-> **自用指纹浏览器 · 立项规划与技术路线**
-> 引擎：**Camoufox**（Firefox，MPL-2.0） · 产品层：**Moltskin**（自研）
-> 调研快照：**2026-10-25** · 状态：**产品 v0.1.0 已实现（2026-11-06）**，内核基线回归仍待做
->
-> 本文记录 Camoufox 初版的设计取舍。当前仓库的后续工作见 [Chromium 开发路线](i18n/README.zh-CN.md#chromium-开发路线)。
+> **自用指纹浏览器 · 立项规划与技术路线（历史归档）**
+> 引擎：**Camoufox**（Firefox，MPL-2.0，已替换为自研 Chromium `159` 内核） · 产品层：**Moltskin**
+> 调研快照：**2026-10-25**
 
 ---
 

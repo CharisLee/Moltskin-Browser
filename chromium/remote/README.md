@@ -51,7 +51,7 @@ python3 chromium/remote/view.py my-linux-host \
 python3 chromium/remote/view.py my-linux-host --stop
 ```
 
-自定义服务器路径时，停止命令也要带上相同的 `--repo` 和 `--python`。停止会话将关闭 Chromium 并删除本次预览的临时环境，包括其中的登录状态。再次启动会获得新的环境和连接密码。服务仅监听服务器回环地址。SSH 负责访问控制，此预览面向单个可信操作者。多人团队的成员授权和持久环境管理另见[企业试用验收](../../docs/enterprise-readiness.zh-CN.md)。
+自定义服务器路径时，停止命令也要带上相同的 `--repo` 和 `--python`。停止会话将关闭 Chromium 并删除本次预览的临时环境，包括其中的登录状态。再次启动会获得新的环境和连接密码。服务仅监听服务器回环地址。SSH 负责访问控制，此预览面向单个可信操作者。早期团队远程验收归档记录另见[企业试用验收（归档）](../../docs/archive/enterprise-readiness.zh-CN.md)。
 
 ## 验收
 

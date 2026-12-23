@@ -127,7 +127,7 @@ def register() -> MoltskinExtension:
                     "ecommerce-voc",
                 ],
                 "special": True,
-                "beta": True,
+                "beta": False,
             },
         ),
         profile_modules=(
