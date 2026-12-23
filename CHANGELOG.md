@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.0.17 — 2026-12-23
+
+### System-Proxy Relay Chaining, Multi-Custom Side Agent Providers, AI Accounts Tab Reuse & Security/Performance Hardening (`Issues #71–#73, #75–#78, #80`; `PRs #82, #83`)
+
+> **Community Thanks**: Sincere thanks to **[@Yeadon8888](https://github.com/Yeadon8888)** for **PR #82** (auto-opening platform startup URLs, AI Accounts tab reuse & newest-profile-first ordering) and **PR #83** (saved-credential quick-proxy retest, AI quota probe routing, `MOLTSKIN_SOCKS5_PREPROXY_PORT` & security hardening); **[@jayck88](https://github.com/jayck88)** for deep audit reports on **Issues #72, #73, #75, #76, #77, #78 & #80**; and **[@woodlyer](https://github.com/woodlyer)** for reporting third-party AI gateway compatibility & multi-provider needs on **Issue #71**.
+
+- **Built-In System-Proxy Relay Chaining & Saved-Credential Retest (`PR #83`)**:
+  - Added native two-hop chaining through the OS system proxy (`HTTP` / `HTTPS` / `SOCKS5`) to reach external `HTTP` / `HTTPS` / `SOCKS5` upstream proxies that block direct connections (`[Errno 61] Connection refused`) — zero extra plugins and no TUN mode required.
+  - Added **Settings → Proxy & Security → Connect Proxy via System Proxy** (`proxy_relay_mode`: `auto` default smart fallback / `always` / `off`) plus a live **Test System Proxy** button (`GET /api/v1/network/system-proxy?probe=true`), clear `via system proxy` probe badges, friendly connection diagnostics, and 20-language UI translations.
+  - Unified routing across proxy checks, browser `ProxyBridge` (including unauthenticated proxies and `selftest`), and bound AI account quota probes (`quota_probes.py`), while preserving strict opt-in `MOLTSKIN_SOCKS5_PREPROXY_PORT` fail-closed compatibility, `_proxy_hash` session-recovery checks, HTTP `CONNECT` status-line validation, and loopback/non-global bypass (`127.0.0.0/8`, `::1`, `::ffff:127.0.0.1`, `*.localhost`, LAN/CGNAT/Fake-IP).
+  - Fixed reopening the **Modify Proxy** modal for password-protected proxies to default to the saved pool entry so retesting reuses stored credentials without exposing passwords to the page.
+- **Multiple Custom OpenAI/Anthropic-Compatible Side Agent Providers & Gateway Compatibility (`Issue #71`)**:
+  - Added support for creating, naming, switching, and deleting multiple custom OpenAI-compatible and Anthropic-compatible AI gateways (`POST /api/v1/agent/providers`, `DELETE /api/v1/agent/providers/{id}`) with protocol pass-through on `/agent/test` & `/agent/fetch-models` and optgroup switching directly in the Side Agent composer.
+  - Hardened Side Agent client parsing for non-SSE JSON responses, structured stream errors, `reasoning_content` / `reasoning` fields, and `/v1` base-URL normalization.
+- **AI Accounts Tab Reuse, Auto Platform URLs & Newest Profiles First (`PR #82` by `@Yeadon8888`)**:
+  - Auto-syncs platform startup URLs when selecting Muse and other platforms in profile creation/editing, unifies AI Accounts tab reuse (`providerTab` + `target_id` in `/live/session` + per-account `frameCache`), and surfaces newly created profiles at the top of the table (`created_at desc` + `revealCreatedProfile`).
+- **Security, Backup, Vault & Polling Hardening (`Issues #72, #73, #75, #76, #77, #78, #80`)**:
+  - Cached OS keyring master keys in-process with `timeout=5` on macOS `security` (`#75`).
+  - Deduplicated & filtered expired pending cookies on write and reconciled live counts on confirm (`#72`).
+  - Made full backup restore cleanly replace stale storage/extensions/native cookies with `missing_profile_dirs` warnings and restore↔launch concurrency locking (`#73`, `#76`).
+  - Keyed Vault platform credential sync by `(platform, site_url, username.lower())` so multiple accounts on the same platform never overwrite each other (`#77`).
+  - Enforced strict plugin `api_prefixes` regex validation, 29 reserved/core prefix bidirectional guards, and `/` path-boundary matching (`#78`).
+  - Eliminated 1.2s serial CDP polling on native-quit macOS sessions and switched the panel to incremental status patching with adaptive `4s`/`10s` polling (`#80`).
+- **Documentation & Verification Streamlining**:
+  - Streamlined English & Chinese READMEs, indexed full verification matrices & agent benchmark tables under `docs/VERIFICATION.md` and `docs/AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md`, and removed legacy beta labels.
+
 ## 1.0.16 — 2026-12-23
 
 ### Rebuilt macOS Chromium `159` (`v116`), Multimodal Side Agent Vision, Open-Core Plugin Platform, Personal Browser & Windows Table Upgrade (`Issues #52, #55, #57–#59, #62, #68, #69`; `PRs #60, #65, #66`)

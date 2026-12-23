@@ -7,7 +7,7 @@
 ### Open-Source Anti-Detect Fingerprint Browser for Multi-Account & AI Agents
 
 <p>
-  <a href="https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.16"><img src="https://img.shields.io/badge/Release-v1.0.16-2563eb?style=flat-square" alt="Release v1.0.16"></a>
+  <a href="https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.17"><img src="https://img.shields.io/badge/Release-v1.0.17-2563eb?style=flat-square" alt="Release v1.0.17"></a>
   <img src="https://img.shields.io/badge/Chromium-159.0.8154.59_(10_Orthogonal_C%2B%2B_Patches)-0f172a?style=flat-square" alt="Chromium 159.0.8154.59">
   <img src="https://img.shields.io/badge/OS-macOS_arm64_%7C_Windows_x64_%7C_Linux_x86__64-475569?style=flat-square" alt="OS">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-16a34a?style=flat-square" alt="MIT License"></a>
@@ -18,8 +18,8 @@
 </p>
 
 <p>
-  <a href="#why-moltskin--v1016-highlights">Highlights</a> ·
-  <a href="#downloads-v1016">Downloads</a> ·
+  <a href="#why-moltskin--v1017-highlights">Highlights</a> ·
+  <a href="#downloads-v1017">Downloads</a> ·
   <a href="#visual-proof--live-demo">Visual Proof &amp; Demo</a> ·
   <a href="#ai-agents-mcp--playwright-cdp">AI Agents &amp; MCP</a> ·
   <a href="#verification-benchmarks--docs">Benchmarks &amp; Docs</a> ·
@@ -36,7 +36,7 @@
   <img src="docs/screenshots/product-showcase.png" width="100%" alt="Moltskin desktop control panel and multi-profile browser workspace">
 </p>
 
-## Why Moltskin? — `v1.0.16` Highlights
+## Why Moltskin? — `v1.0.17` Highlights
 
 | Pillar | What Ships Out of the Box |
 | :--- | :--- |
@@ -47,13 +47,13 @@
 | **Dual-Mode AI Control (`auto` · `fast` / `human`)** | `119–152 ms` fast form pipeline on normal pages, automatic Fitts/Bézier biometric telemetry on social & high-risk sites; multimodal Side Agent (chat images + live `screenshot_page` vision), native zero-`Runtime.enable` MCP (`64` tools), `moltskin-browser` CLI, and 3-line Playwright / `browser-use` CDP drop-in. |
 | **Local-First Security & Open-Core Plugins** | Fail-closed macOS Keychain / Windows DPAPI master keys, `122–249 ms` non-blocking startup, native macOS instant quit (`105–206 ms`), and toggleable Open-Core workbench plugins (AI Multi-Account Hub, Social Ops, E-Commerce, Scraper). |
 
-### What's New in `v1.0.16`
+### What's New in `v1.0.17`
 
-- **Rebuilt macOS `arm64` Chromium `159` (`v116`, `39/39`)**: Bundles V8 Inspector console-preview suppression (`console.table` / `Error.stack` stealth), cross-OS CSS `ActiveText` alignment (`0008`), and `cdp.py` `userGesture=False` + visible `new_page` fixes.
-- **Multimodal Side Agent Vision (`#57`)**: Supports uploaded chat images and live `screenshot_page` browser screenshots for vision-capable models (OpenAI, DeepSeek Flash/Reasoner, Claude, Gemini, Qwen-VL, Doubao Seed, GLM-V, Kimi K2.5, etc.), with honest text-only fallback and automatic HTTP 400/422 retry.
-- **Open-Core Plugin Platform & AI Multi-Account Hub (`PR #65`, `PR #66` by `@Yeadon8888`)**: Loadable vertical workbench plugins with unified MCP/Agent/scheduler hooks, docked true-window AI switching, tabbed Settings, and split Extensions Center.
-- **Windows Table Upgrade, Pager Fix & Lazy Personal Browser (`#62`, `#68`, `#69`)**: Sequence sort/inline edit/range filter, 1:1 draggable column resizing, promoted Last Opened & full monospace exit IP, `#pager` select fix, and hidden zero-setup Personal Browser fallback for MCP/CLI (excluded from `profile_limit`).
-- **Performance, Widevine & Data-Safety Fixes (`PR #60` by `@xwhder`; `#52`, `#55`, `#58`, `#59`)**: Memoized i18n lookups, >500 profile pagination, Widevine status refresh, and fail-closed recycle restore guards.
+- **Built-In System-Proxy Relay Chaining & Saved-Credential Retest (`PR #83` co-authored with `@Yeadon8888`)**: Automatically tunnels through the OS system proxy (`HTTP` / `HTTPS` / `SOCKS5`) when overseas proxies reject direct connections — no TUN mode or extra plugins needed. Adds **Settings → Connect Proxy via System Proxy** (`auto` / `always` / `off`) + **Test System Proxy**, unified AI quota probe routing, `MOLTSKIN_SOCKS5_PREPROXY_PORT` compatibility, and saved-credential quick-proxy retesting.
+- **Multiple Custom OpenAI/Anthropic-Compatible Side Agent Providers (`#71`)**: Add, name, switch, and delete multiple custom AI gateways right from Settings & the Side Agent composer, with improved non-SSE JSON, stream-error, reasoning-field, and `/v1` gateway handling.
+- **AI Accounts Tab Reuse & Auto Platform Startup URLs (`PR #82` by `@Yeadon8888`)**: Selecting Muse or other platforms auto-fills startup URLs, switches accounts by reusing existing tabs without duplicate pages, and lists newly created profiles first.
+- **Security, Backup, Vault & Polling Hardening (`#72`, `#73`, `#75`, `#76`, `#77`, `#78`, `#80`)**: In-process OS keyring caching, pending cookie dedup/expiry reconciliation, clean full-backup replacement + restore/launch concurrency lock, multi-account Vault keys, strict plugin API prefix guards, and adaptive low-CPU panel polling.
+- **Built on Chromium `159` `v116` (`39/39`)**: Carries forward V8 console-preview stealth, multimodal Side Agent vision (`#57`), Open-Core workbench plugins, and draggable Windows table upgrades from `v1.0.16`.
 
 <details>
 <summary><strong>How Moltskin Compares (vs. Closed-Source Anti-Detect Browsers &amp; Stock Playwright)</strong></summary>
@@ -72,13 +72,13 @@
 
 ---
 
-## Downloads (`v1.0.16`)
+## Downloads (`v1.0.17`)
 
 Desktop builds ship with Chromium `159.0.8154.59` bundled out of the box.
 
 | Platform | Package | Direct Download | Notes & Checksums |
 | :--- | :--- | :--- | :--- |
-| **macOS (`arm64`)** | Apple Silicon `.dmg` (`v1.0.16`) | [`Moltskin-1.0.16-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.16/Moltskin-1.0.16-macOS-arm64.dmg) | Developer ID signed & Apple-notarized (**`39/39` Chromium `159` `v116` kernel** · V8 stealth, Side Agent vision, Open-Core plugins) · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.16/Moltskin-1.0.16-macOS-arm64.dmg.sha256) |
+| **macOS (`arm64`)** | Apple Silicon `.dmg` (`v1.0.17`) | [`Moltskin-1.0.17-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.17/Moltskin-1.0.17-macOS-arm64.dmg) | Developer ID signed & Apple-notarized (**`39/39` Chromium `159` `v116` kernel** · system-proxy relay chaining, multi-custom AI providers, security & polling hardening) · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.17/Moltskin-1.0.17-macOS-arm64.dmg.sha256) |
 | **Windows (`x64`)** | Installer `.exe` (`v1.0.16`) | [`Moltskin-1.0.16-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.16/Moltskin-1.0.16-Setup-x64.exe) | Windows 10/11 Inno Setup 6 (`38/38` Chromium `159` `v116` · Widevine CDM · `tzdata` fix · Moltskin window/taskbar icon · bundled skills) · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.16/SHA256SUMS.txt) |
 | **Windows (`x64`)** | Portable `.zip` (`v1.0.16`) | [`Moltskin-1.0.16-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.16/Moltskin-1.0.16-Windows-x64.zip) | Portable archive — extract to ASCII path & run `Moltskin.exe` (`38/38` Chromium `159` `v116` · Widevine CDM · bundled skills) · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.16/SHA256SUMS.txt) |
 | **Linux (`x86_64`)** | Ubuntu / Debian `.deb` (`v1.0.8`) | [`Moltskin-1.0.8-Linux-x64.deb`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/Moltskin-1.0.8-Linux-x64.deb) | Self-contained Python 3.12 + Chromium `159` + AppArmor sandbox · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/SHA256SUMS-linux.txt) |
