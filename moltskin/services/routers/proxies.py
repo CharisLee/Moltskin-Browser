@@ -376,6 +376,21 @@ def get_direct_ip(refresh: bool = False, channel: str = "ipinfo"):
     return {"data": proxy_checker.check_direct_ip(channel=channel, force_refresh=refresh)}
 
 
+@router.get("/api/v1/network/system-proxy")
+def get_system_proxy(probe: bool = False, channel: str = "ipinfo"):
+    if probe:
+        return {"data": proxy_checker.check_system_proxy(channel=channel)}
+    sys_proxy = proxy_checker._system_proxy_url()
+    from ..core import proxy_settings
+
+    return {
+        "data": {
+            "configured": bool(sys_proxy),
+            "system_proxy": proxy_settings.redact_proxy_url(sys_proxy),
+        }
+    }
+
+
 @router.put("/api/v1/profiles/{profile_id}/proxy")
 def assign_profile_proxy(profile_id: str, payload: ProfileProxyAssignRequest):
     check_res: dict[str, Any] | None = None

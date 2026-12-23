@@ -14,6 +14,7 @@ Layer B — Zero-``Runtime.enable`` CDP isolated-world fallback:
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import json
@@ -1417,7 +1418,8 @@ def probe_account(
         try:
             proxy_url = _resolve_proxy_url(profile_row, proxy_row)
             ua = str(profile_row.get("chromium_user_agent") or "")
-            with _make_client(proxy_url, user_agent=ua) as client:
+            route = proxy_checker.routed_proxy_url(proxy_url) if profile_row.get("proxy_id") else nullcontext(proxy_url)
+            with route as url, _make_client(url, user_agent=ua) as client:
                 probed = bool(probe_fn(client, cookie_header, res))
         except ProbeProxyError as exc:
             res.error = str(exc)

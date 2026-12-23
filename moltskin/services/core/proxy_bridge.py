@@ -17,16 +17,22 @@ import socket
 import ssl
 import struct
 import threading
+import time
 from urllib.parse import urlsplit
 
 import psutil
 
+from . import proxy_settings
+
 BUFFER_SIZE = 64 * 1024
 HEADER_LIMIT = 64 * 1024
 CONNECT_TIMEOUT = 20.0
+DIRECT_FALLBACK_TIMEOUT = 5.0
 HEADER_TIMEOUT = 30.0
 IDLE_TIMEOUT = 300.0
 MAX_BRIDGE_CONNECTIONS = 128
+_SYSTEM_PROXY_CACHE_TTL = 5.0
+_BRIDGE_PREFER_RELAY_TTL = 120.0
 
 
 def _connection_budget() -> int:
@@ -44,6 +50,26 @@ _connection_slots = threading.BoundedSemaphore(MAX_TOTAL_CONNECTIONS)
 
 class ProxyBridgeError(RuntimeError):
     pass
+
+
+class ProxyAuthError(ProxyBridgeError):
+    pass
+
+
+class _DirectUpstreamConnectError(ProxyBridgeError):
+    pass
+
+
+_SOCKS5_REPLY_LABELS: dict[int, str] = {
+    1: "通用代理服务器错误",
+    2: "规则禁止连接",
+    3: "网络不可达",
+    4: "主机不可达",
+    5: "目标拒绝连接",
+    6: "TTL 超时",
+    7: "不支持的命令",
+    8: "不支持的地址类型",
+}
 
 
 _ALLOWED_TCP_STATES = frozenset({
@@ -193,43 +219,23 @@ async def _read_http_head(reader: asyncio.StreamReader, timeout: float) -> tuple
     return first_line, headers
 
 
-async def _connect_upstream(proxy: dict) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-    host = proxy["host"].strip("[]")
-    port = int(proxy["port"])
-    ssl_ctx = ssl.create_default_context() if proxy["protocol"] == "https" else None
-    try:
-        reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(
-                host,
-                port,
-                ssl=ssl_ctx,
-                server_hostname=host if ssl_ctx else None,
-                limit=HEADER_LIMIT,
-            ),
-            timeout=CONNECT_TIMEOUT,
-        )
-    except (OSError, asyncio.TimeoutError, ssl.SSLError) as exc:
-        raise ProxyBridgeError(f"连接上游代理失败：{exc}") from exc
-    _set_nodelay(writer)
-    return reader, writer
+def _format_authority(host: str, port: int) -> str:
+    clean = host.strip("[]")
+    return f"[{clean}]:{port}" if ":" in clean else f"{clean}:{port}"
 
 
-async def _socks5_connect(
-    proxy: dict, host: str, port: int
-) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-    upstream_host = proxy["host"].strip("[]")
-    upstream_port = int(proxy["port"])
+async def _socks5_handshake(
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+    proxy: dict,
+    host: str,
+    port: int,
+    *,
+    timeout: float = CONNECT_TIMEOUT,
+    label: str = "SOCKS5 代理",
+) -> None:
     try:
-        reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(upstream_host, upstream_port, limit=HEADER_LIMIT),
-            timeout=CONNECT_TIMEOUT,
-        )
-    except (OSError, asyncio.TimeoutError) as exc:
-        raise ProxyBridgeError(f"连接 SOCKS5 代理失败：{exc}") from exc
-
-    _set_nodelay(writer)
-    try:
-        async with asyncio.timeout(CONNECT_TIMEOUT):
+        async with asyncio.timeout(timeout):
             username = proxy.get("username") or ""
             password = proxy.get("password") or ""
             user_bytes = username.encode("utf-8")
@@ -240,10 +246,10 @@ async def _socks5_connect(
 
             reply = await reader.readexactly(2)
             if reply[0] != 5:
-                raise ProxyBridgeError("SOCKS5 握手失败")
+                raise ProxyBridgeError(f"{label}握手失败")
             if reply[1] == 2:
                 if len(user_bytes) > 255 or len(pass_bytes) > 255:
-                    raise ProxyBridgeError("SOCKS5 凭据过长")
+                    raise ProxyAuthError(f"{label}凭据过长")
                 writer.write(
                     b"\x01" + bytes([len(user_bytes)]) + user_bytes
                     + bytes([len(pass_bytes)]) + pass_bytes
@@ -251,9 +257,9 @@ async def _socks5_connect(
                 await writer.drain()
                 auth_reply = await reader.readexactly(2)
                 if auth_reply[1] != 0:
-                    raise ProxyBridgeError("SOCKS5 认证失败")
+                    raise ProxyAuthError(f"{label}认证失败（账号或密码错误）")
             elif reply[1] != 0:
-                raise ProxyBridgeError("SOCKS5 代理不支持所选认证方式")
+                raise ProxyAuthError(f"{label}不支持所选认证方式")
 
             clean_host = host.strip("[]")
             try:
@@ -264,7 +270,7 @@ async def _socks5_connect(
                 except OSError:
                     encoded = clean_host.encode("idna")
                     if len(encoded) > 255:
-                        raise ProxyBridgeError("SOCKS5 主机名过长")
+                        raise ProxyBridgeError(f"{label}主机名过长")
                     address = b"\x03" + bytes([len(encoded)]) + encoded
 
             writer.write(b"\x05\x01\x00" + address + struct.pack("!H", port))
@@ -272,7 +278,8 @@ async def _socks5_connect(
 
             head = await reader.readexactly(4)
             if head[0] != 5 or head[1] != 0:
-                raise ProxyBridgeError("SOCKS5 连接目标失败")
+                reason = _SOCKS5_REPLY_LABELS.get(head[1], f"错误码 {head[1]}") if head[0] == 5 else "响应无效"
+                raise ProxyBridgeError(f"{label}连接目标失败（{reason}）")
             if head[3] == 1:
                 await reader.readexactly(4)
             elif head[3] == 4:
@@ -282,26 +289,173 @@ async def _socks5_connect(
                 if length:
                     await reader.readexactly(length)
             else:
-                raise ProxyBridgeError("SOCKS5 地址类型未知")
+                raise ProxyBridgeError(f"{label}地址类型未知")
             await reader.readexactly(2)
+    except ProxyBridgeError:
+        raise
     except (asyncio.IncompleteReadError, asyncio.TimeoutError, OSError, UnicodeError) as exc:
+        raise ProxyBridgeError(f"{label}隧道建立失败：{exc}") from exc
+
+
+async def _open_via_relay(
+    relay: dict,
+    target_host: str,
+    target_port: int,
+    *,
+    timeout: float = CONNECT_TIMEOUT,
+) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    """Open a raw TCP byte stream to ``target_host:target_port`` chained through ``relay``."""
+    relay_host = relay["host"].strip("[]")
+    relay_port = int(relay["port"])
+    relay_proto = relay["protocol"]
+    relay_ssl = ssl.create_default_context() if relay_proto == "https" else None
+    try:
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(
+                relay_host,
+                relay_port,
+                ssl=relay_ssl,
+                server_hostname=relay_host if relay_ssl else None,
+                limit=HEADER_LIMIT,
+            ),
+            timeout=timeout,
+        )
+    except (OSError, asyncio.TimeoutError, ssl.SSLError) as exc:
+        raise ProxyBridgeError(f"连接系统代理（{relay_host}:{relay_port}）失败：{exc}") from exc
+
+    _set_nodelay(writer)
+    try:
+        if relay_proto == "socks5":
+            await _socks5_handshake(
+                reader,
+                writer,
+                relay,
+                target_host,
+                target_port,
+                timeout=timeout,
+                label="系统代理",
+            )
+            return reader, writer
+
+        authority = _format_authority(target_host, target_port)
+        req = (
+            f"CONNECT {authority} HTTP/1.1\r\n"
+            f"Host: {authority}\r\n"
+            f"Proxy-Connection: keep-alive\r\n"
+        )
+        if relay.get("username") or relay.get("password"):
+            req += _basic_auth(relay)
+        writer.write((req + "\r\n").encode("latin-1"))
+        await asyncio.wait_for(writer.drain(), timeout=timeout)
+        status_line, _ = await _read_http_head(reader, timeout)
+        parts = status_line.split()
+        status = parts[1] if len(parts) > 1 else ""
+        if not parts or parts[0] not in ("HTTP/1.0", "HTTP/1.1") or status != "200":
+            raise ProxyBridgeError(f"系统代理拒绝中转连接到目标代理（{status or '无响应'}）")
+        return reader, writer
+    except BaseException:
         await _close_writer(writer)
-        raise ProxyBridgeError(f"SOCKS5 隧道建立失败：{exc}") from exc
+        raise
+
+
+async def _open_upstream_tcp(
+    proxy: dict,
+    *,
+    with_tls: bool,
+    relay: dict | None = None,
+    timeout: float = CONNECT_TIMEOUT,
+) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    host = proxy_settings.normalize_host(str(proxy["host"])).strip("[]")
+    port = int(proxy["port"])
+    ssl_ctx = ssl.create_default_context() if with_tls else None
+
+    if relay is None:
+        try:
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_connection(
+                    host,
+                    port,
+                    ssl=ssl_ctx,
+                    server_hostname=host if ssl_ctx else None,
+                    limit=HEADER_LIMIT,
+                ),
+                timeout=timeout,
+            )
+        except (OSError, asyncio.TimeoutError, ssl.SSLError) as exc:
+            raise _DirectUpstreamConnectError(f"连接上游代理失败：{exc}") from exc
+        _set_nodelay(writer)
+        return reader, writer
+
+    reader, writer = await _open_via_relay(relay, host, port, timeout=timeout)
+    if ssl_ctx is not None:
+        try:
+            await asyncio.wait_for(
+                writer.start_tls(ssl_ctx, server_hostname=host),
+                timeout=timeout,
+            )
+        except (OSError, asyncio.TimeoutError, ssl.SSLError) as exc:
+            await _close_writer(writer)
+            raise ProxyBridgeError(f"经系统代理中转后 TLS 握手失败：{exc}") from exc
+    return reader, writer
+
+
+async def _connect_upstream(
+    proxy: dict,
+    *,
+    relay: dict | None = None,
+    timeout: float = CONNECT_TIMEOUT,
+) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    return await _open_upstream_tcp(
+        proxy,
+        with_tls=(proxy["protocol"] == "https"),
+        relay=relay,
+        timeout=timeout,
+    )
+
+
+async def _socks5_connect(
+    proxy: dict,
+    host: str,
+    port: int,
+    *,
+    relay: dict | None = None,
+    timeout: float = CONNECT_TIMEOUT,
+) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    if relay is None:
+        preproxy_port = proxy_settings.socks5_preproxy_port("socks5", str(proxy["host"]))
+        if preproxy_port is not None:
+            relay = proxy_settings.parse_relay_url(f"http://127.0.0.1:{preproxy_port}")
+    reader, writer = await _open_upstream_tcp(
+        proxy,
+        with_tls=False,
+        relay=relay,
+        timeout=timeout,
+    )
+    try:
+        await _socks5_handshake(
+            reader,
+            writer,
+            proxy,
+            host,
+            port,
+            timeout=CONNECT_TIMEOUT,
+            label="SOCKS5 代理",
+        )
     except BaseException:
         await _close_writer(writer)
         raise
     return reader, writer
 
 
-async def _upstream_tunnel(
-    proxy: dict, host: str, port: int
+async def _http_connect_tunnel(
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+    proxy: dict,
+    host: str,
+    port: int,
 ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-    if proxy["protocol"] == "socks5":
-        return await _socks5_connect(proxy, host, port)
-
-    reader, writer = await _connect_upstream(proxy)
     try:
-        authority = f"[{host}]:{port}" if ":" in host and not host.startswith("[") else f"{host}:{port}"
+        authority = _format_authority(host, port)
         request = (
             f"CONNECT {authority} HTTP/1.1\r\n"
             f"Host: {authority}\r\n"
@@ -315,12 +469,27 @@ async def _upstream_tunnel(
         status_line, _ = await _read_http_head(reader, CONNECT_TIMEOUT)
         parts = status_line.split()
         status = parts[1] if len(parts) > 1 else ""
-        if status != "200":
+        if status == "407":
+            raise ProxyAuthError("上游代理认证失败（HTTP 407，请检查账号或密码）")
+        if not parts or parts[0] not in ("HTTP/1.0", "HTTP/1.1") or status != "200":
             raise ProxyBridgeError(f"上游代理拒绝 CONNECT（{status or '无响应'}）")
     except BaseException:
         await _close_writer(writer)
         raise
     return reader, writer
+
+
+async def _upstream_tunnel(
+    proxy: dict,
+    host: str,
+    port: int,
+    *,
+    relay: dict | None = None,
+) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    if proxy["protocol"] == "socks5":
+        return await _socks5_connect(proxy, host, port, relay=relay)
+    reader, writer = await _connect_upstream(proxy, relay=relay)
+    return await _http_connect_tunnel(reader, writer, proxy, host, port)
 
 
 async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -411,9 +580,25 @@ async def _stream_chunked_body(
 
 
 class ProxyBridge:
-    def __init__(self, proxy: dict, *, bind_port: int = 0):
+    def __init__(
+        self,
+        proxy: dict,
+        *,
+        bind_port: int = 0,
+        relay_mode: str = "off",
+        relay_url: str | None = None,
+        allow_local_relay: bool = False,
+    ):
         self.proxy = dict(proxy)
         self._bind_port = bind_port
+        self._relay_mode = proxy_settings.normalize_relay_mode(relay_mode, default="off")
+        self._explicit_relay_url = relay_url
+        self._allow_local_relay = bool(allow_local_relay)
+        self._relay_cache_ts = 0.0
+        self._relay_cache_val: dict | None = None
+        self._prefer_relay_until = 0.0
+        self.used_relay = False
+        self.last_error: str | None = None
         self._clients = _LocalClients()
         self.port = 0
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -422,6 +607,100 @@ class ProxyBridge:
         self._tasks: set[asyncio.Task[None]] = set()
         self._lock = threading.Lock()
         self._closed = False
+
+    def _resolve_relay(self) -> dict | None:
+        if self._relay_mode == "off":
+            return None
+        target_host = str(self.proxy.get("host") or "")
+        target_port = int(self.proxy.get("port") or 0)
+        if self._explicit_relay_url is not None:
+            if not proxy_settings.can_relay_target(
+                target_host, target_port, self._explicit_relay_url, allow_local=self._allow_local_relay
+            ):
+                return None
+            return proxy_settings.parse_relay_url(self._explicit_relay_url)
+        now = time.monotonic()
+        if (now - self._relay_cache_ts) < _SYSTEM_PROXY_CACHE_TTL:
+            return self._relay_cache_val
+        raw = proxy_settings.system_proxy_url()
+        parsed = (
+            proxy_settings.parse_relay_url(raw)
+            if raw and proxy_settings.can_relay_target(
+                target_host, target_port, raw, allow_local=self._allow_local_relay
+            )
+            else None
+        )
+        self._relay_cache_val = parsed
+        self._relay_cache_ts = now
+        return parsed
+
+    async def _open_upstream_stream(
+        self, *, with_tls: bool
+    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        target_proto = str(self.proxy.get("protocol") or "http")
+        target_host = str(self.proxy.get("host") or "")
+        target_port = int(self.proxy.get("port") or 0)
+
+        # Explicit MOLTSKIN_SOCKS5_PREPROXY_PORT is strictly opt-in & fail-closed (never falls back direct).
+        preproxy_port = proxy_settings.socks5_preproxy_port(target_proto, target_host)
+        if preproxy_port is not None:
+            pre_relay = proxy_settings.parse_relay_url(f"http://127.0.0.1:{preproxy_port}")
+            stream = await _open_upstream_tcp(self.proxy, with_tls=with_tls, relay=pre_relay)
+            self.used_relay = True
+            return stream
+
+        relay = self._resolve_relay()
+
+        if self._relay_mode == "always" and relay is not None:
+            stream = await _open_upstream_tcp(self.proxy, with_tls=with_tls, relay=relay)
+            self.used_relay = True
+            return stream
+
+        if self._relay_mode == "auto" and relay is not None:
+            now = time.monotonic()
+            prefer_relay = (now < self._prefer_relay_until) or proxy_settings.has_relay_hint(
+                target_host, target_port
+            )
+            if prefer_relay:
+                try:
+                    stream = await _open_upstream_tcp(self.proxy, with_tls=with_tls, relay=relay)
+                    self.used_relay = True
+                    return stream
+                except ProxyBridgeError:
+                    # System proxy may have been turned off mid-session; fall back to direct once.
+                    self._prefer_relay_until = 0.0
+                    proxy_settings.clear_relay_hint(target_host, target_port)
+                    return await _open_upstream_tcp(self.proxy, with_tls=with_tls, relay=None)
+
+            try:
+                return await _open_upstream_tcp(
+                    self.proxy,
+                    with_tls=with_tls,
+                    relay=None,
+                    timeout=min(CONNECT_TIMEOUT, DIRECT_FALLBACK_TIMEOUT),
+                )
+            except _DirectUpstreamConnectError:
+                stream = await _open_upstream_tcp(self.proxy, with_tls=with_tls, relay=relay)
+                self._prefer_relay_until = time.monotonic() + _BRIDGE_PREFER_RELAY_TTL
+                proxy_settings.mark_relay_hint(target_host, target_port)
+                self.used_relay = True
+                return stream
+
+        return await _open_upstream_tcp(self.proxy, with_tls=with_tls, relay=None)
+
+    async def _open_tunnel(self, host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        if self.proxy["protocol"] == "socks5":
+            reader, writer = await self._open_upstream_stream(with_tls=False)
+            try:
+                await _socks5_handshake(
+                    reader, writer, self.proxy, host, port, timeout=CONNECT_TIMEOUT, label="SOCKS5 代理"
+                )
+            except BaseException:
+                await _close_writer(writer)
+                raise
+            return reader, writer
+        reader, writer = await self._open_upstream_stream(with_tls=(self.proxy["protocol"] == "https"))
+        return await _http_connect_tunnel(reader, writer, self.proxy, host, port)
 
     @property
     def url(self) -> str:
@@ -545,9 +824,10 @@ class ProxyBridge:
                 host, port = _split_host_port(target, 443)
                 if not host:
                     raise ProxyBridgeError("CONNECT 缺少目标主机")
-                upstream_reader, upstream_writer = await _upstream_tunnel(self.proxy, host, port)
+                upstream_reader, upstream_writer = await self._open_tunnel(host, port)
                 client_writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                 await client_writer.drain()
+                self.last_error = None
                 tunnel_established = True
                 await _relay_bidirectional(
                     client_reader, client_writer, upstream_reader, upstream_writer
@@ -565,11 +845,13 @@ class ProxyBridge:
                 raise ProxyBridgeError("HTTP 请求缺少目标主机")
 
             if self.proxy["protocol"] == "socks5":
-                upstream_reader, upstream_writer = await _socks5_connect(self.proxy, host, port)
+                upstream_reader, upstream_writer = await self._open_tunnel(host, port)
                 request_target = path
                 extra = ""
             else:
-                upstream_reader, upstream_writer = await _connect_upstream(self.proxy)
+                upstream_reader, upstream_writer = await self._open_upstream_stream(
+                    with_tls=(self.proxy["protocol"] == "https")
+                )
                 request_target = target
                 extra = (
                     _basic_auth(self.proxy)
@@ -608,9 +890,11 @@ class ProxyBridge:
                 await _stream_fixed_body(client_reader, upstream_writer, content_length)
 
             tunnel_established = True
+            self.last_error = None
             await _pipe(upstream_reader, client_writer)
         except (OSError, ProxyBridgeError, ValueError, asyncio.TimeoutError, asyncio.LimitOverrunError,
-                asyncio.IncompleteReadError, ssl.SSLError):
+                asyncio.IncompleteReadError, ssl.SSLError) as exc:
+            self.last_error = str(exc) or type(exc).__name__
             if not tunnel_established:
                 try:
                     client_writer.write(

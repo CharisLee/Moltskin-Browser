@@ -163,3 +163,155 @@ def test_two_profiles_keep_their_proxy_and_fail_closed(data_dir, monkeypatch, di
                     pytest.fail("received body after the proxy stopped: " + repr(route(restarted)))
                 assert route(control) == "direct"
                 assert route(b) == "B"
+
+
+@pytest.fixture
+def local_preproxy(monkeypatch):
+    """A loopback CONNECT responder simulates a SOCKS5 server without forwarding traffic."""
+    seen = []
+
+    class Relay(Handler):
+        def do_CONNECT(self):
+            if self.path != "gateway.test:1080" or self.headers.get("Proxy-Authorization"):
+                self.send_error(403)
+                return
+            self.connection.settimeout(4)
+            self.wfile.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            read = self.rfile.read
+            if read(1) != b"\x05":
+                return
+            methods = read(int.from_bytes(read(1), "big"))
+            auth = None
+            if 2 in methods:
+                self.wfile.write(b"\x05\x02")
+                if read(1) != b"\x01":
+                    return
+                auth = (read(int.from_bytes(read(1), "big")), read(int.from_bytes(read(1), "big")))
+                self.wfile.write(b"\x01\x00")
+            else:
+                self.wfile.write(b"\x05\x00")
+            if read(4) != b"\x05\x01\x00\x03":
+                return
+            host = read(int.from_bytes(read(1), "big"))
+            port = int.from_bytes(read(2), "big")
+            if host != b"probe.test" or port != 80:
+                return
+            self.wfile.write(b"\x05\x00\x00\x01" + bytes(6))
+            if self.rfile.readline(1024).startswith(b"GET /ip "):
+                seen.append(auth)
+                self.reply(b"192.0.2.42")
+
+    with serve(Relay) as port:
+        monkeypatch.setenv("MOLTSKIN_SOCKS5_PREPROXY_PORT", str(port))
+        yield seen
+
+
+def test_socks5_check_through_local_http_proxy(data_dir, monkeypatch, local_preproxy):
+    from moltskin.services.core import proxy_checker
+
+    monkeypatch.setitem(proxy_checker.PROBE_CHANNELS, "ipify", ("http://probe.test/ip",))
+    with TestClient(main.app, headers={"Authorization": "Bearer " + get_token()}) as api:
+        payload = {"protocol": "socks5", "host": "gateway.test", "port": 1080,
+                   "username": "fixt@ure", "password": "test:/%+", "channel": "ipify"}
+        result = api.post("/api/v1/proxies/test", json=payload).raise_for_status().json()["data"]
+        assert result["exit_ip"] == "192.0.2.42", result["error"]
+        assert local_preproxy == [(b"fixt@ure", b"test:/%+")]
+
+
+@pytest.mark.skipif(os.getenv("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1", reason="needs installed Chromium")
+def test_socks5_launch_through_local_http_proxy(data_dir, disposable_chromium_keychain, local_preproxy):
+    from moltskin.services.core import cdp
+
+    with TestClient(main.app, headers={"Authorization": "Bearer " + get_token()}) as api:
+        proxy = api.post("/api/v1/proxies", json={
+            "name": "test relay", "protocol": "socks5", "host": "gateway.test", "port": 1080,
+        }).raise_for_status().json()["data"]
+        profile = api.post("/api/v1/profiles", json={
+            "name": "test profile", "headless": True, "startup_page": "blank", "proxy_id": proxy["id"],
+        }).raise_for_status().json()["data"]
+        path = "/api/v1/profiles/" + profile["id"]
+        api.post(path + "/launch").raise_for_status()
+        try:
+            port, _ = cdp.read_devtools_endpoint(config.profile_directory(profile["id"]), timeout=15)
+            with sync_playwright() as pw:
+                browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+                page = browser.contexts[0].new_page()
+                assert page.goto("http://probe.test/ip", timeout=10000).text() == "192.0.2.42"
+                assert local_preproxy == [None]
+        finally:
+            api.post(path + "/stop").raise_for_status()
+
+
+def test_ai_quota_probe_uses_bound_socks5_route(monkeypatch, local_preproxy):
+    from moltskin.plugins.ai_accounts import providers, quota_probes
+
+    monkeypatch.setattr(quota_probes, "read_profile_cookies_for_provider", lambda *_: [
+        {"name": "c_user", "value": "fixture", "domain": ".muse.ai", "path": "/"},
+    ])
+
+    def probe(client, _cookie_header, result):
+        result.quota_text = client.get("http://probe.test/ip").raise_for_status().text
+        return True
+
+    monkeypatch.setattr(quota_probes, "_probe_muse_http", probe)
+    result = quota_probes.probe_account(
+        {"proxy_id": "fixture"},
+        {"protocol": "socks5", "host": "gateway.test", "port": 1080},
+        providers.BUILTIN_PROVIDER_MAP["muse"],
+    )
+    assert local_preproxy == [None]
+    assert result.quota_text == "192.0.2.42"
+
+
+def test_ai_quota_probe_uses_system_proxy_relay_without_env_var(data_dir, monkeypatch):
+    from moltskin.plugins.ai_accounts import providers, quota_probes
+    from moltskin.services.core import db, proxy_checker
+
+    db.init_db()
+    db.set_setting("proxy_relay_mode", "always")
+    monkeypatch.delenv("MOLTSKIN_SOCKS5_PREPROXY_PORT", raising=False)
+
+    seen = []
+
+    class Relay(Handler):
+        def do_CONNECT(self):
+            if self.path != "gateway.test:1080":
+                self.send_error(403)
+                return
+            self.connection.settimeout(4)
+            self.wfile.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            read = self.rfile.read
+            if read(1) != b"\x05":
+                return
+            _ = read(int.from_bytes(read(1), "big"))
+            self.wfile.write(b"\x05\x00")
+            if read(4) != b"\x05\x01\x00\x03":
+                return
+            host = read(int.from_bytes(read(1), "big"))
+            port = int.from_bytes(read(2), "big")
+            if host != b"probe.test" or port != 80:
+                return
+            self.wfile.write(b"\x05\x00\x00\x01" + bytes(6))
+            if self.rfile.readline(1024).startswith(b"GET /ip "):
+                seen.append("sys-relay")
+                self.reply(b"198.51.100.88")
+
+    with serve(Relay) as port:
+        monkeypatch.setattr(proxy_checker, "_system_proxy_url", lambda: f"http://127.0.0.1:{port}")
+        monkeypatch.setattr(quota_probes, "read_profile_cookies_for_provider", lambda *_: [
+            {"name": "c_user", "value": "fixture", "domain": ".muse.ai", "path": "/"},
+        ])
+        monkeypatch.setattr(
+            quota_probes,
+            "_probe_muse_http",
+            lambda client, _ck, result: (
+                setattr(result, "quota_text", client.get("http://probe.test/ip").raise_for_status().text) or True
+            ),
+        )
+        result = quota_probes.probe_account(
+            {"proxy_id": "fixture"},
+            {"protocol": "socks5", "host": "gateway.test", "port": 1080},
+            providers.BUILTIN_PROVIDER_MAP["muse"],
+        )
+    assert seen == ["sys-relay"]
+    assert result.quota_text == "198.51.100.88"

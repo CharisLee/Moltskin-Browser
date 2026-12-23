@@ -378,7 +378,8 @@ function formatProbeSummary(res, isDirect = false) {
   const pur = res.ip_type_label && res.purity_score != null
     ? ` · ${res.ip_type_label} (${res.purity_score}分 · ${res.usage_label || ""})`
     : "";
-  return `✓ ${isDirect ? "本机出口" : "代理可用"}：${res.exit_ip}${loc ? " · " + loc : ""}${tz}${ms}${pur}`;
+  const relayTag = !isDirect && res.via_system_proxy ? " · 经系统代理中转" : "";
+  return `✓ ${isDirect ? "本机出口" : "代理可用"}：${res.exit_ip}${loc ? " · " + loc : ""}${tz}${ms}${pur}${relayTag}`;
 }
 
 function renderDirectIpHints() {
@@ -1069,7 +1070,9 @@ function openQuickProxyModal(profileId, seqLabel = "") {
 
   if (p.proxy?.id) {
     const saved = state.proxies.find((x) => x.id === p.proxy.id) || p.proxy;
-    $("qpSourceCustom").checked = true;
+    // Retest through the saved record. Custom fields deliberately never contain a stored password.
+    const reuse = saved.has_password && $("qpPoolSelect").value === saved.id;
+    $(reuse ? "qpSourcePool" : "qpSourceCustom").checked = true;
     $("qpType").value = saved.protocol || "http";
     $("qpHost").value = saved.host || "";
     $("qpPort").value = saved.port || "";
@@ -1087,7 +1090,7 @@ function openQuickProxyModal(profileId, seqLabel = "") {
   }
   renderDirectIpHints();
   syncQuickProxyLayout();
-  openModal("quickProxyMask", $("qpPasteText"));
+  openModal("quickProxyMask", $("qpSourcePool").checked ? $("qpPoolSelect") : $("qpPasteText"));
 }
 
 $("qpSourceCustom").onchange = $("qpSourcePool").onchange = syncQuickProxyLayout;

@@ -233,6 +233,27 @@ Each group carries `profile_count`. Deleting a group moves its environments to
 
 Each proxy includes `used_by`, the number of environments bound to it.
 
+### System proxy relay & optional `MOLTSKIN_SOCKS5_PREPROXY_PORT`
+
+When an upstream proxy blocks direct connections from the host network, Moltskin
+can chain through the OS system proxy (`proxy_relay_mode` in `GET`/`PUT /settings`):
+
+- `auto` (default): tries direct first; on network connect failure (`Connection refused`
+  or connect timeout), automatically tunnels to the target proxy via the active OS
+  system proxy (`http://`, `https://`, or `socks5://`). Auth failures never fall back.
+- `always`: always chains non-local proxies through the active OS system proxy.
+- `off`: never uses the OS system proxy.
+
+`GET /network/system-proxy` returns the detected system proxy (`?probe=true` probes
+its live exit IP and latency). Loopback and non-global targets are never relayed, and
+browser sessions fail closed (`502`) if the upstream proxy fails.
+
+For scripted or process-wide SOCKS5 setups, `MOLTSKIN_SOCKS5_PREPROXY_PORT` can still
+be set to a trusted local `127.0.0.1` HTTP `CONNECT` port (`1`–`65535`) before starting
+the manager. When set, non-loopback SOCKS5 checks, browser sessions, and bound AI
+account quota probes always tunnel through `127.0.0.1:<port>` without falling back to
+direct connections.
+
 `POST /proxies/bulk` accepts a JSON array under `proxies`. Each record requires
 `host` and `port`. Optional fields are `protocol` (defaults to `http`), `name`,
 `username`, `password`, and a positive `line` number from the source file. If

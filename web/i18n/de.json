@@ -5520,7 +5520,16 @@
     "，可核对请求头和网页读到的 UA。": ", um Request-Header und den von der Seite gelesenen UA zu prüfen.",
     "，多账号高频并发易关联风控": ", häufige gleichzeitige Multi-Account-Nutzung erhöht das Verknüpfungsrisiko",
     "，当前支持 1 至": ", aktuell unterstützt: 1 bis",
-    "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", bitte dieselbe oder eine neuere Hauptversion wählen. Für ältere Kernel ein neues Profil erstellen."
+    "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", bitte dieselbe oder eine neuere Hauptversion wählen. Für ältere Kernel ein neues Profil erstellen.",
+    "使用系统代理连接代理": "Proxy über System-Proxy verbinden",
+    "当海外代理禁止国内直连时，自动经本机系统代理（Clash / Surge / v2rayN 等）建立链式隧道连接目标代理，无需开启 TUN 模式": "Wenn ein Auslands-Proxy Direktverbindungen blockiert, automatisch über den OS-System-Proxy (Clash / Surge / v2rayN usw.) ohne TUN-Modus tunneln",
+    "检测系统代理": "System-Proxy testen",
+    "智能中转（推荐）": "Auto-Relay (empfohlen)",
+    "始终经系统代理中转": "Immer über System-Proxy leiten",
+    "关闭（仅直连）": "Aus (nur direkt)",
+    "当前未检测到本机系统代理": "Kein System-Proxy erkannt",
+    "当前未检测到本机系统代理（仅在代理软件开启系统代理时生效）": "Kein System-Proxy erkannt (aktiv, wenn der System-Proxy aktiviert ist)",
+    "经系统代理中转": "über System-Proxy"
   },
   "tpl": [
     [

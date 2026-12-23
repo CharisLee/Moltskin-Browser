@@ -5523,7 +5523,16 @@
     "，可核对请求头和网页读到的 UA。": ", to verify request headers and the page-read UA.",
     "，多账号高频并发易关联风控": ", high-frequency multi-account concurrency risks linkage flags",
     "，当前支持 1 至": ", currently supports 1 to ",
-    "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", select the same major version or newer. Create a new profile to test older kernels."
+    "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", select the same major version or newer. Create a new profile to test older kernels.",
+    "使用系统代理连接代理": "Connect proxy via system proxy",
+    "当海外代理禁止国内直连时，自动经本机系统代理（Clash / Surge / v2rayN 等）建立链式隧道连接目标代理，无需开启 TUN 模式": "When an overseas proxy blocks direct connections, automatically tunnel to it through the OS system proxy (Clash / Surge / v2rayN, etc.) without enabling TUN mode",
+    "检测系统代理": "Test System Proxy",
+    "智能中转（推荐）": "Auto relay (recommended)",
+    "始终经系统代理中转": "Always relay via system proxy",
+    "关闭（仅直连）": "Off (direct only)",
+    "当前未检测到本机系统代理": "No OS system proxy detected",
+    "当前未检测到本机系统代理（仅在代理软件开启系统代理时生效）": "No OS system proxy detected (active when system proxy is enabled in your proxy app)",
+    "经系统代理中转": "via system proxy"
   },
   "tpl": [
     [

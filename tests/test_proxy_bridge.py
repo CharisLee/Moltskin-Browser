@@ -417,3 +417,433 @@ def test_local_clients_checks_recursive_network_service_owner_and_half_closed():
 
     asyncio.run(run())
     assert owner_proc.recursive_calls and all(owner_proc.recursive_calls)
+
+
+class FakeHttpRelay:
+    """Real TCP-tunneling HTTP CONNECT relay mimicking Clash/Surge system proxy."""
+
+    def __init__(self):
+        self.connect_targets: list[str] = []
+        self.lock = threading.Lock()
+        self.sock = socket.socket()
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(64)
+        self.port = self.sock.getsockname()[1]
+        self.thread = threading.Thread(target=self._serve, daemon=True)
+        self.thread.start()
+
+    def _serve(self):
+        while True:
+            try:
+                client, _ = self.sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._handle, args=(client,), daemon=True).start()
+
+    @staticmethod
+    def _pump(src: socket.socket, dst: socket.socket):
+        try:
+            while True:
+                data = src.recv(65536)
+                if not data:
+                    break
+                dst.sendall(data)
+        except OSError:
+            pass
+        finally:
+            try:
+                dst.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+
+    def _handle(self, client: socket.socket):
+        upstream = None
+        try:
+            data = b""
+            while b"\r\n\r\n" not in data:
+                chunk = client.recv(4096)
+                if not chunk:
+                    return
+                data += chunk
+            head, _, rest = data.partition(b"\r\n\r\n")
+            line = head.split(b"\r\n", 1)[0].decode("latin-1")
+            parts = line.split()
+            if len(parts) < 2 or parts[0].upper() != "CONNECT":
+                client.sendall(b"HTTP/1.1 405 Method Not Allowed\r\n\r\n")
+                return
+            target = parts[1]
+            with self.lock:
+                self.connect_targets.append(target)
+            host, _, port_s = target.rpartition(":")
+            upstream = socket.create_connection((host.strip("[]"), int(port_s)), timeout=5)
+            client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            if rest:
+                upstream.sendall(rest)
+            t1 = threading.Thread(target=self._pump, args=(client, upstream), daemon=True)
+            t2 = threading.Thread(target=self._pump, args=(upstream, client), daemon=True)
+            t1.start()
+            t2.start()
+            t1.join(timeout=5)
+            t2.join(timeout=5)
+        except OSError:
+            pass
+        finally:
+            if upstream:
+                upstream.close()
+            client.close()
+
+    def close(self):
+        self.sock.close()
+
+
+class FakeSocks5Proxy:
+    """Minimal authenticated SOCKS5 server (either echoes target payload or tunnels TCP)."""
+
+    def __init__(self, *, username: str | None = None, password: str | None = None, tunnel: bool = False):
+        self.username = username
+        self.password = password
+        self.tunnel = tunnel
+        self.authed_users: list[tuple[str, str]] = []
+        self.targets: list[tuple[str, int]] = []
+        self.lock = threading.Lock()
+        self.sock = socket.socket()
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(64)
+        self.port = self.sock.getsockname()[1]
+        self.thread = threading.Thread(target=self._serve, daemon=True)
+        self.thread.start()
+
+    def _serve(self):
+        while True:
+            try:
+                client, _ = self.sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._handle, args=(client,), daemon=True).start()
+
+    @staticmethod
+    def _recv_exact(sock: socket.socket, n: int) -> bytes:
+        buf = bytearray()
+        while len(buf) < n:
+            chunk = sock.recv(n - len(buf))
+            if not chunk:
+                raise EOFError
+            buf.extend(chunk)
+        return bytes(buf)
+
+    def _handle(self, client: socket.socket):
+        upstream = None
+        try:
+            ver, nmethods = self._recv_exact(client, 2)
+            if ver != 5:
+                return
+            methods = self._recv_exact(client, nmethods)
+            if self.username is not None:
+                if 2 not in methods:
+                    client.sendall(b"\x05\xff")
+                    return
+                client.sendall(b"\x05\x02")
+                _subver = self._recv_exact(client, 1)
+                ulen = self._recv_exact(client, 1)[0]
+                u = self._recv_exact(client, ulen).decode("utf-8")
+                plen = self._recv_exact(client, 1)[0]
+                p = self._recv_exact(client, plen).decode("utf-8")
+                with self.lock:
+                    self.authed_users.append((u, p))
+                if u != self.username or p != (self.password or ""):
+                    client.sendall(b"\x01\x01")
+                    return
+                client.sendall(b"\x01\x00")
+            else:
+                client.sendall(b"\x05\x00")
+
+            head = self._recv_exact(client, 4)
+            atyp = head[3]
+            if atyp == 1:
+                host = socket.inet_ntoa(self._recv_exact(client, 4))
+            elif atyp == 3:
+                hlen = self._recv_exact(client, 1)[0]
+                host = self._recv_exact(client, hlen).decode("utf-8")
+            elif atyp == 4:
+                host = socket.inet_ntop(socket.AF_INET6, self._recv_exact(client, 16))
+            else:
+                client.sendall(b"\x05\x08\x00\x01\x00\x00\x00\x00\x00\x00")
+                return
+            port = int.from_bytes(self._recv_exact(client, 2), "big")
+            with self.lock:
+                self.targets.append((host, port))
+
+            if self.tunnel:
+                upstream = socket.create_connection((host, port), timeout=5)
+                client.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x00")
+                t1 = threading.Thread(target=FakeHttpRelay._pump, args=(client, upstream), daemon=True)
+                t2 = threading.Thread(target=FakeHttpRelay._pump, args=(upstream, client), daemon=True)
+                t1.start()
+                t2.start()
+                t1.join(timeout=5)
+                t2.join(timeout=5)
+                return
+
+            client.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x00")
+            payload = client.recv(4096)
+            if payload.startswith(b"GET "):
+                body = f"socks-http:{host}:{port}".encode("ascii")
+                client.sendall(
+                    f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode("ascii")
+                    + body
+                )
+            else:
+                client.sendall(b"socks-echo:" + payload)
+        except (OSError, EOFError):
+            pass
+        finally:
+            if upstream:
+                upstream.close()
+            client.close()
+
+    def close(self):
+        self.sock.close()
+
+
+def test_relay_chain_http_system_proxy_to_socks5_upstream():
+    relay = FakeHttpRelay()
+    socks_upstream = FakeSocks5Proxy(username="u1", password="p1")
+    bridge = ProxyBridge(
+        {
+            "protocol": "socks5",
+            "host": "127.0.0.1",
+            "port": socks_upstream.port,
+            "username": "u1",
+            "password": "p1",
+        },
+        relay_mode="always",
+        relay_url=f"http://127.0.0.1:{relay.port}",
+        allow_local_relay=True,
+    ).start()
+    try:
+        # 1. HTTPS CONNECT tunnel through HTTP relay -> SOCKS5 target proxy
+        with socket.create_connection(("127.0.0.1", bridge.port), timeout=5) as c1:
+            c1.sendall(b"CONNECT target.example:443 HTTP/1.1\r\nHost: target.example:443\r\n\r\n")
+            assert c1.recv(4096).startswith(b"HTTP/1.1 200")
+            c1.sendall(b"secret-data")
+            assert c1.recv(4096) == b"socks-echo:secret-data"
+
+        # 2. Plain HTTP GET through HTTP relay -> SOCKS5 target proxy
+        with socket.create_connection(("127.0.0.1", bridge.port), timeout=5) as c2:
+            c2.sendall(b"GET http://plain.example/hi HTTP/1.1\r\nHost: plain.example\r\n\r\n")
+            resp = b""
+            while True:
+                chunk = c2.recv(4096)
+                if not chunk:
+                    break
+                resp += chunk
+            assert resp.endswith(b"socks-http:plain.example:80")
+
+        assert bridge.used_relay is True
+    finally:
+        bridge.close()
+        socks_upstream.close()
+        relay.close()
+
+    # The system proxy ONLY ever saw the target SOCKS5 proxy, never the destination sites!
+    assert relay.connect_targets == [f"127.0.0.1:{socks_upstream.port}"] * 2
+    assert socks_upstream.authed_users == [("u1", "p1"), ("u1", "p1")]
+    assert socks_upstream.targets == [("target.example", 443), ("plain.example", 80)]
+
+
+def test_relay_chain_socks5_system_proxy_to_http_upstream():
+    socks_relay = FakeSocks5Proxy(tunnel=True)
+    http_upstream = FakeProxy()
+    bridge = ProxyBridge(
+        {
+            "protocol": "http",
+            "host": "127.0.0.1",
+            "port": http_upstream.port,
+            "username": "alice",
+            "password": "pw",
+        },
+        relay_mode="always",
+        relay_url=f"socks5://127.0.0.1:{socks_relay.port}",
+        allow_local_relay=True,
+    ).start()
+    try:
+        with socket.create_connection(("127.0.0.1", bridge.port), timeout=5) as c:
+            c.sendall(b"CONNECT chained.test:443 HTTP/1.1\r\nHost: chained.test:443\r\n\r\n")
+            assert c.recv(4096).startswith(b"HTTP/1.1 200")
+            c.sendall(b"hi")
+            assert c.recv(4096) == b"echo:hi"
+        assert bridge.used_relay is True
+    finally:
+        bridge.close()
+        http_upstream.close()
+        socks_relay.close()
+
+    assert socks_relay.targets == [("127.0.0.1", http_upstream.port)]
+    assert b"CONNECT chained.test:443" in http_upstream.requests[0]
+
+
+def test_auto_relay_falls_back_on_direct_connect_error_and_preserves_auth_errors(monkeypatch):
+    from moltskin.services.core import proxy_bridge, proxy_settings
+
+    relay = FakeHttpRelay()
+    socks_upstream = FakeSocks5Proxy(username="u1", password="p1")
+    proxy_settings.clear_relay_hint("127.0.0.1", socks_upstream.port)
+
+    real_open = proxy_bridge._open_upstream_tcp
+    direct_calls = []
+
+    async def fake_open(proxy, *, with_tls, relay=None, timeout=proxy_bridge.CONNECT_TIMEOUT):
+        if relay is None:
+            direct_calls.append((proxy["host"], proxy["port"]))
+            raise proxy_bridge._DirectUpstreamConnectError("Connection refused")
+        return await real_open(proxy, with_tls=with_tls, relay=relay, timeout=timeout)
+
+    monkeypatch.setattr(proxy_bridge, "_open_upstream_tcp", fake_open)
+
+    bridge = ProxyBridge(
+        {
+            "protocol": "socks5",
+            "host": "127.0.0.1",
+            "port": socks_upstream.port,
+            "username": "u1",
+            "password": "p1",
+        },
+        relay_mode="auto",
+        relay_url=f"http://127.0.0.1:{relay.port}",
+        allow_local_relay=True,
+    ).start()
+    try:
+        with socket.create_connection(("127.0.0.1", bridge.port), timeout=5) as c1:
+            c1.sendall(b"CONNECT first.example:443 HTTP/1.1\r\nHost: first.example:443\r\n\r\n")
+            assert c1.recv(4096).startswith(b"HTTP/1.1 200")
+            c1.sendall(b"one")
+            assert c1.recv(4096) == b"socks-echo:one"
+
+        # Second request reuses cached relay preference without retrying direct!
+        with socket.create_connection(("127.0.0.1", bridge.port), timeout=5) as c2:
+            c2.sendall(b"CONNECT second.example:443 HTTP/1.1\r\nHost: second.example:443\r\n\r\n")
+            assert c2.recv(4096).startswith(b"HTTP/1.1 200")
+            c2.sendall(b"two")
+            assert c2.recv(4096) == b"socks-echo:two"
+
+        assert len(direct_calls) == 1
+        assert bridge.used_relay is True
+        assert proxy_settings.has_relay_hint("127.0.0.1", socks_upstream.port) is True
+    finally:
+        bridge.close()
+        proxy_settings.clear_relay_hint("127.0.0.1", socks_upstream.port)
+
+    # Wrong credentials must fail closed (502) and record clear auth error
+    bad_bridge = ProxyBridge(
+        {
+            "protocol": "socks5",
+            "host": "127.0.0.1",
+            "port": socks_upstream.port,
+            "username": "u1",
+            "password": "WRONG",
+        },
+        relay_mode="always",
+        relay_url=f"http://127.0.0.1:{relay.port}",
+        allow_local_relay=True,
+    ).start()
+    try:
+        with socket.create_connection(("127.0.0.1", bad_bridge.port), timeout=5) as c3:
+            c3.sendall(b"CONNECT authfail.example:443 HTTP/1.1\r\nHost: authfail.example:443\r\n\r\n")
+            assert c3.recv(4096).startswith(b"HTTP/1.1 502")
+        assert bad_bridge.last_error and "认证失败" in bad_bridge.last_error
+    finally:
+        bad_bridge.close()
+        socks_upstream.close()
+        relay.close()
+
+
+def test_can_relay_target_blocks_local_and_private_hosts():
+    from moltskin.services.core.proxy_settings import can_relay_target
+
+    sys_proxy = "http://127.0.0.1:7890"
+    assert can_relay_target("127.0.0.1", 1080, sys_proxy) is False
+    assert can_relay_target("localhost", 1080, sys_proxy) is False
+    assert can_relay_target("192.168.1.10", 8080, sys_proxy) is False
+    assert can_relay_target("10.0.0.2", 8080, sys_proxy) is False
+    assert can_relay_target("100.64.0.1", 8080, sys_proxy) is False
+    assert can_relay_target("198.18.0.1", 8080, sys_proxy) is False
+    assert can_relay_target("::1", 1080, sys_proxy) is False
+    assert can_relay_target("::ffff:127.0.0.1", 1080, sys_proxy) is False
+    assert can_relay_target("sub.localhost", 1080, sys_proxy) is False
+    assert can_relay_target("198.11.36.187", 1324, sys_proxy) is True
+    assert can_relay_target("isp.decodo.com", 10001, sys_proxy) is True
+    assert can_relay_target("198.11.36.187", 1324, None) is False
+
+
+def test_local_preproxy_is_explicit_and_scoped(monkeypatch):
+    import pytest
+
+    from moltskin.services.core import launcher
+    from moltskin.services.core.proxy_settings import socks5_preproxy_port
+
+    proxy = dict(id="fixture", protocol="socks5", host="gateway.test", port=1080, username="", password="")
+    monkeypatch.delenv("MOLTSKIN_SOCKS5_PREPROXY_PORT", raising=False)
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:3128")
+    direct = launcher._proxy_hash(proxy)
+    assert socks5_preproxy_port("socks5", proxy["host"]) is None
+    monkeypatch.setenv("MOLTSKIN_SOCKS5_PREPROXY_PORT", "3128")
+    assert socks5_preproxy_port("socks5", proxy["host"]) == 3128
+    assert launcher._proxy_hash(proxy) != direct
+    assert socks5_preproxy_port("http", proxy["host"]) is None
+    assert socks5_preproxy_port("https", proxy["host"]) is None
+    for host in ("localhost", "127.0.0.2", "[::1]", "::ffff:127.0.0.1"):
+        assert socks5_preproxy_port("socks5", host) is None
+    for invalid in ("0", "65536", "http://other.test:1234", "-1"):
+        monkeypatch.setenv("MOLTSKIN_SOCKS5_PREPROXY_PORT", invalid)
+        with pytest.raises(ValueError):
+            socks5_preproxy_port("socks5", proxy["host"])
+
+
+def test_local_preproxy_rejection_stops_before_socks_auth(monkeypatch):
+    import asyncio
+    import pytest
+
+    from moltskin.services.core import proxy_bridge
+
+    async def check():
+        attempts = []
+        upstream = asyncio.StreamReader()
+        upstream.feed_data(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+        upstream.feed_eof()
+        sent = bytearray()
+
+        class Writer:
+            def get_extra_info(self, key):
+                return None
+
+            def write(self, data):
+                sent.extend(data)
+
+            async def drain(self):
+                pass
+
+            def close(self):
+                pass
+
+            async def wait_closed(self):
+                pass
+
+        async def connect(host, port, **kwargs):
+            attempts.append((host, port))
+            return upstream, Writer()
+
+        monkeypatch.setenv("MOLTSKIN_SOCKS5_PREPROXY_PORT", "3128")
+        monkeypatch.setattr(asyncio, "open_connection", connect)
+        with pytest.raises(proxy_bridge.ProxyBridgeError, match="403"):
+            await proxy_bridge._socks5_connect(
+                {"host": "gateway.test", "port": 1080, "username": "fixture", "password": "test-only"},
+                "probe.test", 443,
+            )
+        assert attempts == [("127.0.0.1", 3128)]
+        assert sent.startswith(b"CONNECT gateway.test:1080 HTTP/1.1\r\n")
+        assert b"fixture" not in sent and b"test-only" not in sent and b"Proxy-Authorization" not in sent
+        assert sent.endswith(b"\r\n\r\n")
+
+    asyncio.run(check())

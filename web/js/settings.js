@@ -249,6 +249,8 @@ async function loadSettings() {
     $("sRequireProxy").value = String(s.require_proxy_ok ?? false);
     if ($("sDirectIpProbe")) $("sDirectIpProbe").value = String(s.direct_ip_probe_enabled !== false);
     state.directIpProbeEnabled = s.direct_ip_probe_enabled !== false;
+    if ($("sProxyRelayMode")) $("sProxyRelayMode").value = s.proxy_relay_mode || "auto";
+    syncProxyRelayStatusUi(s.system_proxy_url || null);
     $("sPortScan").value = String(s.port_scan_protection ?? true);
     $("sPortScanAllow").value = s.port_scan_allowlist ?? "";
     if ($("sWidevineMode")) $("sWidevineMode").value = s.widevine_cdm_mode || "auto";
@@ -852,6 +854,62 @@ if ($("sWidevineMode")) {
   $("sWidevineMode").addEventListener("change", () => syncWidevineUi(settingsCache?.widevine_status || null));
 }
 
+function syncProxyRelayStatusUi(systemProxyUrl, probeResult = null) {
+  const el = $("sProxyRelayStatus");
+  if (!el) return;
+  const setText = (text, color = "") => {
+    el.textContent = text;
+    el.style.color = color;
+  };
+  if (probeResult) {
+    if (!probeResult.configured) {
+      setText("当前未检测到本机系统代理", "var(--warn, #b45309)");
+      return;
+    }
+    if (probeResult.status === "ok" || probeResult.status === "slow") {
+      const geo = [countryNameZh(probeResult.country), probeResult.city].filter(Boolean).join(" · ");
+      const ms = probeResult.latency_ms != null ? ` · ${probeResult.latency_ms}ms` : "";
+      setText(
+        `系统代理可用：${probeResult.system_proxy} → ${probeResult.exit_ip || ""}${geo ? "（" + geo + "）" : ""}${ms}`,
+        "var(--ok, #059669)",
+      );
+      return;
+    }
+    setText(
+      `系统代理不可用：${probeResult.system_proxy || ""}（${probeResult.error || "连接失败"}）`,
+      "var(--danger, #dc2626)",
+    );
+    return;
+  }
+  if (systemProxyUrl) {
+    setText(`当前已检测到本机系统代理：${systemProxyUrl}`, "var(--ok, #059669)");
+  } else {
+    setText("当前未检测到本机系统代理（仅在代理软件开启系统代理时生效）", "");
+  }
+}
+
+if ($("sCheckSystemProxyBtn")) {
+  $("sCheckSystemProxyBtn").addEventListener("click", async () => {
+    const btn = $("sCheckSystemProxyBtn");
+    btn.disabled = true;
+    btn.textContent = "检测中…";
+    try {
+      const res = await api("/network/system-proxy?probe=true");
+      syncProxyRelayStatusUi(res?.system_proxy || null, res);
+      if (res?.status === "ok" || res?.status === "slow") {
+        toast(`系统代理可用：${res.exit_ip || res.system_proxy}`);
+      } else {
+        toast(res?.error || "系统代理不可用", true);
+      }
+    } catch (err) {
+      toast(err.message || "检测失败", true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "检测系统代理";
+    }
+  });
+}
+
 $("saveSettings").onclick = async () => {
   const btn = $("saveSettings");
   btn.disabled = true;
@@ -866,6 +924,7 @@ $("saveSettings").onclick = async () => {
       proxy_health_check_minutes: Number($("sProxyHealth").value) || 0,
       require_proxy_ok: $("sRequireProxy").value === "true",
       direct_ip_probe_enabled: $("sDirectIpProbe") ? $("sDirectIpProbe").value === "true" : true,
+      proxy_relay_mode: $("sProxyRelayMode") ? $("sProxyRelayMode").value : "auto",
       port_scan_protection: $("sPortScan").value === "true",
       port_scan_allowlist: $("sPortScanAllow").value.trim(),
       widevine_cdm_mode: $("sWidevineMode") ? $("sWidevineMode").value : "auto",
@@ -875,6 +934,7 @@ $("saveSettings").onclick = async () => {
     if (saved) {
       settingsCache = saved;
       if (saved.widevine_status) syncWidevineUi(saved.widevine_status);
+      syncProxyRelayStatusUi(saved.system_proxy_url || null);
     }
     const directProbeOn = $("sDirectIpProbe") ? $("sDirectIpProbe").value === "true" : true;
     state.directIpProbeEnabled = directProbeOn;

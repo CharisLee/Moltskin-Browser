@@ -17,7 +17,7 @@ from typing import Any
 
 from moltskin._platforms import current as host_platform
 
-from . import bookmarks_warmup, cdp, chromium, config, cookies as cookie_store, db, extensions, geoip, observation, profile_defaults, social_accounts
+from . import bookmarks_warmup, cdp, chromium, config, cookies as cookie_store, db, extensions, geoip, observation, profile_defaults, proxy_settings, social_accounts
 from .proxy_bridge import ProxyBridge, ProxyBridgeError
 from .proxy_settings import chromium_proxy_server
 from .secret_store import decrypt
@@ -41,6 +41,9 @@ def _close_bridge(session_id: str) -> None:
 def _proxy_hash(proxy) -> str:
     # Hash the stored ciphertext, never persist a second copy of a secret.
     fields = [proxy[k] for k in ("id", "protocol", "host", "port", "username", "password")]
+    relay_port = proxy_settings.socks5_preproxy_port(proxy["protocol"], proxy["host"])
+    if relay_port is not None:
+        fields.append(relay_port)
     return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
 
 
@@ -790,13 +793,23 @@ def _launch_impl(
         "port_scan_protection": True, "port_scan_allowlist": "",
         "widevine_cdm_mode": "auto", "widevine_cdm_path": "",
         "quit_on_last_window_close": True,
+        "proxy_relay_mode": "auto",
     })
     headless = temporary_headless or config.FORCE_HEADLESS or bool(profile["headless"]) or bool(launch_settings["headless"])
+    relay_mode = proxy_settings.normalize_relay_mode(launch_settings.get("proxy_relay_mode"), default="auto")
 
     bridge = None
     try:
-        if proxy and (proxy.get("username") or proxy.get("password")):
-            bridge = ProxyBridge(proxy).start()
+        preproxy_port = proxy_settings.socks5_preproxy_port(proxy["protocol"], proxy["host"]) if proxy else None
+        needs_auth_bridge = bool(proxy and (proxy.get("username") or proxy.get("password")))
+        needs_relay_bridge = bool(
+            proxy
+            and relay_mode != "off"
+            and not proxy_settings.is_local_or_non_global_host(str(proxy.get("host") or ""))
+            and (relay_mode == "always" or proxy_settings.system_proxy_url())
+        )
+        if proxy and (needs_auth_bridge or needs_relay_bridge or preproxy_port is not None):
+            bridge = ProxyBridge(proxy, relay_mode=relay_mode).start()
             _active_bridges[session_id] = bridge
             proxy_server = bridge.url
         else:
@@ -1742,7 +1755,10 @@ def _resume_session(row) -> None:
                 raise LaunchError("PROXY_CHANGED", message)
             upstream = dict(proxy)
             upstream["password"] = decrypt(proxy["password"])
-            bridge = ProxyBridge(upstream, bind_port=port)
+            resume_relay_mode = proxy_settings.normalize_relay_mode(
+                db.get_setting("proxy_relay_mode", "auto"), default="auto"
+            )
+            bridge = ProxyBridge(upstream, bind_port=port, relay_mode=resume_relay_mode)
             bridge.bind_browser(row["pid"])
             _active_bridges[sid] = bridge.start()
         with db.session() as conn:

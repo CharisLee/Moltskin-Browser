@@ -25,7 +25,7 @@ from moltskin import __version__
 from moltskin._platforms import current as host_platform
 
 from ..core import agent as side_agent
-from ..core import chromium, chromium_presets, config, db, default_browser, launcher, profile_defaults, profile_helpers, widevine
+from ..core import chromium, chromium_presets, config, db, default_browser, launcher, profile_defaults, profile_helpers, proxy_checker, proxy_settings, widevine
 from ..core.profile_helpers import (
     _check_chromium_proxy,
     _check_engine_options,
@@ -549,6 +549,8 @@ def get_settings():
     data.setdefault("background_resident", True)
     data.setdefault("quit_on_last_window_close", True)
     data.setdefault("direct_ip_probe_enabled", True)
+    data.setdefault("proxy_relay_mode", "auto")
+    data["system_proxy_url"] = proxy_settings.redact_proxy_url(proxy_checker._system_proxy_url())
     data.setdefault("widevine_cdm_mode", "auto")
     data.setdefault("widevine_cdm_path", "")
     data.setdefault("ui_mode", "light")
@@ -636,6 +638,14 @@ def put_settings(payload: dict[str, Any]):
                 detail={"code": "INVALID_WIDEVINE_MODE", "message": "Widevine CDM 模式无效，仅支持 auto / custom / off"},
             )
         payload["widevine_cdm_mode"] = raw_wv_mode
+    if "proxy_relay_mode" in payload:
+        raw_relay_mode = str(payload["proxy_relay_mode"] or "").strip().lower()
+        if raw_relay_mode not in proxy_settings.VALID_PROXY_RELAY_MODES:
+            raise HTTPException(
+                422,
+                detail={"code": "INVALID_PROXY_RELAY_MODE", "message": "系统代理中转模式无效，仅支持 auto / always / off"},
+            )
+        payload["proxy_relay_mode"] = raw_relay_mode
     if "widevine_cdm_path" in payload:
         payload["widevine_cdm_path"] = widevine.sanitize_custom_path(payload["widevine_cdm_path"])
     if "widevine_cdm_mode" in payload or "widevine_cdm_path" in payload:

@@ -277,6 +277,17 @@ def test_quick_proxy_modal_parses_curl_and_updates_row_in_panel(builtin_plugins,
         expect(row.locator(".addr")).to_have_text("48.45.79.140")
         expect(row.locator(".geo")).to_contain_text("美国(US)")
 
+        # Reopening a saved proxy with password defaults to the pool entry so retesting reuses stored credentials.
+        row.locator(".ip-edit-btn").click()
+        expect(page.locator("#qpSourcePool")).to_be_checked()
+        expect(page.locator("#qpPass")).to_have_value("")
+        saved_id = page.locator("#qpPoolSelect").input_value()
+        assert saved_id
+        with page.expect_response(f"**/api/v1/proxies/{saved_id}/check?*"):
+            page.locator("#qpTestBtn").click()
+        expect(page.locator("#qpCheckStatus")).to_contain_text("48.45.79.140")
+        page.locator("#quickProxyMask button.x").click()
+
         # Closed-loop inline module assignment in table row
         expect(row.locator(".group-cell-pill")).to_have_text("未选择")
         row.locator(".group-cell").click()
@@ -380,3 +391,137 @@ def test_starter_groups_and_social_profiles_seed_once_and_respect_user_deletion(
         profs_after = [r["id"] for r in conn.execute("SELECT id FROM profiles WHERE id LIKE 'pf_starter_soc_%' ORDER BY id ASC").fetchall()]
         assert "pf_starter_soc_10" not in profs_after
         assert len(profs_after) == 9
+
+
+def test_macos_socks_system_proxy_scheme_normalization(monkeypatch):
+    # macOS urllib.request.getproxies_macosx_sysconf prefixes SOCKS entries with http://
+    monkeypatch.setattr(proxy_checker, "getproxies", lambda: {"socks": "http://127.0.0.1:1080"})
+    assert proxy_checker._system_proxy_url() == "socks5://127.0.0.1:1080"
+
+
+def test_check_proxy_auto_relay_fallback_and_auth_error_behavior(data_dir, monkeypatch):
+    from moltskin.services.core import proxy_settings
+
+    db.init_db()
+    proxy_settings.clear_relay_hint("198.11.36.187", 1324)
+
+    # 1. Auto mode: direct ConnectionRefused -> automatically retries via system proxy relay
+    relay_calls = []
+    monkeypatch.setattr(
+        proxy_checker,
+        "_probe_via_direct_client",
+        lambda *a, **kw: (None, None, "[Errno 61] Connection refused", False, True),
+    )
+
+    def fake_relay_probe(proxy_cfg, probe_urls, *, relay_url, allow_local_relay=False):
+        relay_calls.append((proxy_cfg["host"], proxy_cfg["port"], relay_url))
+        return (
+            {
+                "exit_ip": "12.104.2.225",
+                "country": "US",
+                "region": "Massachusetts",
+                "city": "Boston",
+                "timezone": "America/New_York",
+                "coords": (42.35848, -71.060074),
+                "isp_org": "AT&T",
+            },
+            180,
+            None,
+            False,
+        )
+
+    monkeypatch.setattr(proxy_checker, "_probe_via_relay_bridge", fake_relay_probe)
+    monkeypatch.setattr(proxy_checker, "_lookup_ip_intel", lambda *a, **kw: {})
+
+    res = proxy_checker.check_proxy(
+        "socks5",
+        "198.11.36.187",
+        1324,
+        "user",
+        "pass",
+        relay_mode="auto",
+        relay_url="http://127.0.0.1:7890",
+    )
+    assert res["status"] == "ok"
+    assert res["exit_ip"] == "12.104.2.225"
+    assert res["via_system_proxy"] is True
+    assert res["system_proxy"] == "http://127.0.0.1:7890"
+    assert relay_calls == [("198.11.36.187", 1324, "http://127.0.0.1:7890")]
+    assert proxy_settings.has_relay_hint("198.11.36.187", 1324) is True
+
+    # 2. Direct auth failure must NOT trigger relay fallback
+    proxy_settings.clear_relay_hint("198.11.36.187", 1324)
+    relay_calls.clear()
+    monkeypatch.setattr(
+        proxy_checker,
+        "_probe_via_direct_client",
+        lambda *a, **kw: (None, None, "Invalid username/password", True, False),
+    )
+    res_auth = proxy_checker.check_proxy(
+        "socks5",
+        "198.11.36.187",
+        1324,
+        "user",
+        "wrong",
+        relay_mode="auto",
+        relay_url="http://127.0.0.1:7890",
+    )
+    assert res_auth["status"] == "failed"
+    assert relay_calls == []
+    assert "账号或密码" in res_auth["error"]
+
+    # 3. Off mode with Connection refused gives actionable Chinese guidance
+    monkeypatch.setattr(
+        proxy_checker,
+        "_probe_via_direct_client",
+        lambda *a, **kw: (None, None, "[Errno 61] Connection refused", False, True),
+    )
+    res_off = proxy_checker.check_proxy(
+        "socks5",
+        "198.11.36.187",
+        1324,
+        "user",
+        "pass",
+        relay_mode="off",
+        relay_url="http://127.0.0.1:7890",
+    )
+    assert res_off["status"] == "failed"
+    assert "使用系统代理连接代理" in res_off["error"]
+
+
+def test_settings_proxy_relay_mode_and_system_proxy_api(data_dir, monkeypatch):
+    db.init_db()
+    monkeypatch.setattr(proxy_checker, "_system_proxy_url", lambda: "http://127.0.0.1:7890")
+    monkeypatch.setattr(
+        proxy_checker,
+        "check_system_proxy",
+        lambda channel="ipinfo": {
+            "configured": True,
+            "status": "ok",
+            "system_proxy": "http://127.0.0.1:7890",
+            "exit_ip": "156.9.146.47",
+            "country": "US",
+            "city": "Los Angeles",
+            "latency_ms": 95,
+            "error": None,
+        },
+    )
+
+    headers = {"Authorization": f"Bearer {get_token()}"}
+    with TestClient(main.app, headers=headers) as client:
+        s = client.get("/api/v1/settings").raise_for_status().json()["data"]
+        assert s["proxy_relay_mode"] == "auto"
+        assert s["system_proxy_url"] == "http://127.0.0.1:7890"
+
+        updated = client.put("/api/v1/settings", json={"proxy_relay_mode": "always"}).raise_for_status().json()["data"]
+        assert updated["proxy_relay_mode"] == "always"
+
+        bad = client.put("/api/v1/settings", json={"proxy_relay_mode": "invalid"})
+        assert bad.status_code == 422
+
+        sys_info = client.get("/api/v1/network/system-proxy").raise_for_status().json()["data"]
+        assert sys_info == {"configured": True, "system_proxy": "http://127.0.0.1:7890"}
+
+        sys_probe = client.get("/api/v1/network/system-proxy?probe=true").raise_for_status().json()["data"]
+        assert sys_probe["status"] == "ok"
+        assert sys_probe["exit_ip"] == "156.9.146.47"

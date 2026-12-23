@@ -5520,7 +5520,16 @@
     "，可核对请求头和网页读到的 UA。": ", untuk memeriksa header permintaan dan UA yang dibaca halaman.",
     "，多账号高频并发易关联风控": ", konkurensi multi-akun frekuensi tinggi berisiko memicu deteksi keterkaitan",
     "，当前支持 1 至": ", saat ini mendukung 1 hingga",
-    "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", pilih versi utama yang sama atau lebih baru. Buat profil baru untuk menguji kernel lama."
+    "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", pilih versi utama yang sama atau lebih baru. Buat profil baru untuk menguji kernel lama.",
+    "使用系统代理连接代理": "Hubungkan proxy melalui proxy sistem",
+    "当海外代理禁止国内直连时，自动经本机系统代理（Clash / Surge / v2rayN 等）建立链式隧道连接目标代理，无需开启 TUN 模式": "Saat proxy luar negeri memblokir koneksi langsung, buat terowongan otomatis melalui proxy sistem (Clash / Surge / v2rayN, dll.) tanpa mengaktifkan mode TUN",
+    "检测系统代理": "Uji Proxy Sistem",
+    "智能中转（推荐）": "Relay otomatis (disarankan)",
+    "始终经系统代理中转": "Selalu lewat proxy sistem",
+    "关闭（仅直连）": "Nonaktif (langsung saja)",
+    "当前未检测到本机系统代理": "Proxy sistem tidak terdeteksi",
+    "当前未检测到本机系统代理（仅在代理软件开启系统代理时生效）": "Proxy sistem tidak terdeteksi (aktif saat proxy sistem diaktifkan di aplikasi proxy Anda)",
+    "经系统代理中转": "via proxy sistem"
   },
   "tpl": [
     [

@@ -486,6 +486,22 @@
 
                 <div class="st-row">
                   <div class="st-row-info">
+                    <label class="st-row-label" for="sProxyRelayMode">使用系统代理连接代理 <span class="st-rec-pill">推荐</span></label>
+                    <span class="st-row-desc">当海外代理禁止国内直连时，自动经本机系统代理（Clash / Surge / v2rayN 等）建立链式隧道连接目标代理，无需开启 TUN 模式</span>
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px">
+                      <span class="st-row-desc" id="sProxyRelayStatus" style="margin-top:0"></span>
+                      <button type="button" class="btn small" id="sCheckSystemProxyBtn">检测系统代理</button>
+                    </div>
+                  </div>
+                  <select class="select" id="sProxyRelayMode" style="width:210px;min-width:196px" aria-label="使用系统代理连接代理">
+                    <option value="auto">智能中转（推荐）</option>
+                    <option value="always">始终经系统代理中转</option>
+                    <option value="off">关闭（仅直连）</option>
+                  </select>
+                </div>
+
+                <div class="st-row">
+                  <div class="st-row-info">
                     <span class="st-row-label">本地端口扫描防护 <span class="st-rec-pill">推荐</span></span>
                     <span class="st-row-desc">拦截外部网页通过 HTTP / WebSocket 探测本机 127.0.0.1 / localhost 端口</span>
                   </div>

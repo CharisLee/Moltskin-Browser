@@ -10,7 +10,7 @@ import time
 
 from moltskin._platforms import current as host_platform
 
-from . import cdp, chromium, config, db, extensions, geoip
+from . import cdp, chromium, config, db, extensions, geoip, proxy_settings
 from .proxy_bridge import ProxyBridge
 from .proxy_settings import chromium_proxy_server
 from .secret_store import decrypt
@@ -42,8 +42,18 @@ def run(profile: dict, proxy: dict | None = None) -> dict:
     if proxy:
         resolved_proxy = dict(proxy)
         resolved_proxy["password"] = decrypt(resolved_proxy.get("password"))
-        if resolved_proxy.get("username") or resolved_proxy.get("password"):
-            bridge = ProxyBridge(resolved_proxy).start()
+        relay_mode = proxy_settings.normalize_relay_mode(
+            db.get_setting("proxy_relay_mode", "auto"), default="auto"
+        )
+        preproxy_port = proxy_settings.socks5_preproxy_port(resolved_proxy["protocol"], resolved_proxy["host"])
+        needs_auth_bridge = bool(resolved_proxy.get("username") or resolved_proxy.get("password"))
+        needs_relay_bridge = bool(
+            relay_mode != "off"
+            and not proxy_settings.is_local_or_non_global_host(str(resolved_proxy.get("host") or ""))
+            and (relay_mode == "always" or proxy_settings.system_proxy_url())
+        )
+        if needs_auth_bridge or needs_relay_bridge or preproxy_port is not None:
+            bridge = ProxyBridge(resolved_proxy, relay_mode=relay_mode).start()
             proxy_server = bridge.url
         else:
             proxy_server = chromium_proxy_server(resolved_proxy)
