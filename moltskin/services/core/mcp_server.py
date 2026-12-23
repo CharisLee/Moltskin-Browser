@@ -1374,7 +1374,11 @@ def register_plugin_mcp_tools(
         from moltskin.services.core import extensions_loader
 
         exts = (
-            [rec.ext for rec in extensions_loader.discover_all_records().values() if rec.ext.id in enabled_remote_ids]
+            [
+                ext
+                for pid in enabled_remote_ids
+                if (ext := extensions_loader.ensure_extension_loaded(pid)) is not None
+            ]
             if enabled_remote_ids is not None
             else list(extensions_loader.discover_extensions())
         )

@@ -42,6 +42,9 @@ _PROFILE_COLLECTION_SEGMENTS = frozenset({
 _PROFILE_ID_KEYS = frozenset({
     "profile_id",
     "profile_ids",
+    "pool_profile_ids",
+    "scout_profile_id",
+    "store_profile_id",
     "source_id",
     "source_profile_id",
     "target_profile_id",
@@ -514,6 +517,79 @@ def check_profile_acl(
                 f"当前 token 无权访问环境 {pid}（受限范围：{len(allowed)} 个指定环境）",
             )
     return True, "", ""
+
+
+def enforce_plugin_profile_acl(
+    request: Any,
+    *,
+    profile_ids: Iterable[str | None] = (),
+    require_unscoped: bool = False,
+    require_nonempty_profiles: bool = False,
+    require_scopes: Iterable[str] = (),
+) -> frozenset[str] | None:
+    """Unified per-profile ACL & extra-scope gate for loadable plugin FastAPI routes.
+
+    Returns the caller's profile allowlist (``frozenset[str]``) when the token is
+    profile-scoped, or ``None`` for master/admin/unscoped tokens.
+    """
+    from fastapi import HTTPException
+
+    auth: AuthContext | None = getattr(getattr(request, "state", None), "auth", None)
+    if auth is not None and not auth.is_master and "admin" not in auth.scopes:
+        for req_scope in require_scopes:
+            scope = str(req_scope or "").strip()
+            if scope and scope not in auth.scopes:
+                raise HTTPException(
+                    403,
+                    detail={"code": "SCOPE_DENIED", "message": f"当前 token 缺少所需权限 scope: {scope}"},
+                )
+
+    allowed = allowed_profile_ids_for_auth(auth)
+    if allowed is None:
+        return None
+
+    if require_unscoped:
+        raise HTTPException(
+            403,
+            detail={"code": "PROFILE_ACL_DENIED", "message": "当前受限环境白名单 token 不允许执行此全局操作"},
+        )
+
+    cleaned = [str(p or "").strip() for p in profile_ids if str(p or "").strip()]
+    if require_nonempty_profiles and not cleaned:
+        raise HTTPException(
+            403,
+            detail={"code": "PROFILE_ACL_DENIED", "message": "当前受限环境白名单 token 必须显式指定白名单内的目标环境"},
+        )
+    ok_acl, acl_code, acl_msg = check_profile_acl(auth, cleaned)
+    if not ok_acl:
+        raise HTTPException(403, detail={"code": acl_code, "message": acl_msg})
+    return allowed
+
+
+def require_bound_profile_acl(
+    allowed: frozenset[str] | None,
+    bound_profile_id: str | None,
+    *,
+    allow_unbound: bool = False,
+) -> None:
+    """Enforce that a DB resource's bound ``profile_id`` is within ``allowed``."""
+    if allowed is None:
+        return
+    from fastapi import HTTPException
+
+    pid = str(bound_profile_id or "").strip()
+    if not pid:
+        if allow_unbound:
+            return
+        raise HTTPException(
+            403,
+            detail={"code": "PROFILE_ACL_DENIED", "message": "当前受限环境白名单 token 无权操作未绑定环境的全局记录"},
+        )
+    if pid not in allowed:
+        raise HTTPException(
+            403,
+            detail={"code": "PROFILE_ACL_DENIED", "message": f"当前 token 无权访问环境 {pid}"},
+        )
 
 
 def authorize_api_request(

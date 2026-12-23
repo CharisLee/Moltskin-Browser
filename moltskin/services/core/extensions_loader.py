@@ -15,6 +15,7 @@ Set ``MOLTSKIN_DISABLE_EXTENSIONS=1`` to boot strictly in pure Open-Core mode.
 
 from __future__ import annotations
 
+import ast
 from collections.abc import Callable
 from dataclasses import dataclass
 from importlib import import_module
@@ -110,9 +111,166 @@ class MoltskinExtension:
 
 @dataclass
 class _PluginRecord:
-    ext: MoltskinExtension
-    source: str
+    id: str
+    name: str
+    version: str = "0.1.0"
+    description: str = ""
+    author: str = ""
+    default_enabled: bool = True
+    source: str = ""
     path: str = ""
+    ext: MoltskinExtension | None = None
+    workspace_modes: tuple[dict[str, Any], ...] = ()
+    profile_modules: tuple[dict[str, str], ...] = ()
+    has_mcp_tools: bool = False
+    agent_tool_count: int = 0
+    entry_point: Any = None
+
+
+def _record_from_extension(
+    ext: MoltskinExtension,
+    *,
+    source: str,
+    path: str = "",
+    entry_point: Any = None,
+) -> _PluginRecord:
+    return _PluginRecord(
+        id=ext.id,
+        name=ext.name,
+        version=ext.version,
+        description=ext.description,
+        author=ext.author,
+        default_enabled=bool(ext.default_enabled),
+        source=source,
+        path=path,
+        ext=ext,
+        workspace_modes=tuple(ext.workspace_modes or ()),
+        profile_modules=tuple(ext.profile_modules or ()),
+        has_mcp_tools=ext.mcp_register is not None,
+        agent_tool_count=len(ext.agent_tools or ()),
+        entry_point=entry_point,
+    )
+
+
+def _safe_literal_eval(node: ast.AST | None, env: dict[str, Any] | None = None) -> tuple[bool, Any]:
+    if node is None:
+        return False, None
+    if isinstance(node, ast.Name) and env and node.id in env:
+        return True, env[node.id]
+    try:
+        return True, ast.literal_eval(node)
+    except (ValueError, TypeError):
+        return False, None
+
+
+def _inspect_directory_metadata(ext_dir: Path, source: str) -> _PluginRecord | None:
+    """Extract plugin descriptor metadata without importing or executing any Python code."""
+    shim = ext_dir / "moltskin_extension.py"
+    if not shim.is_file():
+        return None
+    resolved = ext_dir.resolve()
+    meta: dict[str, Any] = {}
+
+    for manifest_name in ("plugin.json", "manifest.json"):
+        manifest_path = resolved / manifest_name
+        if manifest_path.is_file():
+            try:
+                raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    meta.update(raw)
+                    break
+            except (OSError, ValueError):
+                pass
+
+    try:
+        src_text = shim.read_text(encoding="utf-8")
+        tree = ast.parse(src_text, filename=str(shim))
+    except (OSError, SyntaxError, UnicodeDecodeError):
+        tree = None
+
+    if tree is not None:
+        const_env: dict[str, Any] = {}
+        for stmt in tree.body:
+            target_name: str | None = None
+            val_node: ast.AST | None = None
+            if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+                target_name = stmt.targets[0].id
+                val_node = stmt.value
+            elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+                target_name = stmt.target.id
+                val_node = stmt.value
+            if target_name and val_node is not None:
+                ok_val, lit = _safe_literal_eval(val_node)
+                if ok_val:
+                    const_env[target_name] = lit
+
+        for stmt in tree.body:
+            if not isinstance(stmt, ast.FunctionDef) or stmt.name != "register":
+                continue
+            for node in ast.walk(stmt):
+                if not isinstance(node, ast.Call):
+                    continue
+                func = node.func
+                func_name = (
+                    func.id
+                    if isinstance(func, ast.Name)
+                    else (func.attr if isinstance(func, ast.Attribute) else "")
+                )
+                if func_name != "MoltskinExtension":
+                    continue
+                for kw in node.keywords:
+                    if not kw.arg:
+                        continue
+                    if kw.arg == "mcp_register":
+                        meta.setdefault(
+                            "has_mcp_tools",
+                            not (isinstance(kw.value, ast.Constant) and kw.value.value is None),
+                        )
+                        continue
+                    ok_val, lit = _safe_literal_eval(kw.value, const_env)
+                    if not ok_val:
+                        continue
+                    if kw.arg == "agent_tools" and isinstance(lit, (list, tuple)):
+                        meta.setdefault("agent_tool_count", len(lit))
+                    elif kw.arg in (
+                        "id",
+                        "name",
+                        "version",
+                        "description",
+                        "author",
+                        "default_enabled",
+                        "workspace_modes",
+                        "profile_modules",
+                    ):
+                        meta.setdefault(kw.arg, lit)
+                break
+            break
+
+    ext_id = str(meta.get("id") or "").strip()
+    if not ext_id and _EXT_ID_RE.fullmatch(resolved.name):
+        ext_id = resolved.name
+    if not ext_id or not _EXT_ID_RE.fullmatch(ext_id):
+        return None
+
+    raw_ws = meta.get("workspace_modes")
+    ws_modes = tuple(x for x in raw_ws if isinstance(x, dict)) if isinstance(raw_ws, (list, tuple)) else ()
+    raw_pm = meta.get("profile_modules")
+    prof_mods = tuple(x for x in raw_pm if isinstance(x, dict)) if isinstance(raw_pm, (list, tuple)) else ()
+    return _PluginRecord(
+        id=ext_id,
+        name=str(meta.get("name") or ext_id),
+        version=str(meta.get("version") or "0.1.0"),
+        description=str(meta.get("description") or ""),
+        author=str(meta.get("author") or ""),
+        default_enabled=bool(meta.get("default_enabled", True)),
+        source=source,
+        path=str(resolved),
+        ext=None,
+        workspace_modes=ws_modes,
+        profile_modules=prof_mods,
+        has_mcp_tools=bool(meta.get("has_mcp_tools", False)),
+        agent_tool_count=int(meta.get("agent_tool_count") or 0),
+    )
 
 
 def _read_db_setting_safe(key: str, default: Any) -> Any:
@@ -320,8 +478,53 @@ def _is_enabled_in_states(ext: MoltskinExtension, states: dict[str, bool]) -> bo
     return bool(ext.default_enabled)
 
 
+def _is_record_enabled(rec: _PluginRecord, states: dict[str, bool]) -> bool:
+    if rec.id in states:
+        return bool(states[rec.id])
+    return bool(rec.default_enabled)
+
+
+def _materialize_record(rec: _PluginRecord) -> MoltskinExtension | None:
+    """Import and register a previously unloaded plugin record on demand."""
+    if rec.ext is not None:
+        return rec.ext
+    ext: MoltskinExtension | None = None
+    if rec.source == "entry_point" and rec.entry_point is not None:
+        try:
+            register_fn = rec.entry_point.load()
+            ext = _validate_extension(register_fn(), f"entry_point:{rec.entry_point.name}")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Failed to load entry_point extension %s: %s", rec.entry_point.name, exc)
+            return None
+    elif rec.path:
+        ext = _load_from_directory(Path(rec.path))
+    if ext is None:
+        return None
+    rec.ext = ext
+    rec.name = ext.name
+    rec.version = ext.version
+    rec.description = ext.description
+    rec.author = ext.author
+    rec.default_enabled = bool(ext.default_enabled)
+    rec.workspace_modes = tuple(ext.workspace_modes or ())
+    rec.profile_modules = tuple(ext.profile_modules or ())
+    rec.has_mcp_tools = ext.mcp_register is not None
+    rec.agent_tool_count = len(ext.agent_tools or ())
+    return ext
+
+
+def ensure_extension_loaded(ext_id: str) -> MoltskinExtension | None:
+    """Return a loaded MoltskinExtension by id, materializing it on demand if discovered."""
+    with _REGISTRY_LOCK:
+        records = discover_all_records(force_reload=False)
+        rec = records.get(ext_id)
+        if rec is None:
+            return None
+        return _materialize_record(rec)
+
+
 def discover_all_records(*, force_reload: bool = False) -> dict[str, _PluginRecord]:
-    """Discover all installed/bundled/builtin Moltskin plugins (both enabled and disabled)."""
+    """Discover all installed/bundled/builtin Moltskin plugins without executing disabled ones."""
     global _ALL_RECORDS, _LOADED
     with _REGISTRY_LOCK:
         if os.environ.get("MOLTSKIN_DISABLE_EXTENSIONS") == "1":
@@ -331,16 +534,34 @@ def discover_all_records(*, force_reload: bool = False) -> dict[str, _PluginReco
         if _ALL_RECORDS is not None and not force_reload:
             return dict(_ALL_RECORDS)
 
+        states = _saved_plugin_states()
         found: dict[str, _PluginRecord] = {}
 
-        # 1. Directory-based extensions (bundled, env, user_dir, builtin)
+        # 1. Directory-based extensions (bundled, env, user_dir, builtin).
+        # Inspect static metadata first so disabled plugins are NEVER imported or executed.
         for ext_dir in _bundled_extension_dirs():
+            source = _classify_dir_source(ext_dir)
+            meta = _inspect_directory_metadata(ext_dir, source)
+            if meta is not None:
+                if meta.id in found:
+                    continue
+                if not _is_record_enabled(meta, states):
+                    found[meta.id] = meta
+                    continue
+                ext = _load_from_directory(ext_dir)
+                if ext and ext.id not in found:
+                    found[ext.id] = _record_from_extension(
+                        ext, source=source, path=str(ext_dir.resolve())
+                    )
+                continue
+
+            # Fallback for dynamic-id plugins only if the directory name isn't explicitly disabled.
+            if states.get(ext_dir.name) is False:
+                continue
             ext = _load_from_directory(ext_dir)
             if ext and ext.id not in found:
-                found[ext.id] = _PluginRecord(
-                    ext=ext,
-                    source=_classify_dir_source(ext_dir),
-                    path=str(ext_dir.resolve()),
+                found[ext.id] = _record_from_extension(
+                    ext, source=source, path=str(ext_dir.resolve())
                 )
 
         # 2. Installed Python package entry points (`moltskin.extensions`)
@@ -349,17 +570,38 @@ def discover_all_records(*, force_reload: bool = False) -> dict[str, _PluginReco
         except Exception:  # noqa: BLE001
             eps = ()
         for ep in eps:
+            ep_id = str(getattr(ep, "name", "") or "").strip()
+            if ep_id in found:
+                continue
+            if ep_id and states.get(ep_id) is False:
+                found[ep_id] = _PluginRecord(
+                    id=ep_id,
+                    name=ep_id,
+                    source="entry_point",
+                    path=f"entry_point:{ep_id}",
+                    ext=None,
+                    entry_point=ep,
+                )
+                continue
             try:
                 register_fn = ep.load()
                 ext = _validate_extension(register_fn(), f"entry_point:{ep.name}")
                 if ext and ext.id not in found:
-                    found[ext.id] = _PluginRecord(ext=ext, source="entry_point", path=f"entry_point:{ep.name}")
+                    found[ext.id] = _record_from_extension(
+                        ext,
+                        source="entry_point",
+                        path=f"entry_point:{ep.name}",
+                        entry_point=ep,
+                    )
             except Exception as exc:  # noqa: BLE001 - never break core host
                 logger.warning("Failed to load entry_point extension %s: %s", ep.name, exc)
 
-        states = _saved_plugin_states()
         _ALL_RECORDS = found
-        _LOADED = [rec.ext for rec in found.values() if _is_enabled_in_states(rec.ext, states)]
+        _LOADED = [
+            rec.ext
+            for rec in found.values()
+            if rec.ext is not None and _is_record_enabled(rec, states)
+        ]
         return dict(found)
 
 
@@ -374,7 +616,11 @@ def discover_extensions(*, force_reload: bool = False) -> tuple[MoltskinExtensio
             return tuple(_LOADED)
         records = discover_all_records(force_reload=force_reload)
         states = _saved_plugin_states()
-        _LOADED = [rec.ext for rec in records.values() if _is_enabled_in_states(rec.ext, states)]
+        _LOADED = [
+            rec.ext
+            for rec in records.values()
+            if rec.ext is not None and _is_record_enabled(rec, states)
+        ]
         return tuple(_LOADED)
 
 
@@ -423,10 +669,11 @@ def mount_extension_routers(app: FastAPI, ext: MoltskinExtension) -> bool:
 
 
 def mount_all_extensions(app: FastAPI, *, force_reload: bool = False) -> None:
-    """Discover all plugins and mount their gated routers onto ``app``."""
+    """Discover plugins and mount gated routers only for loaded/enabled extensions."""
     records = discover_all_records(force_reload=force_reload)
     for rec in records.values():
-        mount_extension_routers(app, rec.ext)
+        if rec.ext is not None:
+            mount_extension_routers(app, rec.ext)
 
 
 def _normalize_safe_extension_api_prefix(raw: Any) -> str | None:
@@ -550,24 +797,23 @@ def list_extensions_status() -> dict[str, Any]:
     states = _saved_plugin_states()
     items: list[dict[str, Any]] = []
     for rec in records.values():
-        ext = rec.ext
-        enabled = _is_enabled_in_states(ext, states)
+        enabled = _is_record_enabled(rec, states)
         items.append(
             {
-                "id": ext.id,
-                "name": ext.name,
-                "version": ext.version,
-                "description": ext.description,
-                "author": ext.author,
+                "id": rec.id,
+                "name": rec.name,
+                "version": rec.version,
+                "description": rec.description,
+                "author": rec.author,
                 "source": rec.source,
                 "path": rec.path if rec.source == "user_dir" else "",
                 "removable": rec.source == "user_dir",
                 "enabled": enabled,
-                "default_enabled": bool(ext.default_enabled),
-                "workspace_modes": list(ext.workspace_modes),
-                "profile_modules": list(ext.profile_modules),
-                "has_mcp_tools": ext.mcp_register is not None,
-                "agent_tool_count": len(ext.agent_tools or ()),
+                "default_enabled": bool(rec.default_enabled),
+                "workspace_modes": list(rec.workspace_modes),
+                "profile_modules": list(rec.profile_modules),
+                "has_mcp_tools": bool(rec.has_mcp_tools),
+                "agent_tool_count": int(rec.agent_tool_count),
             }
         )
     return {"disabled_by_env": False, "plugins": items}
@@ -583,12 +829,20 @@ def set_extension_enabled(app: FastAPI, ext_id: str, enabled: bool) -> dict[str,
         rec = records.get(ext_id)
         if rec is None:
             raise KeyError(f"插件不存在：{ext_id}")
+        ext = rec.ext
+        if enabled and ext is None:
+            ext = _materialize_record(rec)
+            if ext is None:
+                raise ValueError(f"插件 {ext_id} 入口加载失败或未返回有效的 MoltskinExtension 描述对象")
         states = _saved_plugin_states()
         states[ext_id] = bool(enabled)
         _write_db_setting_safe(_PLUGIN_STATES_SETTING, states)
-        _LOADED = [r.ext for r in records.values() if _is_enabled_in_states(r.ext, states)]
-        ext = rec.ext
-        if enabled:
+        _LOADED = [
+            r.ext
+            for r in records.values()
+            if r.ext is not None and _is_record_enabled(r, states)
+        ]
+        if enabled and ext is not None:
             mount_extension_routers(app, ext)
             _register_extension_runtime_hooks(ext)
             if ext.on_startup is not None and ext.id not in _STARTED_IDS:
@@ -597,7 +851,7 @@ def set_extension_enabled(app: FastAPI, ext_id: str, enabled: bool) -> dict[str,
                     _STARTED_IDS.add(ext.id)
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("Extension %s startup hook failed: %s", ext.id, exc)
-        else:
+        elif not enabled and ext is not None:
             _unregister_extension_runtime_hooks(ext)
             if ext.on_shutdown is not None and ext.id in _STARTED_IDS:
                 try:
@@ -640,7 +894,7 @@ def load_user_extension_dir(app: FastAPI, raw_path: str) -> dict[str, Any]:
         _write_db_setting_safe(_PLUGIN_STATES_SETTING, states)
         records = discover_all_records(force_reload=True)
         loaded_rec = records.get(ext.id)
-        if loaded_rec is None:
+        if loaded_rec is None or loaded_rec.ext is None:
             raise ValueError(f"未能注册插件 {ext.id}")
         mount_extension_routers(app, loaded_rec.ext)
         _register_extension_runtime_hooks(loaded_rec.ext)
@@ -664,14 +918,15 @@ def unload_user_extension_dir(app: FastAPI, ext_id: str) -> dict[str, Any]:
             raise KeyError(f"插件不存在：{ext_id}")
         if rec.source != "user_dir":
             raise ValueError("仅支持移除手动加载的本地目录插件；内置或打包插件请使用停用开关")
-        _unregister_extension_runtime_hooks(rec.ext)
-        if rec.ext.on_shutdown is not None and rec.ext.id in _STARTED_IDS:
-            try:
-                rec.ext.on_shutdown(app)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("Extension %s shutdown hook failed: %s", rec.ext.id, exc)
-            finally:
-                _STARTED_IDS.discard(rec.ext.id)
+        if rec.ext is not None:
+            _unregister_extension_runtime_hooks(rec.ext)
+            if rec.ext.on_shutdown is not None and rec.ext.id in _STARTED_IDS:
+                try:
+                    rec.ext.on_shutdown(app)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Extension %s shutdown hook failed: %s", rec.ext.id, exc)
+                finally:
+                    _STARTED_IDS.discard(rec.ext.id)
         target_path = Path(rec.path).resolve()
         dirs = [d for d in _saved_user_plugin_dirs() if Path(d).expanduser().resolve() != target_path]
         _write_db_setting_safe(_PLUGIN_DIRS_SETTING, dirs)

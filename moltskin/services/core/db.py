@@ -1349,7 +1349,12 @@ def valid_profile_modules() -> tuple[str, ...]:
         from . import extensions_loader
 
         for rec in extensions_loader.discover_all_records().values():
-            for mod in getattr(rec.ext, "profile_modules", ()) or ():
+            raw_mods = (
+                getattr(rec.ext, "profile_modules", None)
+                if rec.ext is not None
+                else getattr(rec, "profile_modules", None)
+            )
+            for mod in raw_mods or ():
                 key = str(mod.get("key") or "").strip().lower()
                 if key and key not in mods:
                     mods.append(key)
