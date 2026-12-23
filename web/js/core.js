@@ -203,6 +203,23 @@ function defaultNewWindowModule() {
   return MODULES.some((m) => m.key === ws) ? ws : "";
 }
 
+const PAGE_SIZE_STORAGE_KEY = "moltskin.pageSize.v1";
+const VALID_PAGE_SIZES = new Set([10, 20, 50, 100]);
+function loadPageSizePref() {
+  try {
+    const n = Number(localStorage.getItem(PAGE_SIZE_STORAGE_KEY));
+    if (VALID_PAGE_SIZES.has(n)) return n;
+  } catch { /* ignore */ }
+  return 10;
+}
+function savePageSizePref(size) {
+  try {
+    if (VALID_PAGE_SIZES.has(Number(size))) {
+      localStorage.setItem(PAGE_SIZE_STORAGE_KEY, String(Number(size)));
+    }
+  } catch { /* ignore */ }
+}
+
 const _initSortPref = loadSortPref();
 const state = {
   page: "windows",
@@ -210,7 +227,7 @@ const state = {
   extensions: [], schedules: [],
   tab: "all", q: "", field: "all", op: "contains", groupId: "", moduleKey: "", tag: "",
   sort: _initSortPref.sort, order: _initSortPref.order,
-  pageNo: 1, pageSize: 10,
+  pageNo: 1, pageSize: loadPageSizePref(),
   view: preferredView(),
   columns: loadColumns(),
   colWidths: loadColWidths(),

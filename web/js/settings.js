@@ -113,15 +113,17 @@ async function loadLogs() {
       </tr>`).join("");
     const totalPages = Math.max(1, Math.ceil(state.logs.total / state.logs.pageSize));
     $("logTotal").textContent = `共 ${state.logs.total} 条`;
-    $("logPager").innerHTML = pagerHtml(state.logs.page, totalPages, "data-logpage", state.logs.pageSize);
+    syncPager($("logPager"), state.logs.page, totalPages, "data-logpage", state.logs.pageSize);
   } catch (err) {
     toast(err.message, true);
   }
 }
 $("logPager").addEventListener("click", (e) => {
-  const btn = e.target.closest("[data-logpage]");
-  if (!btn || btn.disabled) return;
-  state.logs.page = Number(btn.dataset.logpage);
+  const btn = e.target.closest("button[data-logpage]");
+  if (!btn || btn.disabled || !$("logPager").contains(btn)) return;
+  const nextPage = Number(btn.dataset.logpage);
+  if (!Number.isFinite(nextPage) || nextPage < 1) return;
+  state.logs.page = nextPage;
   loadLogs();
 });
 $("refreshLogs").onclick = loadLogs;

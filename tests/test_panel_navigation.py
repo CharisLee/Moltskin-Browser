@@ -1742,3 +1742,52 @@ def test_profile_table_sequence_and_column_resize(panel):
     reset_widths = panel.evaluate("() => JSON.parse(localStorage.getItem('moltskin.colWidths.v1') || '{}')")
     assert "proxy" not in reset_widths
 
+
+def test_pager_select_and_jump_never_flash_or_corrupt_page(panel):
+    panel.wait_for_function("() => !state.loading && !dashboardLoading")
+    panel.evaluate("""async () => {
+      for (let i = 1; i <= 15; i++) {
+        await api("/profiles", { method: "POST", body: JSON.stringify({ name: `Page-${i}` }) });
+      }
+      await refresh();
+    }""")
+    expect(panel.locator("#rows tr")).to_have_count(10)
+
+    # Clicking the page-size <select> or jump <input> inside #pager must NOT match
+    # ancestor <section data-page="windows">, trigger renderList(), recreate the select,
+    # or corrupt state.pageNo to NaN (Issue #69).
+    panel.evaluate("""() => {
+      window.__selRef = document.querySelector("#pager select.page-size");
+      window.__jumpRef = document.querySelector("#pager input[data-jump]");
+      window.__pagerRenderHits = 0;
+      const orig = window.renderList;
+      window.renderList = function(...args) {
+        window.__pagerRenderHits++;
+        return orig.apply(this, args);
+      };
+    }""")
+    panel.locator("#pager select.page-size").click()
+    panel.locator("#pager input[data-jump]").click()
+    state_check = panel.evaluate("""() => ({
+      hits: window.__pagerRenderHits,
+      pageNo: state.pageNo,
+      sameSel: document.querySelector("#pager select.page-size") === window.__selRef,
+      sameJump: document.querySelector("#pager input[data-jump]") === window.__jumpRef,
+    })""")
+    assert state_check == {"hits": 0, "pageNo": 1, "sameSel": True, "sameJump": True}
+
+    # Changing page size to 20 updates rows & pager nav in place without destroying the select,
+    # and persists across reloads.
+    panel.locator("#pager select.page-size").select_option("20")
+    expect(panel.locator("#rows tr")).to_have_count(15)
+    assert panel.evaluate("() => document.querySelector('#pager select.page-size') === window.__selRef") is True
+
+    # Background renderList() also preserves the exact same <select> element reference.
+    panel.evaluate("() => renderList()")
+    assert panel.evaluate("() => document.querySelector('#pager select.page-size') === window.__selRef") is True
+
+    panel.reload()
+    panel.wait_for_function("() => !state.loading && !dashboardLoading")
+    expect(panel.locator("#pager select.page-size")).to_have_value("20")
+    expect(panel.locator("#rows tr")).to_have_count(15)
+

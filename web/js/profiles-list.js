@@ -470,6 +470,7 @@ function renderList() {
   // 个人浏览器不参与批量操作：清理任何残留的勾选
   for (const p of state.profiles) if (isPersonalBrowser(p)) state.selected.delete(p.id);
   const totalPages = Math.max(1, Math.ceil(list.length / state.pageSize));
+  if (!Number.isFinite(state.pageNo) || state.pageNo < 1) state.pageNo = 1;
   if (state.pageNo > totalPages) state.pageNo = totalPages;
   const start = (state.pageNo - 1) * state.pageSize;
   const pageItems = list.slice(start, start + state.pageSize);
@@ -523,7 +524,7 @@ function renderList() {
   }
 
   $("listTotal").textContent = state.loading ? "正在加载…" : `共 ${list.length} 条`;
-  $("pager").innerHTML = pagerHtml(state.pageNo, totalPages, "data-page");
+  syncPager($("pager"), state.pageNo, totalPages, "data-page", state.pageSize);
 
   const selectable = selectableProfiles(list);
   const selectedAllCount = selectable.filter((p) => state.selected.has(p.id)).length;
@@ -539,24 +540,51 @@ function renderList() {
   renderQuota();
 }
 
-function pagerHtml(current, total, attr, pageSize = state.pageSize) {
+function pagerNavHtml(current, total, attr) {
   const pages = [];
-  const push = (n) => pages.push(`<button ${attr}="${n}" class="${n === current ? "active" : ""}" aria-label="第 ${n} 页" ${n === current ? 'aria-current="page"' : ""}>${n}</button>`);
+  const push = (n) => pages.push(`<button type="button" ${attr}="${n}" class="${n === current ? "active" : ""}" aria-label="第 ${n} 页" ${n === current ? 'aria-current="page"' : ""}>${n}</button>`);
   if (total <= 7) {
     for (let i = 1; i <= total; i++) push(i);
   } else {
     push(1);
-    if (current > 3) pages.push('<button disabled>…</button>');
+    if (current > 3) pages.push('<button type="button" disabled>…</button>');
     for (let i = Math.max(2, current - 1); i <= Math.min(total - 1, current + 1); i++) push(i);
-    if (current < total - 2) pages.push('<button disabled>…</button>');
+    if (current < total - 2) pages.push('<button type="button" disabled>…</button>');
     push(total);
   }
-  return `<button ${attr}="${Math.max(1, current - 1)}" ${current === 1 ? "disabled" : ""} aria-label="上一页">${icon("left")}</button>
+  return `<button type="button" ${attr}="${Math.max(1, current - 1)}" ${current === 1 ? "disabled" : ""} aria-label="上一页">${icon("left")}</button>
     ${pages.join("")}
-    <button ${attr}="${Math.min(total, current + 1)}" ${current === total ? "disabled" : ""} aria-label="下一页">${icon("right")}</button>
+    <button type="button" ${attr}="${Math.min(total, current + 1)}" ${current === total ? "disabled" : ""} aria-label="下一页">${icon("right")}</button>`;
+}
+
+function pagerHtml(current, total, attr, pageSize = state.pageSize) {
+  return `<span class="pager-nav">${pagerNavHtml(current, total, attr)}</span>
     <span class="jump">前往<input aria-label="跳转到页码" inputmode="numeric" type="number" min="1" max="${total}" value="${current}" data-jump="${attr}">页</span>
     <select class="select page-size" aria-label="每页显示条数" data-pagesize="${attr}">${[10, 20, 50, 100].map((n) =>
       `<option value="${n}" ${n === pageSize ? "selected" : ""}>${n} 条/页</option>`).join("")}</select>`;
+}
+
+function syncPager(el, current, total, attr, pageSize = state.pageSize) {
+  if (!el) return;
+  const navSig = `${current}|${total}|${attr}`;
+  let nav = el.querySelector(":scope > .pager-nav");
+  let jump = el.querySelector(":scope > .jump > input[data-jump]");
+  let sel = el.querySelector(":scope > select[data-pagesize]");
+  if (!nav || !jump || !sel || sel.dataset.pagesize !== attr) {
+    el.innerHTML = pagerHtml(current, total, attr, pageSize);
+    el.dataset.pagerNavSig = navSig;
+    return;
+  }
+  if (el.dataset.pagerNavSig !== navSig) {
+    nav.innerHTML = pagerNavHtml(current, total, attr);
+    el.dataset.pagerNavSig = navSig;
+  }
+  const maxStr = String(total);
+  if (jump.max !== maxStr) jump.max = maxStr;
+  const curStr = String(current);
+  if (document.activeElement !== jump && jump.value !== curStr) jump.value = curStr;
+  const sizeStr = String(pageSize);
+  if (document.activeElement !== sel && sel.value !== sizeStr) sel.value = sizeStr;
 }
 
 function renderQuota() {
@@ -781,14 +809,24 @@ pop.addEventListener("change", (e) => {
 });
 
 $("pager").addEventListener("click", (e) => {
-  const btn = e.target.closest("[data-page]");
-  if (!btn || btn.disabled) return;
-  state.pageNo = Number(btn.dataset.page);
+  const btn = e.target.closest("button[data-page]");
+  if (!btn || btn.disabled || !$("pager").contains(btn)) return;
+  const nextPage = Number(btn.dataset.page);
+  if (!Number.isFinite(nextPage) || nextPage < 1) return;
+  state.pageNo = nextPage;
   renderList();
 });
 $("pager").addEventListener("change", (e) => {
   const size = e.target.closest("[data-pagesize]");
-  if (size) { state.pageSize = Number(size.value); state.pageNo = 1; renderList(); }
+  if (size) {
+    const nextSize = Number(size.value);
+    if (VALID_PAGE_SIZES.has(nextSize)) {
+      state.pageSize = nextSize;
+      savePageSizePref(nextSize);
+      state.pageNo = 1;
+      renderList();
+    }
+  }
   const jump = e.target.closest("[data-jump]");
   if (jump) {
     const list = filtered();

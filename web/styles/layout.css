@@ -1355,6 +1355,7 @@ table.grid { width: 100%; min-width: 1000px; border-collapse: separate; border-s
 }
 .list-foot .total { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .pager { display: flex; align-items: center; gap: 3px; margin-inline-start: auto; }
+.pager-nav { display: inline-flex; align-items: center; gap: 3px; }
 .pager button {
   min-width: 27px; height: 27px; padding: 0 7px; border: 1px solid transparent;
   background: transparent; border-radius: var(--r-sm); color: var(--muted); cursor: pointer;
