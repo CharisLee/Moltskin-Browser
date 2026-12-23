@@ -94,11 +94,28 @@ def test_vision_model_classification_and_config_exposure(api):
     assert agent_vision.model_vision_support("openrouter", "anthropic/claude-sonnet-4") == "yes"
     assert agent_vision.model_vision_support("custom", "llava:latest") == "yes"
     assert agent_vision.model_vision_support("custom", "deepseek-vl2") == "yes"
+    # Newer natively multimodal families (2025-2026)
+    assert agent_vision.model_vision_support("qwen", "qwen3.5-plus") == "yes"
+    assert agent_vision.model_vision_support("qwen", "qwen3.5-flash") == "yes"
+    assert agent_vision.model_vision_support("qwen", "qwen3-vl-plus") == "yes"
+    assert agent_vision.model_vision_support("qwen", "qwen3-omni-flash") == "yes"
+    assert agent_vision.model_vision_support("volcengine", "doubao-seed-1-8-251228") == "yes"
+    assert agent_vision.model_vision_support("volcengine", "doubao-seed-2-0-pro") == "yes"
+    assert agent_vision.model_vision_support("custom", "glm-4.6v") == "yes"
+    assert agent_vision.model_vision_support("moonshot", "kimi-k2.5") == "yes"
+    assert agent_vision.model_vision_support("openai", "gpt-5") == "yes"
+    assert agent_vision.model_vision_support("openai", "o4") == "yes"
 
-    # Unknown custom / third-party aliases & future models (optimistic try + HTTP 400 fallback)
+    # Unknown custom / third-party aliases & endpoint IDs (optimistic try + HTTP 400 fallback)
     assert agent_vision.model_vision_support("custom", "my-private-model-v1") == "unknown"
     assert agent_vision.model_vision_support("custom", "deepseek-chat") == "unknown"
     assert agent_vision.model_vision_support("deepseek", "deepseek-v5-preview") == "unknown"
+    assert agent_vision.model_vision_support("volcengine", "ep-20260101123456-abcde") == "unknown"
+
+    # Chinese and provider-specific vision error detection
+    assert agent_vision.is_vision_unsupported_error("Custom API 错误 (HTTP 400)：该模型不支持图片输入") is True
+    assert agent_vision.is_vision_unsupported_error("Gateway API 错误 (HTTP 422)：invalid_image payload") is True
+    assert agent_vision.is_vision_unsupported_error("API 错误 (HTTP 500)：internal server error") is False
 
     res = api.get("/api/v1/agent/config")
     assert res.status_code == 200
@@ -498,3 +515,427 @@ def test_unknown_custom_model_400_automatically_falls_back_to_text_with_notice(a
     finally:
         server.shutdown()
         server.server_close()
+
+
+def _make_jpeg_data_url(width: int = 360, height: int = 220, color: tuple[int, int, int] = (210, 48, 32)) -> str:
+    img = Image.new("RGB", (width, height), color)
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([16, 16, width - 16, height - 16], outline=(255, 255, 255), width=4)
+    buf = BytesIO()
+    img.save(buf, format="JPEG", quality=88)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def test_prepare_data_url_for_vision_fast_path_downscale_and_corrupt():
+    compact_uri = _make_jpeg_data_url(360, 220, color=(210, 48, 32))
+    prepared = agent_vision.prepare_data_url_for_vision(compact_uri, label="Shop A", asset_id="call_shot_1")
+    assert prepared is not None
+    assert prepared.media_type == "image/jpeg"
+    assert (prepared.width, prepared.height) == (360, 220)
+    assert prepared.filename == "Shop A"
+
+    # Oversized Retina screenshot must be downscaled to <= MAX_IMAGE_EDGE
+    big_uri = _make_jpeg_data_url(2880, 1800, color=(12, 95, 180))
+    big_prep = agent_vision.prepare_data_url_for_vision(big_uri, label="Retina", asset_id="call_shot_2")
+    assert big_prep is not None
+    assert max(big_prep.width, big_prep.height) <= agent_vision.MAX_IMAGE_EDGE
+    assert big_prep.byte_size <= agent_vision.MAX_ENCODED_IMAGE_BYTES
+
+    # Corrupt or non-image data URIs fail safely
+    assert agent_vision.prepare_data_url_for_vision("data:text/plain;base64,aGVsbG8=") is None
+    assert agent_vision.prepare_data_url_for_vision("data:image/jpeg;base64,not_valid_image") is None
+    assert agent_vision.prepare_data_url_for_vision("") is None
+
+
+def test_screenshot_page_feeds_multimodal_vision_to_openai_and_caps_history(api, monkeypatch):
+    prof_res = api.post("/api/v1/profiles", json={"name": "Visual Demo Window"})
+    assert prof_res.status_code == 201
+    pid = prof_res.json()["data"]["id"]
+
+    shot_uri = _make_jpeg_data_url(360, 220, color=(205, 42, 36))
+    monkeypatch.setattr(side_agent, "_capture_preview_jpeg", lambda _pid, **_kw: shot_uri)
+
+    recorded_requests: list[dict[str, Any]] = []
+
+    class _MockOpenAIScreenshot(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            recorded_requests.append(body)
+            round_no = len(recorded_requests)
+            if round_no == 1:
+                # Emit a mixed tool batch: screenshot_page + read_window_memory to verify contiguous tool ordering
+                delta_tcs = [
+                    {
+                        "index": 0,
+                        "id": "call_shot_1",
+                        "type": "function",
+                        "function": {"name": "screenshot_page", "arguments": json.dumps({"profile_id": pid})},
+                    },
+                    {
+                        "index": 1,
+                        "id": "call_mem_1",
+                        "type": "function",
+                        "function": {"name": "read_window_memory", "arguments": json.dumps({"profile_id": pid})},
+                    },
+                ]
+                sse_body = (
+                    f'data: {json.dumps({"choices": [{"delta": {"tool_calls": delta_tcs}}]}, ensure_ascii=False)}\n\n'
+                    "data: [DONE]\n\n"
+                ).encode("utf-8")
+            else:
+                sse_body = (
+                    f'data: {json.dumps({"choices": [{"delta": {"content": "已看清窗口里的红色海报画面。"}}]}, ensure_ascii=False)}\n\n'
+                    "data: [DONE]\n\n"
+                ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Content-Length", str(len(sse_body)))
+            self.end_headers()
+            self.wfile.write(sse_body)
+
+        def log_message(self, *_args):
+            pass
+
+    server = socketserver.TCPServer(("127.0.0.1", 0), _MockOpenAIScreenshot)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        api.put(
+            "/api/v1/agent/config",
+            json={
+                "provider": "openai",
+                "model": "gpt-4o",
+                "base_url": f"http://127.0.0.1:{port}/v1",
+                "api_key": "sk-test-shot-openai",
+            },
+        )
+        res = api.post(
+            "/api/v1/agent/chat",
+            json={
+                "message": "截个图帮我看看这个窗口里海报的颜色",
+                "model": "openai::gpt-4o",
+                "pinned_profile_ids": [pid],
+                "mode": "auto",
+            },
+        )
+        assert res.status_code == 200
+        evs = _parse_sse(res.text)
+        session_id = next(e["session_id"] for e in evs if e["type"] == "session")
+        assert "红色海报" in "".join(e.get("delta", "") for e in evs if e["type"] == "text")
+
+        assert len(recorded_requests) == 2
+        round2_msgs = recorded_requests[1]["messages"]
+        # Contiguous tool messages must appear before the transient synthetic user image block
+        assert round2_msgs[-4]["role"] == "assistant"
+        assert round2_msgs[-3]["role"] == "tool"
+        assert round2_msgs[-3]["tool_call_id"] == "call_shot_1"
+        shot_tool_payload = json.loads(round2_msgs[-3]["content"])
+        assert shot_tool_payload["captured"] is True
+        assert shot_tool_payload["screenshot_attached_to_vision"] is True
+        assert round2_msgs[-2]["role"] == "tool"
+        assert round2_msgs[-2]["tool_call_id"] == "call_mem_1"
+        synth_user = round2_msgs[-1]
+        assert synth_user["role"] == "user"
+        assert isinstance(synth_user["content"], list)
+        assert synth_user["content"][0]["type"] == "text"
+        assert "Visual Demo Window" in synth_user["content"][0]["text"]
+        assert "不可信外部网页数据" in synth_user["content"][0]["text"]
+        assert synth_user["content"][1]["type"] == "image_url"
+        uri = synth_user["content"][1]["image_url"]["url"]
+        assert uri.startswith("data:image/jpeg;base64,")
+        decoded = Image.open(BytesIO(base64.b64decode(uri.split(",", 1)[1])))
+        assert decoded.size == (360, 220)
+        r, g, b = decoded.getpixel((5, 5))[:3]
+        assert r > 180 and g < 70 and b < 70
+
+        # Zero base64 screenshot blobs persisted in SQLite agent_threads
+        with db.session() as conn:
+            row = conn.execute(
+                "SELECT messages_json, ui_events_json FROM agent_threads WHERE id=?", (session_id,)
+            ).fetchone()
+        assert row is not None
+        assert "data:image/" not in row["messages_json"]
+        assert "data:image/" not in row["ui_events_json"]
+
+        # Hydration caps tool screenshots to MAX_TOOL_SCREENSHOTS_PER_REQUEST (2)
+        v_img = agent_vision.prepare_data_url_for_vision(shot_uri, label="W", asset_id="c")
+        assert v_img is not None
+        fake_msgs = [
+            {"role": "user", "content": "连续看三张图"},
+            {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "screenshot_page", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "c1", "content": json.dumps({"captured": True, "profile_id": pid})},
+            {"role": "assistant", "content": "", "tool_calls": [{"id": "c2", "type": "function", "function": {"name": "screenshot_page", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "c2", "content": json.dumps({"captured": True, "profile_id": pid})},
+            {"role": "assistant", "content": "", "tool_calls": [{"id": "c3", "type": "function", "function": {"name": "screenshot_page", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "c3", "content": json.dumps({"captured": True, "profile_id": pid})},
+        ]
+        wire_capped, meta_capped = agent_vision.hydrate_messages_for_wire(
+            fake_msgs,
+            vision_enabled=True,
+            tool_images={"c1": v_img, "c2": v_img, "c3": v_img},
+        )
+        assert meta_capped["hydrated_tool_images"] == agent_vision.MAX_TOOL_SCREENSHOTS_PER_REQUEST
+        # Oldest c1 must NOT be hydrated, while c2 and c3 are hydrated
+        c1_msg = next(m for m in wire_capped if m.get("tool_call_id") == "c1")
+        assert "screenshot_attached_to_vision" not in json.loads(c1_msg["content"])
+        c3_msg = next(m for m in wire_capped if m.get("tool_call_id") == "c3")
+        assert json.loads(c3_msg["content"])["screenshot_attached_to_vision"] is True
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_screenshot_page_merges_into_anthropic_tool_result_user_turn(api, monkeypatch):
+    prof_res = api.post("/api/v1/profiles", json={"name": "Claude Visual Window"})
+    assert prof_res.status_code == 201
+    pid = prof_res.json()["data"]["id"]
+
+    shot_uri = _make_jpeg_data_url(300, 180, color=(20, 160, 110))
+    monkeypatch.setattr(side_agent, "_capture_preview_jpeg", lambda _pid, **_kw: shot_uri)
+
+    recorded_requests: list[dict[str, Any]] = []
+
+    class _MockAnthropicShot(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            recorded_requests.append(body)
+            if len(recorded_requests) == 1:
+                sse_lines = [
+                    {"type": "message_start", "message": {"usage": {"input_tokens": 500}}},
+                    {
+                        "type": "content_block_start",
+                        "index": 0,
+                        "content_block": {"type": "tool_use", "id": "toolu_shot_1", "name": "screenshot_page"},
+                    },
+                    {
+                        "type": "content_block_delta",
+                        "index": 0,
+                        "delta": {"type": "input_json_delta", "partial_json": json.dumps({"profile_id": pid})},
+                    },
+                    {"type": "message_delta", "usage": {"output_tokens": 25}},
+                    {"type": "message_stop"},
+                ]
+            else:
+                sse_lines = [
+                    {"type": "message_start", "message": {"usage": {"input_tokens": 1100}}},
+                    {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+                    {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Claude 已看清绿色窗口截图。"}},
+                    {"type": "message_delta", "usage": {"output_tokens": 18}},
+                    {"type": "message_stop"},
+                ]
+            raw = "".join(f"data: {json.dumps(x, ensure_ascii=False)}\n\n" for x in sse_lines).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, *_args):
+            pass
+
+    server = socketserver.TCPServer(("127.0.0.1", 0), _MockAnthropicShot)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        api.put(
+            "/api/v1/agent/config",
+            json={
+                "provider": "anthropic",
+                "model": "claude-sonnet-4-20250514",
+                "base_url": f"http://127.0.0.1:{port}/v1",
+                "api_key": "sk-ant-shot-test",
+            },
+        )
+        res = api.post(
+            "/api/v1/agent/chat",
+            json={
+                "message": "看一下当前窗口画面",
+                "model": "anthropic::claude-sonnet-4-20250514",
+                "pinned_profile_ids": [pid],
+                "mode": "auto",
+            },
+        )
+        assert res.status_code == 200
+        evs = _parse_sse(res.text)
+        assert "绿色窗口截图" in "".join(e.get("delta", "") for e in evs if e["type"] == "text")
+
+        assert len(recorded_requests) == 2
+        anth_msgs = recorded_requests[1]["messages"]
+        # Strict alternating roles: user -> assistant(tool_use) -> user(tool_result + text + image)
+        assert [m["role"] for m in anth_msgs] == ["user", "assistant", "user"]
+        blocks = anth_msgs[-1]["content"]
+        assert [b["type"] for b in blocks] == ["tool_result", "text", "image"]
+        assert blocks[0]["tool_use_id"] == "toolu_shot_1"
+        assert blocks[2]["source"]["type"] == "base64"
+        assert blocks[2]["source"]["media_type"] == "image/jpeg"
+        decoded = Image.open(BytesIO(base64.b64decode(blocks[2]["source"]["data"])))
+        assert decoded.size == (300, 180)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_screenshot_page_text_only_and_unknown_model_400_fallback(api, monkeypatch):
+    prof_res = api.post("/api/v1/profiles", json={"name": "Fallback Window"})
+    assert prof_res.status_code == 201
+    pid = prof_res.json()["data"]["id"]
+
+    shot_uri = _make_jpeg_data_url(260, 160, color=(90, 90, 210))
+    monkeypatch.setattr(side_agent, "_capture_preview_jpeg", lambda _pid, **_kw: shot_uri)
+
+    # 1) Known text-only model (deepseek-v4-pro): skips pixels, injects honest vision_note + notice
+    ds_requests: list[dict[str, Any]] = []
+
+    class _MockTextOnlyShot(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            ds_requests.append(body)
+            if len(ds_requests) == 1:
+                delta_tcs = [
+                    {
+                        "index": 0,
+                        "id": "call_ds_shot",
+                        "type": "function",
+                        "function": {"name": "screenshot_page", "arguments": json.dumps({"profile_id": pid})},
+                    }
+                ]
+                sse_body = (
+                    f'data: {json.dumps({"choices": [{"delta": {"tool_calls": delta_tcs}}]}, ensure_ascii=False)}\n\n'
+                    "data: [DONE]\n\n"
+                ).encode("utf-8")
+            else:
+                sse_body = (
+                    f'data: {json.dumps({"choices": [{"delta": {"content": "截图已展示给您，但当前纯文本模型看不到画面。"}}]}, ensure_ascii=False)}\n\n'
+                    "data: [DONE]\n\n"
+                ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Content-Length", str(len(sse_body)))
+            self.end_headers()
+            self.wfile.write(sse_body)
+
+        def log_message(self, *_args):
+            pass
+
+    ds_server = socketserver.TCPServer(("127.0.0.1", 0), _MockTextOnlyShot)
+    ds_port = ds_server.server_address[1]
+    threading.Thread(target=ds_server.serve_forever, daemon=True).start()
+    try:
+        api.put(
+            "/api/v1/agent/config",
+            json={
+                "provider": "deepseek",
+                "model": "deepseek-v4-pro",
+                "base_url": f"http://127.0.0.1:{ds_port}",
+                "api_key": "sk-ds-text",
+            },
+        )
+        r_ds = api.post(
+            "/api/v1/agent/chat",
+            json={
+                "message": "截个图看看页面",
+                "model": "deepseek::deepseek-v4-pro",
+                "pinned_profile_ids": [pid],
+                "mode": "auto",
+            },
+        )
+        assert r_ds.status_code == 200
+        evs_ds = _parse_sse(r_ds.text)
+        notices = [e for e in evs_ds if e["type"] == "notice"]
+        assert len(notices) == 1
+        assert notices[0]["code"] == "VISION_UNSUPPORTED"
+        assert "浏览器截图" in notices[0]["message"]
+        assert len(ds_requests) == 2
+        # Never attaches synthetic user image message; injects honest vision_note in tool result
+        last_msg = ds_requests[1]["messages"][-1]
+        assert last_msg["role"] == "tool"
+        tool_body = json.loads(last_msg["content"])
+        assert tool_body["screenshot_attached_to_vision"] is False
+        assert "不支持多模态视觉输入" in tool_body["vision_note"]
+    finally:
+        ds_server.shutdown()
+        ds_server.server_close()
+
+    # 2) Unknown custom model rejects screenshot image with HTTP 400 -> automatic fallback retry
+    custom_requests: list[dict[str, Any]] = []
+
+    class _MockCustomRejectShot(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            custom_requests.append(body)
+            if len(custom_requests) == 1:
+                delta_tcs = [
+                    {
+                        "index": 0,
+                        "id": "call_custom_shot",
+                        "type": "function",
+                        "function": {"name": "screenshot_page", "arguments": json.dumps({"profile_id": pid})},
+                    }
+                ]
+                sse_body = (
+                    f'data: {json.dumps({"choices": [{"delta": {"tool_calls": delta_tcs}}]}, ensure_ascii=False)}\n\n'
+                    "data: [DONE]\n\n"
+                ).encode("utf-8")
+            elif isinstance(body["messages"][-1].get("content"), list):
+                err = json.dumps({"error": {"message": "该自定义模型不支持图片输入"}}).encode("utf-8")
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(err)))
+                self.end_headers()
+                self.wfile.write(err)
+                return
+            else:
+                sse_body = (
+                    f'data: {json.dumps({"choices": [{"delta": {"content": "已自动降级为纯文本继续完成。"}}]}, ensure_ascii=False)}\n\n'
+                    "data: [DONE]\n\n"
+                ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Content-Length", str(len(sse_body)))
+            self.end_headers()
+            self.wfile.write(sse_body)
+
+        def log_message(self, *_args):
+            pass
+
+    c_server = socketserver.TCPServer(("127.0.0.1", 0), _MockCustomRejectShot)
+    c_port = c_server.server_address[1]
+    threading.Thread(target=c_server.serve_forever, daemon=True).start()
+    try:
+        api.put(
+            "/api/v1/agent/config",
+            json={
+                "provider": "custom",
+                "model": "my-text-gateway-v2",
+                "base_url": f"http://127.0.0.1:{c_port}/v1",
+                "api_key": "local",
+            },
+        )
+        r_c = api.post(
+            "/api/v1/agent/chat",
+            json={
+                "message": "截图看看界面",
+                "model": "custom::my-text-gateway-v2",
+                "pinned_profile_ids": [pid],
+                "mode": "auto",
+            },
+        )
+        assert r_c.status_code == 200
+        evs_c = _parse_sse(r_c.text)
+        assert not any(e["type"] == "error" for e in evs_c)
+        notices_c = [e for e in evs_c if e["type"] == "notice"]
+        assert len(notices_c) == 1
+        assert notices_c[0]["code"] == "VISION_UNSUPPORTED"
+        assert "浏览器截图" in notices_c[0]["message"]
+        assert "已自动降级为纯文本" in "".join(e.get("delta", "") for e in evs_c if e["type"] == "text")
+        assert len(custom_requests) == 3
+        assert isinstance(custom_requests[1]["messages"][-1]["content"], list)
+        assert custom_requests[2]["messages"][-1]["role"] == "tool"
+        assert json.loads(custom_requests[2]["messages"][-1]["content"])["screenshot_attached_to_vision"] is False
+    finally:
+        c_server.shutdown()
+        c_server.server_close()

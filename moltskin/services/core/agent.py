@@ -211,6 +211,7 @@ def build_scoped_llm_messages(
             "- 你默认掌握 Moltskin 全部业务模块（基础指纹窗口、社媒运营、数据采集 / 211 个采集接口、跨境电商、AI 网页）的能力，无需用户手动切换或拖入模块即可直接调度。\n"
             "- 调用 `run_scrape` 成功后，界面会自动渲染「本次调用 + 表格/JSON 预览 + 一键导出 Excel/CSV/JSON/Markdown」卡片；如果是通过 `run_browser_steps` 手动读取或自行整理的数据，且用户需要表格 / Excel / CSV / JSON 导出，**务必调用 `export_data_table(title, rows)` 生成一键导出卡片**，绝不要回复「无法生成 .xlsx」。\n"
             "- 当用户在对话中上传图片附件且当前模型支持多模态视觉输入时，图片像素会随用户消息直接送达模型，请直接看图识别文字、界面选项或报错信息并回答；若用户同时希望将该素材用于社媒发帖，仍可直接使用附带的 `/api/v1/social-ops/media/...` 路径。\n"
+            "- 当需要直接查看浏览器页面上的图片、海报、图表、二维码或视觉排版时，可调用 `screenshot_page`；在支持视觉的模型下，截取的窗口实时画面会自动以多模态图片送达模型供你直接看图分析。\n"
             "- 当采集返回 0 条或触发风控/验证/地区限制时（界面已自动附上现场截图）：先结合页面标题、URL 与状态分析原因（是否窗口被风控、IP 地区受限、需要登录或验证码），不要盲目用同一窗口重试，而是明确提供 3 个选择让用户决定：① 换一个已有窗口重试；② 由你调用 `create_profile` 生成一个全新独立指纹窗口再试；③ 用户自行打开该窗口处理（如切地区、登录或过验证）后再继续。"
         )
     except Exception:  # noqa: BLE001 - skill catalog must never break chat
@@ -1118,6 +1119,7 @@ class AgentSession:
     touched_profile_ids: set[str] = field(default_factory=set)
     messages: list[dict[str, Any]] = field(default_factory=list)
     ui_events: list[dict[str, Any]] = field(default_factory=list)
+    tool_vision_images: dict[str, agent_vision.VisionImage] = field(default_factory=dict)
     approved_profiles_in_turn: set[str] = field(default_factory=set)
     approved_profiles_in_session: set[str] = field(default_factory=set)
     pending: PendingConfirmation | None = None
@@ -1705,15 +1707,21 @@ class AgentOrchestrator:
                     scoped_msgs,
                     vision_enabled=vision_enabled,
                     model_label=vision_model_label,
+                    tool_images=sess.tool_vision_images,
                 )
 
-                if vision_meta["latest_has_images"] and not vision_enabled and not vision_notice_sent:
+                if (
+                    (vision_meta["latest_has_images"] or vision_meta["latest_has_tool_images"])
+                    and not vision_enabled
+                    and not vision_notice_sent
+                ):
+                    notice_source = "attachment" if vision_meta["latest_has_images"] else "screenshot"
                     notice_ev = {
                         "type": "notice",
                         "code": "VISION_UNSUPPORTED",
                         "level": "warn",
                         "message": agent_vision.build_vision_unsupported_notice(
-                            target_info["model"], target_info["provider_name"]
+                            target_info["model"], target_info["provider_name"], source=notice_source
                         ),
                     }
                     sess.ui_events.append(notice_ev)
@@ -1756,12 +1764,17 @@ class AgentOrchestrator:
                     ):
                         vision_fallback_disabled = True
                         if not vision_notice_sent:
+                            notice_source = (
+                                "screenshot"
+                                if (not vision_meta["latest_has_images"] and vision_meta["hydrated_tool_images"] > 0)
+                                else "attachment"
+                            )
                             notice_ev = {
                                 "type": "notice",
                                 "code": "VISION_UNSUPPORTED",
                                 "level": "warn",
                                 "message": agent_vision.build_vision_unsupported_notice(
-                                    target_info["model"], target_info["provider_name"]
+                                    target_info["model"], target_info["provider_name"], source=notice_source
                                 ),
                             }
                             sess.ui_events.append(notice_ev)
@@ -1771,6 +1784,7 @@ class AgentOrchestrator:
                             scoped_msgs,
                             vision_enabled=False,
                             model_label=vision_model_label,
+                            tool_images=sess.tool_vision_images,
                         )
                         for ev in completion_fn(
                             fallback_msgs, model=model, api_key=api_key, cancel_event=ev_flag
@@ -2239,6 +2253,23 @@ class AgentOrchestrator:
                     if out_i is None:
                         continue
                     cid = m["call_id"]
+                    if m["tool"] == "screenshot_page" and out_i["ok"] and out_i.get("preview_image"):
+                        prof_meta = out_i.get("profile") or m["public_prof"] or {}
+                        prof_label = str(
+                            (prof_meta.get("name") if isinstance(prof_meta, dict) else "")
+                            or m["args"].get("profile_id")
+                            or ""
+                        ).strip()
+                        prepared = agent_vision.prepare_data_url_for_vision(
+                            str(out_i["preview_image"]),
+                            label=prof_label or "screenshot",
+                            asset_id=cid,
+                        )
+                        if prepared is not None:
+                            sess.tool_vision_images[cid] = prepared
+                            while len(sess.tool_vision_images) > 6:
+                                oldest_key = next(iter(sess.tool_vision_images))
+                                sess.tool_vision_images.pop(oldest_key, None)
                     sess.messages.append(
                         {
                             "role": "tool",

@@ -164,7 +164,9 @@ def _tool_snapshot_page(args: dict[str, Any]) -> dict[str, Any]:
 
 def _tool_screenshot_page(args: dict[str, Any]) -> dict[str, Any]:
     pid = str(args["profile_id"])
-    snap = _hook("_capture_preview_jpeg", _capture_preview_jpeg)(pid)
+    target_id = str(args.get("target_id") or "").strip()
+    cap_fn = _hook("_capture_preview_jpeg", _capture_preview_jpeg)
+    snap = cap_fn(pid, target_id=target_id) if target_id else cap_fn(pid)
     if not snap:
         raise AgentError("截取窗口画面失败，请确认窗口仍在运行")
     prof_pub = _strip_dir(_hook("_profile_brief", _profile_brief)(pid))

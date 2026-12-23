@@ -374,10 +374,13 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "screenshot_page",
-            "description": "截取目标浏览器窗口的实时画面回传给用户查看。",
+            "description": "截取目标浏览器窗口的实时画面；展示给用户的同时，多模态模型可直接查看画面内容（适用于识别页面图片、海报、图表、二维码、视觉布局与报错）。",
             "parameters": {
                 "type": "object",
-                "properties": {"profile_id": {"type": "string"}},
+                "properties": {
+                    "profile_id": {"type": "string"},
+                    "target_id": {"type": "string", "description": "可选：指定标签页 target_id"},
+                },
                 "required": ["profile_id"],
             },
         },
