@@ -3143,6 +3143,7 @@
     "支持 HTTP、HTTPS 和 SOCKS5（含账号密码）。密码由本地代理桥转发，不会写入浏览器命令行。": "HTTP, HTTPS और SOCKS5 (प्रमाणीकरण सहित) समर्थित हैं। पासवर्ड लोकल प्रॉक्सी ब्रिज के माध्यम से भेजे जाते हैं और ब्राउज़र कमांड लाइन में नहीं लिखे जाते।",
     "支持 Hubstudio 单环境导出的 TXT / JSON、Playwright 和 Netscape 文件。": "Hubstudio सिंगल-प्रोफ़ाइल TXT/JSON एक्सपोर्ट, Playwright और Netscape फ़ाइलें समर्थित हैं।",
     "支持 JSON / Netscape": "JSON / Netscape समर्थित",
+    "支持 Outlook / Hotmail 微软 OAuth2（Microsoft Graph）免开窗收码；已绑定代理的环境自动走该环境代理，未绑代理走本机网络。": "Microsoft OAuth2 (Microsoft Graph) के ज़रिए बिना विंडो खोले Outlook / Hotmail कोड प्राप्त करें; प्रॉक्सी बाइंड होने पर प्रोफ़ाइल का प्रॉक्सी स्वचालित रूप से उपयोग होता है, अन्यथा होस्ट नेटवर्क।",
     "支持 Outlook / Hotmail 微软 OAuth2（Microsoft Graph）直连收码，无需额外打开邮箱浏览器窗口。": "Microsoft OAuth2 (Microsoft Graph) के ज़रिए Outlook / Hotmail से सीधे OTP पढ़ता है, अलग ईमेल विंडो खोलने की ज़रूरत नहीं।",
     "支持 POST JSON 或 Form 表单推送（自动识别 phone / to / sim_info 与 content / body / sms 字段）。": "Accepts POST JSON or Form payloads (auto-detects phone / to / sim_info and content / body / sms fields).",
     "支持在窗口列表、窗口起始页实时生成 6 位动态码并一键填入。": "विंडो सूची और स्टार्ट पेज में लाइव 6-अंकीय TOTP कोड जनरेट करके एक क्लिक में भरें।",

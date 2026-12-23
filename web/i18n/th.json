@@ -3143,6 +3143,7 @@
     "支持 HTTP、HTTPS 和 SOCKS5（含账号密码）。密码由本地代理桥转发，不会写入浏览器命令行。": "รองรับ HTTP, HTTPS และ SOCKS5 (พร้อมชื่อผู้ใช้/รหัสผ่าน) รหัสผ่านจะถูกส่งผ่านบริดจ์พร็อกซีในเครื่องโดยไม่บันทึกลงบรรทัดคำสั่งเบราว์เซอร์",
     "支持 Hubstudio 单环境导出的 TXT / JSON、Playwright 和 Netscape 文件。": "รองรับไฟล์ TXT / JSON ที่ส่งออกจากโปรไฟล์เดี่ยวของ Hubstudio รวมถึงไฟล์ Playwright และ Netscape",
     "支持 JSON / Netscape": "รองรับ JSON / Netscape",
+    "支持 Outlook / Hotmail 微软 OAuth2（Microsoft Graph）免开窗收码；已绑定代理的环境自动走该环境代理，未绑代理走本机网络。": "รองรับการรับรหัส Outlook / Hotmail ผ่าน Microsoft OAuth2 (Microsoft Graph) โดยไม่ต้องเปิดหน้าต่าง โปรไฟล์ที่ผูกพร็อกซีจะวิ่งผ่านพร็อกซีนั้นอัตโนมัติ มิฉะนั้นจะใช้เครือข่ายเครื่อง",
     "支持 Outlook / Hotmail 微软 OAuth2（Microsoft Graph）直连收码，无需额外打开邮箱浏览器窗口。": "อ่านรหัส OTP จาก Outlook / Hotmail โดยตรงผ่าน Microsoft OAuth2 (Microsoft Graph) โดยไม่ต้องเปิดหน้าต่างอีเมลเพิ่ม",
     "支持 POST JSON 或 Form 表单推送（自动识别 phone / to / sim_info 与 content / body / sms 字段）。": "Accepts POST JSON or Form payloads (auto-detects phone / to / sim_info and content / body / sms fields).",
     "支持在窗口列表、窗口起始页实时生成 6 位动态码并一键填入。": "สร้างรหัส TOTP 6 หลักแบบเรียลไทม์ในรายการหน้าต่างและหน้าเริ่มต้น พร้อมกรอกในคลิกเดียว",

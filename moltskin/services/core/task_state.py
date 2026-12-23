@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,29 @@ from . import config, db, secret_store
 
 _log = logging.getLogger(__name__)
 REVIEW_MESSAGE = "发布结果待核对。请先在平台检查是否已发布，核对前禁止重新发送。"
+
+
+def is_moltskin_owner_alive(pid: int | None) -> bool:
+    """Return True iff ``pid`` is alive and belongs to this process or another Moltskin process.
+
+    Guards against OS PID recycling after a crash/reboot where a dead supervisor's PID was
+    reassigned to an unrelated application, which would otherwise keep ``run_owner`` or
+    ``owner_pid`` stuck indefinitely.
+    """
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    if pid == os.getpid():
+        return True
+    if not host_platform.pid_alive(pid):
+        return False
+    try:
+        cmd = host_platform.process_command(pid)
+    except OSError:
+        # Process inspection failed transiently; fail safe and assume owner is still alive.
+        return True
+    if not cmd:
+        return False
+    return "moltskin" in cmd.lower()
 
 
 class TaskConflict(ValueError):
@@ -88,7 +112,7 @@ def recover_interrupted(*, markers_only: bool = False) -> None:
         for row in rows:
             marker = _marker(row["id"], row["version"])
             has_marker = marker.is_file()
-            if not has_marker and (markers_only or host_platform.pid_alive(row["run_owner"])):
+            if not has_marker and (markers_only or is_moltskin_owner_alive(row["run_owner"])):
                 continue
             post = row["task_type"] == "post"
             changed = conn.execute(
@@ -101,7 +125,7 @@ def recover_interrupted(*, markers_only: bool = False) -> None:
                 processed.append(marker)
         if not markers_only:
             for row in conn.execute("SELECT id,version,run_owner FROM schedules WHERE run_owner!=0").fetchall():
-                if host_platform.pid_alive(row["run_owner"]):
+                if is_moltskin_owner_alive(row["run_owner"]):
                     continue
                 conn.execute(
                     "UPDATE schedules SET enabled=0, run_owner=0, version=version+1, updated_at=?, last_result=? "

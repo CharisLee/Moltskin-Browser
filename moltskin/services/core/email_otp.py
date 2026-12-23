@@ -688,6 +688,7 @@ def _autofill_via_oauth(
 ) -> dict[str, Any]:
     label = oauth_cfg.get("email") or "OAuth2 邮箱"
     req_timeout = max(5.0, min(float(timeout_sec or 12.0), 15.0))
+    proxy_url = email_oauth.resolve_profile_proxy_url(profile_id)
     with email_oauth.profile_lock(profile_id):
         fresh_cfg = email_oauth.load_profile_oauth(profile_id) or oauth_cfg
         access_token, rotated_token = email_oauth.exchange_refresh_token(
@@ -695,6 +696,7 @@ def _autofill_via_oauth(
             fresh_cfg["refresh_token"],
             tenant=fresh_cfg.get("tenant") or "consumers",
             timeout=req_timeout,
+            proxy_url=proxy_url,
         )
         rotated = email_oauth.persist_rotated_token(profile_id, fresh_cfg, rotated_token)
 
@@ -703,7 +705,9 @@ def _autofill_via_oauth(
     found_otp: dict[str, Any] | None = None
     warned_invalid = False
     while True:
-        items = email_oauth.fetch_recent_messages(access_token, top=15, timeout=req_timeout)
+        items = email_oauth.fetch_recent_messages(
+            access_token, top=15, timeout=req_timeout, proxy_url=proxy_url
+        )
         if cutoff_ts is not None:
             filtered: list[dict[str, Any]] = []
             invalid_count = 0
@@ -767,6 +771,7 @@ def _autofill_via_oauth(
     return {
         "profile_id": profile_id,
         "source": "oauth2",
+        "via_proxy": bool(proxy_url),
         "email_profile_id": "",
         "email_profile_name": label,
         "email_address": oauth_cfg.get("email") or "",

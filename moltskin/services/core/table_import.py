@@ -2524,56 +2524,36 @@ def commit_table(
                 if item.cookies:
                     table_cookie_import.remember(conn, batch_id, item, profile_id)
 
-                # 4. Optional Vault sync inside the same per-row transaction
+                # 4. Optional Vault sync inside the same per-row transaction (deduplicated by profile+platform+username)
                 if sync_vault and (item.account_username or enc_acc_pwd or enc_totp):
-                    secret_vault._ensure_table(conn)
-                    vault_id = f"vt_{uuid.uuid4().hex[:12]}"
                     site_url = effective.startup_urls[0] if effective.startup_urls else ""
-                    conn.execute(
-                        """
-                        INSERT INTO vault_items
-                            (id, title, platform, site_url, username, password_enc, totp_secret_enc,
-                             profile_id, notes, created_at, updated_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            vault_id,
-                            final_name,
-                            item.social_platform,
-                            site_url,
-                            item.account_username,
-                            enc_acc_pwd,
-                            enc_totp,
-                            profile_id,
-                            item.remark,
-                            ts,
-                            ts,
-                        ),
+                    secret_vault.upsert_vault_item(
+                        conn,
+                        profile_id=profile_id,
+                        platform=item.social_platform,
+                        username=item.account_username,
+                        title=final_name,
+                        site_url=site_url,
+                        password_enc=enc_acc_pwd,
+                        totp_secret_enc=enc_totp,
+                        notes=item.remark,
+                        ts=ts,
                     )
                     row_vault_synced = True
                 if sync_vault and item.email_otp_address and item.email_password:
-                    secret_vault._ensure_table(conn)
                     mail_plat, mail_url = email_oauth.infer_email_vault_meta(item.email_otp_address)
                     mail_notes = f"备用邮箱：{item.email_recovery_address}" if item.email_recovery_address else ""
-                    conn.execute(
-                        """
-                        INSERT INTO vault_items
-                            (id, title, platform, site_url, username, password_enc, totp_secret_enc,
-                             profile_id, notes, created_at, updated_at)
-                        VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)
-                        """,
-                        (
-                            f"vt_{uuid.uuid4().hex[:12]}",
-                            f"{mail_plat.capitalize()} · {item.email_otp_address}"[:120],
-                            mail_plat,
-                            mail_url,
-                            item.email_otp_address,
-                            encrypt(item.email_password) or "",
-                            profile_id,
-                            mail_notes,
-                            ts,
-                            ts,
-                        ),
+                    secret_vault.upsert_vault_item(
+                        conn,
+                        profile_id=profile_id,
+                        platform=mail_plat,
+                        username=item.email_otp_address,
+                        title=f"{mail_plat.capitalize()} · {item.email_otp_address}"[:120],
+                        site_url=mail_url,
+                        password_enc=encrypt(item.email_password) or "",
+                        totp_secret_enc="",
+                        notes=mail_notes,
+                        ts=ts,
                     )
                     row_vault_synced = True
         except sqlite3.IntegrityError as exc:

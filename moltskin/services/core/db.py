@@ -11,12 +11,17 @@ from pathlib import Path
 import re
 import shutil
 import sqlite3
+import sys
+import threading
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
 from . import config
+
+_INIT_DB_THREAD_LOCK = threading.RLock()
 
 # SHA-256 of the retired starter values, keyed by the slot in the seeded profile ID.
 _STARTER_TOTP_DIGESTS = {
@@ -1091,55 +1096,115 @@ def _backup_db_before_migration(*, keep: int = PRE_MIGRATE_BACKUP_KEEP, required
         return None
 
 
+@contextmanager
+def _db_migration_lock(db_path: Path, *, timeout_seconds: float = 60.0):
+    """Acquire an in-process and cross-process exclusive file lock around ``init_db``."""
+    lock_path = db_path.with_name(f"{db_path.name}.init.lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with _INIT_DB_THREAD_LOCK:
+        with open(lock_path, "a+b") as fh:
+            if sys.platform == "win32":
+                import msvcrt
+
+                fh.seek(0, os.SEEK_END)
+                if fh.tell() == 0:
+                    fh.write(b"0")
+                    fh.flush()
+                deadline = time.monotonic() + max(1.0, float(timeout_seconds))
+                locked = False
+                while True:
+                    try:
+                        fh.seek(0)
+                        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                        locked = True
+                        break
+                    except OSError:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError(f"等待数据库迁移锁超时：{lock_path}")
+                        time.sleep(0.05)
+                try:
+                    yield
+                finally:
+                    if locked:
+                        try:
+                            fh.seek(0)
+                            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                        except OSError:
+                            pass
+            else:
+                import fcntl
+
+                deadline = time.monotonic() + max(1.0, float(timeout_seconds))
+                locked = False
+                while True:
+                    try:
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        locked = True
+                        break
+                    except BlockingIOError:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError(f"等待数据库迁移锁超时：{lock_path}")
+                        time.sleep(0.05)
+                try:
+                    yield
+                finally:
+                    if locked:
+                        try:
+                            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                        except OSError:
+                            pass
+
+
 def init_db() -> None:
     config.ensure_dirs()
-    state = _inspect_db_state(config.DB_PATH)
-    if state != "new":
-        _backup_db_before_migration(required=state in ("needs_migration", "needs_repair"))
-    with session() as conn:
-        if state in ("new", "needs_migration"):
-            conn.executescript(SCHEMA)
-            _migrate(conn)
-            clear_legacy_starter_totp(conn)
-            from .secret_store import encrypt, is_encrypted
-            for row in conn.execute(
-                    "SELECT id, password FROM proxies WHERE password IS NOT NULL AND password != ''"):
-                if not is_encrypted(row["password"]):
-                    conn.execute("UPDATE proxies SET password=? WHERE id=?",
-                                 (encrypt(row["password"]), row["id"]))
-            for col in ("account_password", "totp_secret", "email_oauth_enc"):
+    with _db_migration_lock(config.DB_PATH):
+        state = _inspect_db_state(config.DB_PATH)
+        if state != "new":
+            _backup_db_before_migration(required=state in ("needs_migration", "needs_repair"))
+        with session() as conn:
+            if state in ("new", "needs_migration"):
+                conn.executescript(SCHEMA)
+                _migrate(conn)
+                clear_legacy_starter_totp(conn)
+                from .secret_store import encrypt, is_encrypted
                 for row in conn.execute(
-                    f"SELECT id, {col} AS val FROM profiles WHERE {col} IS NOT NULL AND {col} != ''"
-                ):
-                    if not is_encrypted(row["val"]):
-                        conn.execute(
-                            f"UPDATE profiles SET {col}=? WHERE id=?",
-                            (encrypt(row["val"]), row["id"]),
-                        )
-        if state != "up_to_date":
-            if not conn.in_transaction:
-                conn.execute("BEGIN IMMEDIATE")
-            _repair_profiles(conn)
-        for key, value in config.DEFAULTS.items():
-            conn.execute(
-                "INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)",
-                (key, json.dumps(value)),
-            )
-        ensure_default_groups(conn)
-        ensure_default_social_profiles(conn)
-        ensure_profile_modules(conn)
-        ensure_default_collect_window(conn)
-        ensure_default_email_window(conn)
-        ensure_default_module_presets(conn)
-        backfill_starter_profile_fingerprints(conn)
-        if state in ("new", "needs_migration"):
-            user_ver = int(conn.execute("PRAGMA user_version").fetchone()[0])
-            if user_ver >= 1:
+                        "SELECT id, password FROM proxies WHERE password IS NOT NULL AND password != ''"):
+                    if not is_encrypted(row["password"]):
+                        conn.execute("UPDATE proxies SET password=? WHERE id=?",
+                                     (encrypt(row["password"]), row["id"]))
+                for col in ("account_password", "totp_secret", "email_oauth_enc"):
+                    for row in conn.execute(
+                        f"SELECT id, {col} AS val FROM profiles WHERE {col} IS NOT NULL AND {col} != ''"
+                    ):
+                        if not is_encrypted(row["val"]):
+                            conn.execute(
+                                f"UPDATE profiles SET {col}=? WHERE id=?",
+                                (encrypt(row["val"]), row["id"]),
+                            )
+            if state != "up_to_date":
+                if not conn.in_transaction:
+                    conn.execute("BEGIN IMMEDIATE")
+                _repair_profiles(conn)
+            for key, value in config.DEFAULTS.items():
                 conn.execute(
-                    "INSERT INTO settings(key, value) VALUES (?, ?) "
-                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                    (_SCHEMA_SIGNATURE_KEY, json.dumps(_current_schema_signature())),
+                    "INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)",
+                    (key, json.dumps(value)),
                 )
+            ensure_default_groups(conn)
+            ensure_default_social_profiles(conn)
+            ensure_profile_modules(conn)
+            ensure_default_collect_window(conn)
+            ensure_default_email_window(conn)
+            ensure_default_module_presets(conn)
+            backfill_starter_profile_fingerprints(conn)
+            if state in ("new", "needs_migration"):
+                user_ver = int(conn.execute("PRAGMA user_version").fetchone()[0])
+                if user_ver >= 1:
+                    conn.execute(
+                        "INSERT INTO settings(key, value) VALUES (?, ?) "
+                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        (_SCHEMA_SIGNATURE_KEY, json.dumps(_current_schema_signature())),
+                    )
 
 
 DEFAULT_STARTER_GROUPS: tuple[tuple[str, str, int], ...] = (

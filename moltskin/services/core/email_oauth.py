@@ -11,12 +11,15 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import html
+import io
 import json
 import re
 import sqlite3
 import threading
 from typing import Any
 from urllib import error as urlerror, parse as urlparse, request as urlrequest
+
+import httpx
 
 from . import db, secret_store
 
@@ -401,21 +404,117 @@ def _parse_http_error(exc: urlerror.HTTPError) -> tuple[str, str]:
         return "", ""
 
 
-def _post_token_request(url: str, form: dict[str, str], timeout: float) -> dict[str, Any]:
-    encoded = urlparse.urlencode(form).encode("utf-8")
-    req = urlrequest.Request(
-        url,
-        data=encoded,
-        headers={
-            "Content-Type": "application/x-www-form-urlencoded",
-            "Accept": "application/json",
-            "User-Agent": "Moltskin-EmailOTP/1.0",
-        },
-        method="POST",
-    )
+def resolve_profile_proxy_url(
+    profile_id: str | None,
+    *,
+    conn: sqlite3.Connection | None = None,
+) -> str | None:
+    """Resolve the bound proxy URL for ``profile_id``, or ``None`` for system/direct network.
+
+    Raises ``EmailOAuthError`` if the profile has a bound proxy whose endpoint configuration
+    cannot be parsed so callers never silently leak the host's real IP.
+    """
+    pid = str(profile_id or "").strip()
+    if not pid:
+        return None
+    if conn is None:
+        with db.session() as owned:
+            return resolve_profile_proxy_url(pid, conn=owned)
+    row = conn.execute(
+        """
+        SELECT p.proxy_id, px.protocol, px.host, px.port, px.username, px.password
+        FROM profiles p
+        LEFT JOIN proxies px ON px.id = p.proxy_id
+        WHERE p.id = ?
+        """,
+        (pid,),
+    ).fetchone()
+    if row is None or not str(row["proxy_id"] or "").strip():
+        return None
+    if not row["host"] or not row["port"]:
+        raise EmailOAuthError("当前窗口绑定的代理配置不完整，为防暴露本机真实 IP 已中止 OAuth2 邮箱请求")
+    from . import proxy_checker
+
     try:
-        with urlrequest.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        password = secret_store.decrypt(row["password"]) if row["password"] else None
+        return proxy_checker._proxy_url(
+            str(row["protocol"] or "http"),
+            str(row["host"]),
+            int(row["port"]),
+            str(row["username"]) if row["username"] else None,
+            password,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise EmailOAuthError(f"当前窗口代理格式无效，已中止 OAuth2 邮箱请求：{exc}") from exc
+
+
+def _http_request_json(
+    url: str,
+    *,
+    method: str,
+    headers: dict[str, str],
+    body: bytes | None = None,
+    timeout: float = 10.0,
+    proxy_url: str | None = None,
+) -> dict[str, Any]:
+    """Execute an HTTP(S) JSON request, strictly routing via ``proxy_url`` when bound."""
+    if proxy_url:
+        from . import proxy_checker
+
+        try:
+            with proxy_checker.routed_proxy_url(proxy_url) as effective_proxy:
+                with httpx.Client(
+                    proxy=effective_proxy,
+                    trust_env=False,
+                    timeout=timeout,
+                    follow_redirects=True,
+                ) as client:
+                    resp = client.request(method, url, content=body, headers=headers)
+        except httpx.HTTPError as exc:
+            raise EmailOAuthError(
+                "通过当前窗口代理连接微软邮箱接口超时或失败，请检查该窗口代理是否可用（为防暴露本机真实 IP 未回退直连）"
+            ) from exc
+        except OSError as exc:
+            raise EmailOAuthError(
+                "通过当前窗口代理连接微软邮箱接口超时或失败，请检查该窗口代理是否可用（为防暴露本机真实 IP 未回退直连）"
+            ) from exc
+        if resp.status_code >= 400:
+            raise urlerror.HTTPError(
+                url,
+                resp.status_code,
+                resp.reason_phrase or "",
+                resp.headers,
+                io.BytesIO(resp.content),
+            )
+        return json.loads(resp.content.decode("utf-8"))
+
+    req = urlrequest.Request(url, data=body, headers=headers, method=method)
+    with urlrequest.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _post_token_request(
+    url: str,
+    form: dict[str, str],
+    timeout: float,
+    *,
+    proxy_url: str | None = None,
+) -> dict[str, Any]:
+    encoded = urlparse.urlencode(form).encode("utf-8")
+    headers = {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Accept": "application/json",
+        "User-Agent": "Moltskin-EmailOTP/1.0",
+    }
+    try:
+        return _http_request_json(
+            url,
+            method="POST",
+            headers=headers,
+            body=encoded,
+            timeout=timeout,
+            proxy_url=proxy_url,
+        )
     except urlerror.HTTPError as exc:
         code, desc = _parse_http_error(exc)
         low = f"{code} {desc}".lower()
@@ -433,6 +532,8 @@ def _post_token_request(url: str, form: dict[str, str], timeout: float) -> dict[
         if any(k in low for k in ("invalid_client", "unauthorized_client", "aadsts700016")):
             raise EmailOAuthError("OAuth2 Client ID 无效或与该令牌不匹配") from exc
         raise EmailOAuthError(f"微软 OAuth2 令牌交换失败（HTTP {exc.code}{': ' + code if code else ''}）") from exc
+    except EmailOAuthError:
+        raise
     except (urlerror.URLError, TimeoutError, OSError) as exc:
         raise EmailOAuthError("连接微软 OAuth2 接口超时或失败，请检查网络") from exc
     except ValueError as exc:
@@ -449,6 +550,7 @@ def exchange_refresh_token(
     *,
     tenant: str = "consumers",
     timeout: float = 10.0,
+    proxy_url: str | None = None,
 ) -> tuple[str, str]:
     """Exchange a Microsoft OAuth2 refresh token for `(access_token, rotated_refresh_token)`."""
     safe_tenant = tenant if TENANT_RE.match(tenant or "") else "consumers"
@@ -459,10 +561,10 @@ def exchange_refresh_token(
         "refresh_token": refresh_token,
     }
     try:
-        data = _post_token_request(url, {**base_form, "scope": DEFAULT_SCOPE}, timeout)
+        data = _post_token_request(url, {**base_form, "scope": DEFAULT_SCOPE}, timeout, proxy_url=proxy_url)
     except _InvalidScopeError:
         try:
-            data = _post_token_request(url, {**base_form, "scope": FALLBACK_SCOPE}, timeout)
+            data = _post_token_request(url, {**base_form, "scope": FALLBACK_SCOPE}, timeout, proxy_url=proxy_url)
         except _InvalidScopeError as exc:
             raise EmailOAuthError("该令牌未包含 Microsoft Graph 读信权限（Mail.Read）") from exc
 
@@ -495,22 +597,25 @@ def fetch_recent_messages(
     *,
     top: int = 15,
     timeout: float = 10.0,
+    proxy_url: str | None = None,
 ) -> list[dict[str, Any]]:
     """Fetch the latest inbox messages from Microsoft Graph normalized for OTP extraction."""
     safe_top = max(1, min(int(top or 15), 30))
     url = GRAPH_MESSAGES_URL.format(top=safe_top)
-    req = urlrequest.Request(
-        url,
-        headers={
-            "Authorization": f"Bearer {access_token}",
-            "Accept": "application/json",
-            "User-Agent": "Moltskin-EmailOTP/1.0",
-        },
-        method="GET",
-    )
+    headers = {
+        "Authorization": f"Bearer {access_token}",
+        "Accept": "application/json",
+        "User-Agent": "Moltskin-EmailOTP/1.0",
+    }
     try:
-        with urlrequest.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = _http_request_json(
+            url,
+            method="GET",
+            headers=headers,
+            body=None,
+            timeout=timeout,
+            proxy_url=proxy_url,
+        )
     except urlerror.HTTPError as exc:
         code, _ = _parse_http_error(exc)
         if exc.code == 401:
@@ -518,6 +623,8 @@ def fetch_recent_messages(
         if exc.code == 403:
             raise EmailOAuthError("该令牌缺少邮件读取权限（HTTP 403，需 Mail.Read）") from exc
         raise EmailOAuthError(f"读取微软收件箱失败（HTTP {exc.code}{': ' + code if code else ''}）") from exc
+    except EmailOAuthError:
+        raise
     except (urlerror.URLError, TimeoutError, OSError) as exc:
         raise EmailOAuthError("连接 Microsoft Graph 收件箱超时或失败，请检查网络") from exc
     except ValueError as exc:

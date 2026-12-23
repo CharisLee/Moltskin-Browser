@@ -322,6 +322,118 @@ def import_from_profiles() -> dict[str, int]:
     return {"imported": imported, "skipped": skipped}
 
 
+_EMAIL_VAULT_PLATFORMS = frozenset({"outlook", "gmail", "yahoo", "proton", "email"})
+
+
+def upsert_vault_item(
+    conn,
+    *,
+    profile_id: str,
+    platform: str,
+    username: str,
+    title: str,
+    site_url: str = "",
+    password_enc: str = "",
+    totp_secret_enc: str = "",
+    notes: str = "",
+    ts: str | None = None,
+) -> tuple[str, bool]:
+    """Insert or update a ``vault_items`` entry deduplicated by ``(profile_id, platform, username)``.
+
+    Returns ``(item_id, created)``. When ``username`` is non-empty and an existing row matches
+    ``(profile_id, lower(platform), lower(username))`` — or for mailbox entries, the same
+    ``(profile_id, lower(username))`` across email platforms — the existing entry is updated in
+    place instead of creating duplicates.
+    """
+    _ensure_table(conn)
+    now = ts or db.now()
+    pid = (profile_id or "").strip()
+    plat = (platform or "").strip()
+    plat_low = plat.lower()
+    uname = (username or "").strip()
+    uname_low = uname.lower()
+
+    existing = None
+    if pid and uname_low:
+        existing = conn.execute(
+            """
+            SELECT id, title, site_url, password_enc, totp_secret_enc, notes
+            FROM vault_items
+            WHERE profile_id = ? AND lower(platform) = ? AND lower(username) = ?
+            ORDER BY updated_at DESC, rowid DESC
+            LIMIT 1
+            """,
+            (pid, plat_low, uname_low),
+        ).fetchone()
+        if existing is None and plat_low in _EMAIL_VAULT_PLATFORMS:
+            placeholders = ",".join("?" for _ in _EMAIL_VAULT_PLATFORMS)
+            existing = conn.execute(
+                f"""
+                SELECT id, title, site_url, password_enc, totp_secret_enc, notes
+                FROM vault_items
+                WHERE profile_id = ? AND lower(platform) IN ({placeholders}) AND lower(username) = ?
+                ORDER BY updated_at DESC, rowid DESC
+                LIMIT 1
+                """,
+                (pid, *sorted(_EMAIL_VAULT_PLATFORMS), uname_low),
+            ).fetchone()
+
+    if existing is not None:
+        conn.execute(
+            """
+            UPDATE vault_items
+            SET title = ?,
+                platform = CASE WHEN ? != '' THEN ? ELSE platform END,
+                site_url = CASE WHEN ? != '' THEN ? ELSE site_url END,
+                password_enc = CASE WHEN ? != '' THEN ? ELSE password_enc END,
+                totp_secret_enc = CASE WHEN ? != '' THEN ? ELSE totp_secret_enc END,
+                notes = CASE WHEN ? != '' THEN ? ELSE notes END,
+                updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                (title or existing["title"] or "")[:120],
+                plat,
+                plat,
+                (site_url or "")[:500],
+                (site_url or "")[:500],
+                password_enc or "",
+                password_enc or "",
+                totp_secret_enc or "",
+                totp_secret_enc or "",
+                (notes or "")[:1000],
+                (notes or "")[:1000],
+                now,
+                existing["id"],
+            ),
+        )
+        return str(existing["id"]), False
+
+    item_id = f"vt_{uuid.uuid4().hex[:12]}"
+    conn.execute(
+        """
+        INSERT INTO vault_items
+            (id, title, platform, site_url, username, password_enc, totp_secret_enc,
+             profile_id, notes, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            item_id,
+            (title or uname or "未命名凭据")[:120],
+            plat,
+            (site_url or "")[:500],
+            uname[:200],
+            password_enc or "",
+            totp_secret_enc or "",
+            pid,
+            (notes or "")[:1000],
+            now,
+            now,
+        ),
+    )
+    return item_id, True
+
+
 def sync_profile_platform_credentials(
     profile_id: str,
     profile_name: str,

@@ -3143,6 +3143,7 @@
     "支持 HTTP、HTTPS 和 SOCKS5（含账号密码）。密码由本地代理桥转发，不会写入浏览器命令行。": "Hỗ trợ HTTP, HTTPS và SOCKS5 (kèm tài khoản, mật khẩu). Mật khẩu được chuyển tiếp qua cầu nối proxy cục bộ, không ghi vào dòng lệnh trình duyệt.",
     "支持 Hubstudio 单环境导出的 TXT / JSON、Playwright 和 Netscape 文件。": "Hỗ trợ tệp TXT / JSON xuất từ từng hồ sơ Hubstudio, định dạng Playwright và Netscape.",
     "支持 JSON / Netscape": "Hỗ trợ JSON / Netscape",
+    "支持 Outlook / Hotmail 微软 OAuth2（Microsoft Graph）免开窗收码；已绑定代理的环境自动走该环境代理，未绑代理走本机网络。": "Hỗ trợ nhận mã Outlook / Hotmail không cần mở cửa sổ qua Microsoft OAuth2 (Microsoft Graph); hồ sơ có proxy sẽ tự động đi qua proxy đó, nếu không sẽ dùng mạng máy chủ.",
     "支持 Outlook / Hotmail 微软 OAuth2（Microsoft Graph）直连收码，无需额外打开邮箱浏览器窗口。": "Đọc mã OTP trực tiếp từ Outlook / Hotmail qua Microsoft OAuth2 (Microsoft Graph), không cần mở thêm cửa sổ trình duyệt email.",
     "支持 POST JSON 或 Form 表单推送（自动识别 phone / to / sim_info 与 content / body / sms 字段）。": "Accepts POST JSON or Form payloads (auto-detects phone / to / sim_info and content / body / sms fields).",
     "支持在窗口列表、窗口起始页实时生成 6 位动态码并一键填入。": "Hỗ trợ tạo mã 2FA 6 chữ số theo thời gian thực ngay tại danh sách và trang khởi đầu của cửa sổ để điền một chạm.",

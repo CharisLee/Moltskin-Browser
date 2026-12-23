@@ -1725,10 +1725,10 @@ def reap_stale(*, profile_ids: list[str] | None = None) -> int:
 
 def _resume_session(row) -> None:
     """Recover only this desktop's original lease and original loopback endpoint."""
-    from . import team_sync
+    from . import task_state, team_sync
 
     sid, profile_id = row["id"], row["profile_id"]
-    if row["owner_pid"] and _pid_alive(row["owner_pid"]):
+    if row["owner_pid"] and task_state.is_moltskin_owner_alive(row["owner_pid"]):
         return
     message = "无法确认原窗口的管理权，已暂停自动推送。请检查团队占用状态并重新打开窗口。"
     try:

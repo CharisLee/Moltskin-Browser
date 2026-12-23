@@ -271,13 +271,17 @@ def test_profile_email_oauth(profile_id: str, payload: dict[str, Any] | None = N
         raise HTTPException(422, detail={"code": "INVALID_EMAIL_OAUTH", "message": str(exc)}) from exc
 
     try:
+        proxy_url = email_oauth.resolve_profile_proxy_url(profile_id)
         access_token, rotated_token = email_oauth.exchange_refresh_token(
             cfg["client_id"],
             cfg["refresh_token"],
             tenant=cfg.get("tenant") or "consumers",
             timeout=10.0,
+            proxy_url=proxy_url,
         )
-        msgs = email_oauth.fetch_recent_messages(access_token, top=3, timeout=10.0)
+        msgs = email_oauth.fetch_recent_messages(
+            access_token, top=3, timeout=10.0, proxy_url=proxy_url
+        )
     except email_oauth.EmailOAuthError as exc:
         raise HTTPException(502, detail={"code": "EMAIL_OAUTH_ERROR", "message": str(exc)}) from exc
 
@@ -291,6 +295,7 @@ def test_profile_email_oauth(profile_id: str, payload: dict[str, Any] | None = N
             "provider": cfg["provider"],
             "tenant": cfg["tenant"],
             "email": cfg.get("email") or "",
+            "via_proxy": bool(proxy_url),
             "checked_messages": len(msgs),
             "latest_subject": str(latest.get("subject") or "")[:120],
             "latest_received_at": str(latest.get("received_at") or ""),

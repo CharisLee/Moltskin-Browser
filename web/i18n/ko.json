@@ -3143,6 +3143,7 @@
     "支持 HTTP、HTTPS 和 SOCKS5（含账号密码）。密码由本地代理桥转发，不会写入浏览器命令行。": "HTTP, HTTPS 및 SOCKS5(인증 포함)를 지원합니다. 비밀번호는 로컬 프록시 브리지를 통해 전달되며 브라우저 명령줄에 기록되지 않습니다.",
     "支持 Hubstudio 单环境导出的 TXT / JSON、Playwright 和 Netscape 文件。": "Hubstudio 단일 프로필 내보내기 TXT / JSON, Playwright 및 Netscape 파일을 지원합니다.",
     "支持 JSON / Netscape": "JSON / Netscape 지원",
+    "支持 Outlook / Hotmail 微软 OAuth2（Microsoft Graph）免开窗收码；已绑定代理的环境自动走该环境代理，未绑代理走本机网络。": "Microsoft OAuth2(Microsoft Graph)로 창을 열지 않고 Outlook / Hotmail 인증코드를 수신합니다. 프록시가 바인딩된 프로필은 해당 프록시를 자동 사용하며, 미바인딩 시 로컬 네트워크를 사용합니다.",
     "支持 Outlook / Hotmail 微软 OAuth2（Microsoft Graph）直连收码，无需额外打开邮箱浏览器窗口。": "Microsoft OAuth2(Microsoft Graph)를 통해 Outlook / Hotmail에서 인증코드를 직접 가져오며 별도의 이메일 창을 열 필요가 없습니다.",
     "支持 POST JSON 或 Form 表单推送（自动识别 phone / to / sim_info 与 content / body / sms 字段）。": "Accepts POST JSON or Form payloads (auto-detects phone / to / sim_info and content / body / sms fields).",
     "支持在窗口列表、窗口起始页实时生成 6 位动态码并一键填入。": "창 목록과 시작 페이지에서 실시간 6자리 TOTP 코드를 생성하고 원클릭으로 입력할 수 있습니다.",

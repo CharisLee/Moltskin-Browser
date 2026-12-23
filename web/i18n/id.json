@@ -3143,6 +3143,7 @@
     "支持 HTTP、HTTPS 和 SOCKS5（含账号密码）。密码由本地代理桥转发，不会写入浏览器命令行。": "Mendukung HTTP, HTTPS, dan SOCKS5 (dengan autentikasi). Kata sandi diteruskan melalui jembatan proxy lokal dan tidak pernah ditulis ke baris perintah browser.",
     "支持 Hubstudio 单环境导出的 TXT / JSON、Playwright 和 Netscape 文件。": "Mendukung file TXT/JSON ekspor profil tunggal Hubstudio, Playwright, dan Netscape.",
     "支持 JSON / Netscape": "Mendukung JSON / Netscape",
+    "支持 Outlook / Hotmail 微软 OAuth2（Microsoft Graph）免开窗收码；已绑定代理的环境自动走该环境代理，未绑代理走本机网络。": "Mendukung pengambilan kode Outlook / Hotmail tanpa buka jendela lewat Microsoft OAuth2 (Microsoft Graph); profil ber-proxy otomatis lewat proxy-nya, jika tidak memakai jaringan lokal.",
     "支持 Outlook / Hotmail 微软 OAuth2（Microsoft Graph）直连收码，无需额外打开邮箱浏览器窗口。": "Membaca kode OTP langsung dari Outlook / Hotmail melalui Microsoft OAuth2 (Microsoft Graph), tanpa membuka jendela email tambahan.",
     "支持 POST JSON 或 Form 表单推送（自动识别 phone / to / sim_info 与 content / body / sms 字段）。": "Accepts POST JSON or Form payloads (auto-detects phone / to / sim_info and content / body / sms fields).",
     "支持在窗口列表、窗口起始页实时生成 6 位动态码并一键填入。": "Menghasilkan kode dinamis 6 digit secara langsung di daftar jendela dan halaman awal dengan pengisian sekali klik.",

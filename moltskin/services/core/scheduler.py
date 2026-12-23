@@ -479,6 +479,67 @@ def _post_webhook_if_configured(schedule: dict[str, Any], cfg: dict[str, Any], r
         pass
 
 
+BUSY_RETRY_ROUNDS = 2
+BUSY_RETRY_DELAY_SECONDS = 3.0
+
+
+def _execute_profile_in_schedule(
+    schedule: dict[str, Any],
+    profile: dict[str, Any],
+    action: str,
+    cfg: dict[str, Any],
+    perms: dict[str, Any],
+    warmup_urls: list[str],
+) -> tuple[str, str]:
+    """Execute one profile inside a schedule wave.
+
+    Returns ``(status, detail)`` where status is one of ``"ok"``, ``"skipped"``,
+    ``"busy"``, or ``"failed"``. Already-completed profiles are never re-attempted.
+    """
+    try:
+        with memory_governor.WindowLease(profile["id"], f"schedule:{action}") as lease:
+            # A preceding profile can take minutes. Refresh runtime state after acquiring the window.
+            with db.session() as conn:
+                fresh = conn.execute(
+                    "SELECT id, name, status, headless, pinned_resident, user_data_dir FROM profiles WHERE id=?",
+                    (profile["id"],),
+                ).fetchone()
+            if fresh is None:
+                return "skipped", ""
+            profile = dict(fresh)
+            note = ""
+            if action == "launch":
+                if profile["status"] == "running":
+                    return "skipped", ""
+                launcher.launch(profile["id"], background=True)
+            elif action == "stop":
+                if profile["status"] != "running":
+                    return "skipped", ""
+                launcher.stop_profile(profile["id"])
+            elif action == "hibernate":
+                if profile["status"] != "running":
+                    return "skipped", ""
+                memory_governor.hibernate_profile(profile["id"], reason="scheduled_hibernate", force=True)
+            elif action == "warmup":
+                _warmup_scheduled_profile(profile, warmup_urls)
+            elif action == "custom_flow":
+                note = _run_custom_flow_on_profile(profile, cfg, perms, lease) or ""
+            elif action == "ai_agent":
+                note = _run_ai_agent_on_profile(schedule, profile, cfg, perms, lease) or ""
+            else:
+                with _PLUGIN_ACTIONS_LOCK:
+                    plugin_handler = _PLUGIN_ACTIONS.get(action)
+                if plugin_handler is not None:
+                    note = plugin_handler(schedule, profile, cfg, perms, lease) or ""
+                else:
+                    return "skipped", ""
+            return "ok", (f"{profile['name']}: {note}" if note else "")
+    except memory_governor.ProfileBusy:
+        return "busy", ""
+    except Exception as exc:  # noqa: BLE001
+        return "failed", f"{profile['name']}: {exc}"[:160]
+
+
 def _execute_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
     action = str(schedule["action"])
     cfg = schedule["task_config"]
@@ -496,68 +557,57 @@ def _execute_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
                 bookmarks_warmup.WARMUP_PRESETS.get(preset_key, bookmarks_warmup.WARMUP_PRESETS["social_global"])
             )
 
-        ok, failed, skipped, busy = 0, 0, 0, 0
+        ok, failed, skipped = 0, 0, 0
         errors: list[str] = []
         notes: list[str] = []
+        pending_busy: list[dict[str, Any]] = []
 
         for idx, profile in enumerate(profiles):
             if idx > 0 and cfg["stagger_seconds"] > 0 and action not in ("stop", "hibernate", "proxy_check"):
                 time.sleep(min(cfg["stagger_seconds"], 30))
-            try:
-                with memory_governor.WindowLease(profile["id"], f"schedule:{action}") as lease:
-                    # A preceding profile can take minutes. Refresh runtime state after acquiring the window.
-                    with db.session() as conn:
-                        fresh = conn.execute(
-                            "SELECT id, name, status, headless, pinned_resident, user_data_dir FROM profiles WHERE id=?",
-                            (profile["id"],),
-                        ).fetchone()
-                    if fresh is None:
-                        skipped += 1
-                        continue
-                    profile = dict(fresh)
-                    if action == "launch":
-                        if profile["status"] == "running":
-                            skipped += 1
-                            continue
-                        launcher.launch(profile["id"], background=True)
-                    elif action == "stop":
-                        if profile["status"] != "running":
-                            skipped += 1
-                            continue
-                        launcher.stop_profile(profile["id"])
-                    elif action == "hibernate":
-                        if profile["status"] != "running":
-                            skipped += 1
-                            continue
-                        memory_governor.hibernate_profile(profile["id"], reason="scheduled_hibernate", force=True)
-                    elif action == "warmup":
-                        _warmup_scheduled_profile(profile, warmup_urls)
-                    elif action == "custom_flow":
-                        note = _run_custom_flow_on_profile(profile, cfg, perms, lease)
-                        if note:
-                            notes.append(f"{profile['name']}: {note}")
-                    elif action == "ai_agent":
-                        note = _run_ai_agent_on_profile(schedule, profile, cfg, perms, lease)
-                        if note:
-                            notes.append(f"{profile['name']}: {note}")
-                    else:
-                        with _PLUGIN_ACTIONS_LOCK:
-                            plugin_handler = _PLUGIN_ACTIONS.get(action)
-                        if plugin_handler is not None:
-                            note = plugin_handler(schedule, profile, cfg, perms, lease)
-                            if note:
-                                notes.append(f"{profile['name']}: {note}")
-                        else:
-                            skipped += 1
-                            continue
-                    ok += 1
-            except memory_governor.ProfileBusy:
+            status, detail = _execute_profile_in_schedule(schedule, profile, action, cfg, perms, warmup_urls)
+            if status == "ok":
+                ok += 1
+                if detail:
+                    notes.append(detail)
+            elif status == "skipped":
                 skipped += 1
-                busy += 1
-            except Exception as exc:  # noqa: BLE001
+            elif status == "busy":
+                pending_busy.append(profile)
+            else:
                 failed += 1
-                errors.append(f"{profile['name']}: {exc}"[:160])
+                if detail:
+                    errors.append(detail)
 
+        # Retry transiently busy profiles after the rest of the wave completes without ever
+        # re-running profiles that already succeeded or failed.
+        retried_ok = 0
+        for retry_round in range(BUSY_RETRY_ROUNDS):
+            if not pending_busy:
+                break
+            # Sleep before retrying unless other profiles already ran between pass 1 and round 0.
+            if retry_round > 0 or len(pending_busy) == len(profiles):
+                time.sleep(BUSY_RETRY_DELAY_SECONDS)
+            still_busy: list[dict[str, Any]] = []
+            for profile in pending_busy:
+                status, detail = _execute_profile_in_schedule(schedule, profile, action, cfg, perms, warmup_urls)
+                if status == "ok":
+                    ok += 1
+                    retried_ok += 1
+                    if detail:
+                        notes.append(detail)
+                elif status == "skipped":
+                    skipped += 1
+                elif status == "busy":
+                    still_busy.append(profile)
+                else:
+                    failed += 1
+                    if detail:
+                        errors.append(detail)
+            pending_busy = still_busy
+
+        busy = len(pending_busy)
+        skipped += busy
         result = {
             "ok": ok,
             "failed": failed,
@@ -565,10 +615,18 @@ def _execute_schedule(schedule: dict[str, Any]) -> dict[str, Any]:
             "errors": errors[:5],
             "summary": notes[0] if notes else "",
         }
+        if retried_ok:
+            result["retried_busy_ok"] = retried_ok
 
         if busy:
+            busy_names = [str(p.get("name") or p.get("id") or "") for p in pending_busy[:5]]
+            name_hint = f"（{'、'.join(n for n in busy_names if n)}{' 等' if busy > 5 else ''}）" if any(busy_names) else ""
             result["busy"] = busy
-            result["summary"] = f"{busy} 个窗口被其他任务占用，已跳过"
+            result["busy_profiles"] = [
+                {"id": str(p.get("id") or ""), "name": str(p.get("name") or "")}
+                for p in pending_busy[:20]
+            ]
+            result["summary"] = f"{busy} 个窗口仍被其他任务占用，重试后已跳过{name_hint}"
             if busy == len(profiles):
                 result["reason"] = "profile_busy"
     return result
