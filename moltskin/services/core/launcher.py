@@ -27,6 +27,7 @@ _active_bridges: dict[str, ProxyBridge] = {}
 _window_watch_lock = Lock()
 _window_watch_state: dict[str, dict[str, Any]] = {}
 _headless_sessions: set[str] = set()
+_native_quit_sessions: set[str] = set()
 _REAL_EXPORT_LIVE_COOKIES = cdp.export_live_cookies
 _REAL_CLOSE_BROWSER = cdp.close_browser
 
@@ -147,6 +148,7 @@ def _finish_session(
     with _window_watch_lock:
         _window_watch_state.pop(session_id, None)
         _headless_sessions.discard(session_id)
+        _native_quit_sessions.discard(session_id)
     blocked = ""
     with db.session() as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -762,7 +764,10 @@ def _launch_impl(
     pending: _PendingLaunch,
     temporary_headless: bool = False,
 ) -> dict:
-    from . import ai_web_ops, ecommerce_ops, team_sync
+    from . import ai_web_ops, backup as backup_store, ecommerce_ops, team_sync
+
+    if backup_store.is_restore_in_progress():
+        raise LaunchError("BACKUP_RESTORE_IN_PROGRESS", "备份恢复正在进行，请等待完成后再启动环境", 409)
 
     profile, profile_dir, planned_ext_ids, window_seq, proxy = _launch_inputs(profile_id)
     try:
@@ -1019,6 +1024,9 @@ def _launch_impl(
     # Serialize reservation and PID publication across API, batch, and scheduled launches.
     with db.session() as conn:
         conn.execute("BEGIN IMMEDIATE")
+        if backup_store.is_restore_in_progress():
+            _close_bridge(session_id)
+            raise LaunchError("BACKUP_RESTORE_IN_PROGRESS", "备份恢复正在进行，请等待完成后再启动环境", 409)
         current = conn.execute("SELECT * FROM profiles WHERE id=?", (profile_id,)).fetchone()
         if current is None:
             _close_bridge(session_id)
@@ -1217,9 +1225,16 @@ def _launch_impl(
             )
     memory_governor.touch_activity(profile_id)
 
-    if headless:
+    native_quit_active = (
+        not headless
+        and "--moltskin-quit-on-last-window-close" in command
+    )
+    if headless or native_quit_active:
         with _window_watch_lock:
-            _headless_sessions.add(session_id)
+            if headless:
+                _headless_sessions.add(session_id)
+            if native_quit_active:
+                _native_quit_sessions.add(session_id)
     Thread(target=_monitor, args=(session_id, profile_id, proc, None), daemon=True).start()
     # The monitor now owns final sync and lease release, even if a concurrent
     # stop() won the transition out of "starting" or subsequent UI work fails.
@@ -1632,20 +1647,32 @@ def check_closed_macos_windows(*, force_platform: bool = False) -> list[str]:
         for stale_sid in list(_window_watch_state):
             if stale_sid not in active_ids:
                 _window_watch_state.pop(stale_sid, None)
+        for stale_sid in list(_native_quit_sessions):
+            if stale_sid not in active_ids:
+                _native_quit_sessions.discard(stale_sid)
         headless_snapshot = set(_headless_sessions)
+        native_quit_snapshot = set(_native_quit_sessions)
 
     if not rows:
         return []
 
     to_close: list[str] = []
+    exited_profile_ids: list[str] = []
     for row in rows:
         sid = row["id"]
         if sid in headless_snapshot or bool(row["headless"]):
             continue
         try:
-            if not _session_alive(row):
-                continue
+            alive = _session_alive(row)
         except LaunchError:
+            continue
+        if not alive:
+            if sid in native_quit_snapshot:
+                exited_profile_ids.append(str(row["profile_id"]))
+            continue
+        # Kernels launched with `--moltskin-quit-on-last-window-close` (Patch 0002) exit
+        # natively on last window close; skip serial CDP polling on every 1.2s tick (Issue #80).
+        if sid in native_quit_snapshot:
             continue
         page_count = cdp.count_open_pages(Path(row["user_data_dir"]), timeout=1.2)
         if page_count is None:
@@ -1661,6 +1688,12 @@ def check_closed_macos_windows(*, force_platform: bool = False) -> list[str]:
                 if entry["zero_streak"] >= threshold:
                     _window_watch_state.pop(sid, None)
                     to_close.append(sid)
+
+    if exited_profile_ids:
+        try:
+            reap_stale(profile_ids=exited_profile_ids)
+        except Exception:  # noqa: BLE001 - best-effort quick reap
+            pass
 
     closed_ids: list[str] = []
     for sid in to_close:

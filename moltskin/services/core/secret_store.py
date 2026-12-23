@@ -25,6 +25,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+from threading import RLock
 
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -41,6 +42,15 @@ _PORTABLE_COOKIE_FILENAMES = (
     "moltskin-portable-cookies.enc",
     "moltskin-pending-session-cookies.enc",
 )
+_KEY_CACHE_LOCK = RLock()
+_KEY_CACHE: dict[tuple[str, str], bytes] = {}
+_OS_KEYRING_TIMEOUT = 5
+
+
+def clear_master_key_cache() -> None:
+    """Drop cached in-process OS keyring keys (called on key rotation/reset, health checks, or tests)."""
+    with _KEY_CACHE_LOCK:
+        _KEY_CACHE.clear()
 
 
 class MasterKeyUnavailableError(RuntimeError):
@@ -121,15 +131,27 @@ def _is_temp_dir(path: Path) -> bool:
 def _macos_keychain_read(account: str) -> bytes | None:
     if sys.platform != "darwin":
         return None
-    proc = subprocess.run(
-        ["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account, "-w"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    cache_key = ("macos-keychain", account)
+    with _KEY_CACHE_LOCK:
+        cached = _KEY_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+    try:
+        proc = subprocess.run(
+            ["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account, "-w"],
+            capture_output=True,
+            text=True,
+            timeout=_OS_KEYRING_TIMEOUT,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return None
     if proc.returncode != 0:
         return None
     raw = proc.stdout.strip().encode("ascii")
+    if raw:
+        with _KEY_CACHE_LOCK:
+            _KEY_CACHE[cache_key] = raw
     return raw or None
 
 
@@ -146,14 +168,22 @@ def _macos_keychain_write(account: str, key: bytes) -> bool:
         f'add-generic-password -U -s "{KEYCHAIN_SERVICE}" '
         f'-a "{account}" -w "{secret_str}"\n'
     )
-    proc = subprocess.run(
-        ["security", "-i"],
-        input=cmd_line,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return proc.returncode == 0
+    try:
+        proc = subprocess.run(
+            ["security", "-i"],
+            input=cmd_line,
+            capture_output=True,
+            text=True,
+            timeout=_OS_KEYRING_TIMEOUT,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+    if proc.returncode == 0:
+        with _KEY_CACHE_LOCK:
+            _KEY_CACHE[("macos-keychain", account)] = key
+        return True
+    return False
 
 
 class _DataBlob(ctypes.Structure):
@@ -185,6 +215,11 @@ def _win_dpapi_protect(plaintext: bytes) -> bytes | None:
 def _win_dpapi_unprotect(ciphertext: bytes) -> bytes | None:
     if sys.platform != "win32":
         return None
+    cache_key = ("windows-dpapi", hashlib.sha256(ciphertext).hexdigest())
+    with _KEY_CACHE_LOCK:
+        cached = _KEY_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
     try:
         crypt32 = ctypes.windll.crypt32
         kernel32 = ctypes.windll.kernel32
@@ -196,7 +231,11 @@ def _win_dpapi_unprotect(ciphertext: bytes) -> bytes | None:
         ):
             return None
         try:
-            return ctypes.string_at(out_blob.pbData, out_blob.cbData)
+            plain = ctypes.string_at(out_blob.pbData, out_blob.cbData)
+            if plain:
+                with _KEY_CACHE_LOCK:
+                    _KEY_CACHE[cache_key] = plain
+            return plain
         finally:
             kernel32.LocalFree(out_blob.pbData)
     except (AttributeError, OSError):
@@ -206,31 +245,49 @@ def _win_dpapi_unprotect(ciphertext: bytes) -> bytes | None:
 def _linux_libsecret_read(account: str) -> bytes | None:
     if not sys.platform.startswith("linux") or not shutil.which("secret-tool"):
         return None
-    proc = subprocess.run(
-        ["secret-tool", "lookup", "service", KEYCHAIN_SERVICE, "account", account],
-        capture_output=True,
-        text=True,
-        timeout=5,
-        check=False,
-    )
+    cache_key = ("linux-libsecret", account)
+    with _KEY_CACHE_LOCK:
+        cached = _KEY_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+    try:
+        proc = subprocess.run(
+            ["secret-tool", "lookup", "service", KEYCHAIN_SERVICE, "account", account],
+            capture_output=True,
+            text=True,
+            timeout=_OS_KEYRING_TIMEOUT,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return None
     if proc.returncode != 0:
         return None
     raw = proc.stdout.strip().encode("ascii")
+    if raw:
+        with _KEY_CACHE_LOCK:
+            _KEY_CACHE[cache_key] = raw
     return raw or None
 
 
 def _linux_libsecret_write(account: str, key: bytes) -> bool:
     if not sys.platform.startswith("linux") or not shutil.which("secret-tool"):
         return False
-    proc = subprocess.run(
-        ["secret-tool", "store", "--label", "Moltskin Master Key", "service", KEYCHAIN_SERVICE, "account", account],
-        input=key.decode("ascii"),
-        capture_output=True,
-        text=True,
-        timeout=5,
-        check=False,
-    )
-    return proc.returncode == 0
+    try:
+        proc = subprocess.run(
+            ["secret-tool", "store", "--label", "Moltskin Master Key", "service", KEYCHAIN_SERVICE, "account", account],
+            input=key.decode("ascii"),
+            capture_output=True,
+            text=True,
+            timeout=_OS_KEYRING_TIMEOUT,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+    if proc.returncode == 0:
+        with _KEY_CACHE_LOCK:
+            _KEY_CACHE[("linux-libsecret", account)] = key
+        return True
+    return False
 
 
 def key_storage_mode() -> str:
@@ -246,6 +303,7 @@ def key_storage_mode() -> str:
 
 def _persist_master_key(key: bytes, *, prefer_existing_backend: bool = False) -> str:
     """Persist ``key`` to the active OS keyring or 0600 file backend and return backend name."""
+    clear_master_key_cache()
     pref = _backend_preference()
     plain_path = key_path()
     ref_path = keychain_ref_path()
@@ -632,6 +690,7 @@ def _master_key() -> bytes:
 
 def master_key_health() -> dict[str, object]:
     """Inspect master key availability non-destructively without generating or mutating keys."""
+    clear_master_key_cache()
     pref = _backend_preference()
     plain_path = key_path()
     ref_path = keychain_ref_path()
@@ -688,6 +747,7 @@ def reset_master_key(*, confirm_data_loss: bool = False) -> dict[str, object]:
     if not confirm_data_loss:
         raise ValueError("重置主密钥会导致现有无法解密的密文永久失效，必须显式传入 confirm_data_loss=True 确认")
     config.ensure_dirs()
+    clear_master_key_cache()
     _clear_pending_key()
     for path in (key_path(), keychain_ref_path(), dpapi_key_path(), libsecret_ref_path()):
         try:
@@ -746,6 +806,7 @@ def rotate_master_key() -> dict[str, object]:
 
     # Phase 4: remove pending staging slot
     _clear_pending_key()
+    clear_master_key_cache()
     return {"rotated": True, "backend": backend}
 
 

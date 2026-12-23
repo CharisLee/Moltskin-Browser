@@ -377,7 +377,7 @@ def required_scope_for_request(method: str, path: str) -> str:
     ext_prefixes = extensions_loader.allowed_extension_api_prefixes()
     if (
         ext_prefixes
-        and path.startswith(ext_prefixes)
+        and any(path == p or path.startswith(p + "/") for p in ext_prefixes)
         and not path.endswith("/settings")
         and "/providers" not in path
     ):

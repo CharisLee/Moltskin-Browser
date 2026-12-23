@@ -3302,7 +3302,8 @@ let dashboardRevision = 0;
 let dashboardLoading = false;
 let dashboardPoll = null;
 let dashboardLastFull = 0;
-const dashboardReconcileMs = 90000;
+const dashboardReconcileMs = 180000;
+const DASHBOARD_INCREMENTAL_PATCH_LIMIT = 8;
 
 const DASHBOARD_PROFILE_PAGE_CAP = 500;
 
@@ -3364,11 +3365,49 @@ function pollDashboard() {
         if (Array.isArray(result.automation_active_ids) && typeof syncAutomationActivePids === "function") {
           syncAutomationActivePids(result.automation_active_ids);
         }
+        const items = (result.items || []).filter(p => !(p && p.id === "pf_default_personal"));
         const known = new Map(state.profiles.map(p => [p.id, p]));
-        if (result.total === known.size && result.items.length === known.size && result.items.every(p => {
-          const old = known.get(p.id);
-          return old && old.status === p.status && old.updated_at === p.updated_at;
-        })) return;
+        if (items.length === known.size && items.every(p => known.has(p.id))) {
+          const changed = [];
+          let statusFlipped = false;
+          for (const p of items) {
+            const old = known.get(p.id);
+            if (!old || old.status !== p.status || old.updated_at !== p.updated_at) {
+              if (!old || old.status !== p.status) statusFlipped = true;
+              changed.push(p);
+            }
+          }
+          if (changed.length === 0) return;
+          // Patch small incremental profile/status changes in-place instead of re-fetching
+          // all 7 dashboard endpoints + every profile page on large 500+ workspaces (Issue #80).
+          if (changed.length <= DASHBOARD_INCREMENTAL_PATCH_LIMIT) {
+            const detailReqs = changed.map(c => api("/profiles/" + encodeURIComponent(c.id)));
+            const statsReq = statusFlipped ? api("/stats").catch(() => null) : Promise.resolve(null);
+            const [statsData, ...detailResults] = await Promise.all([
+              statsReq,
+              ...detailReqs.map(req => req.catch(() => null)),
+            ]);
+            if (revision !== dashboardRevision) return;
+            const detailMap = new Map();
+            let allFetched = true;
+            for (let i = 0; i < changed.length; i++) {
+              const row = detailResults[i];
+              if (row && row.id === changed[i].id) detailMap.set(row.id, row);
+              else allFetched = false;
+            }
+            if (allFetched) {
+              state.profiles = state.profiles.map(p => detailMap.get(p.id) || p);
+              if (statsData) state.stats = statsData;
+              const edited = state.editingId && detailMap.get(state.editingId);
+              if (edited) updateEditLock(edited.id, edited.status);
+              state.sig = JSON.stringify([state.profiles, state.stats, state.proxies, state.groups, state.tags, state.extensions, state.schedules]);
+              renderList();
+              renderAgentWelcomeState(false);
+              if (agentState.open && !agentState.monitorHiddenByUser) syncRunningWindowsToMonitor();
+              return;
+            }
+          }
+        }
       } catch (_) {
         if (revision !== dashboardRevision) return;
         // Confirm a transient status failure with the normal full read.

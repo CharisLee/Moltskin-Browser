@@ -477,10 +477,18 @@ def save_pending_session_cookies(
     *,
     key: bytes | None = None,
 ) -> int:
-    """Encrypt all cookies (persistent and session) awaiting CDP injection on launch."""
+    """Encrypt all non-expired deduplicated cookies awaiting CDP injection on launch."""
     base = Path(user_data_dir)
     base.mkdir(mode=0o700, parents=True, exist_ok=True)
-    pending_items = [_normalize_persisted(raw) for raw in cookies]
+    now_ts = time.time()
+    deduped: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for raw in cookies:
+        item = _normalize_persisted(raw)
+        exp = float(item.get("expires") or -1)
+        if 0 < exp <= now_ts:
+            continue
+        deduped[(str(item["domain"]).lower(), str(item.get("path") or "/"), str(item["name"]))] = item
+    pending_items = list(deduped.values())
     target = base / PENDING_SESSION_FILENAME
     if not pending_items:
         target.unlink(missing_ok=True)
@@ -507,17 +515,39 @@ def confirm_pending_result(
     """Only remove items confirmed by a complete result for the exact queue we sent."""
     applied = result.get("applied") if isinstance(result, dict) else None
     failed = result.get("failed") if isinstance(result, dict) else None
-    if (type(applied) is not int or applied < 0 or not isinstance(failed, list)
-            or applied + len(failed) != len(pending)):
+    if type(applied) is not int or applied < 0 or not isinstance(failed, list):
         raise CookieQueueError("Cookie 注入结果不完整，已保留待恢复文件")
-    original = {(c["domain"], c["path"], c["name"]): c for c in pending}
+    # Compute the effective deduplicated live count so legacy pending queues containing
+    # duplicate (domain, path, name) rows or cookies that expired before/during launch
+    # never deadlock forever (Issue #72), while still rejecting incomplete CDP results.
+    now_ts = time.time()
+    deduped_latest: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for c in pending:
+        deduped_latest[(str(c["domain"]).lower(), c["path"], c["name"])] = c
+    live_count = 0
+    just_expired_count = 0
+    for c in deduped_latest.values():
+        exp = float(c.get("expires") or -1)
+        if 0 < exp <= now_ts:
+            if exp >= now_ts - 60.0:
+                just_expired_count += 1
+        else:
+            live_count += 1
+    accounted = applied + len(failed)
+    if not (live_count <= accounted <= live_count + just_expired_count):
+        raise CookieQueueError("Cookie 注入结果不完整，已保留待恢复文件")
+    original_by_key: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    for c in pending:
+        original_by_key.setdefault((str(c["domain"]).lower(), c["path"], c["name"]), []).append(c)
     for entry in failed:
         try:
             cookie = _normalize_persisted(entry.get("cookie") if isinstance(entry, dict) else None)
         except (ValueError, TypeError, OverflowError) as exc:
             raise CookieQueueError("无法确认失败项，已保留待恢复文件") from exc
-        if original.pop((cookie["domain"], cookie["path"], cookie["name"]), None) != cookie:
+        bucket = original_by_key.get((str(cookie["domain"]).lower(), cookie["path"], cookie["name"]))
+        if not bucket or cookie not in bucket:
             raise CookieQueueError("注入结果与待恢复项不一致，已保留原文件")
+        bucket.remove(cookie)
     with pending_lock(base):
         if read_pending_session_cookies(base, strict=True) != pending:
             raise CookieQueueError("待恢复列表已发生变化，请刷新后重试")

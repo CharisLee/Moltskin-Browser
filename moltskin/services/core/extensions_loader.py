@@ -37,6 +37,7 @@ logger = logging.getLogger("moltskin.extensions")
 
 _EXT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
 _EXT_ASSET_STEM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$")
+_EXT_API_PREFIX_RE = re.compile(r"^/api/v1/[a-z0-9][a-z0-9_-]{1,47}(?:/[a-z0-9][a-z0-9_-]{0,47})*$")
 _RESERVED_API_PREFIXES = (
     "/api/v1/auth",
     "/api/v1/security",
@@ -46,6 +47,27 @@ _RESERVED_API_PREFIXES = (
     "/api/v1/sync",
     "/api/v1/plugins",
     "/api/v1/export",
+    "/api/v1/settings",
+    "/api/v1/profiles",
+    "/api/v1/proxies",
+    "/api/v1/groups",
+    "/api/v1/tags",
+    "/api/v1/cookies",
+    "/api/v1/extensions",
+    "/api/v1/schedules",
+    "/api/v1/kernels",
+    "/api/v1/table-import",
+    "/api/v1/compat",
+    "/api/v1/agent",
+    "/api/v1/jobs",
+    "/api/v1/default-browser",
+    "/api/v1/memory-pool",
+    "/api/v1/email-otp",
+    "/api/v1/sms-inbox",
+    "/api/v1/stats",
+    "/api/v1/engine",
+    "/api/v1/trash",
+    "/api/v1/team-sync",
 )
 
 _PLUGIN_STATES_SETTING = "moltskin_plugin_states"
@@ -407,15 +429,28 @@ def mount_all_extensions(app: FastAPI, *, force_reload: bool = False) -> None:
         mount_extension_routers(app, rec.ext)
 
 
+def _normalize_safe_extension_api_prefix(raw: Any) -> str | None:
+    """Validate and normalize a plugin-declared API prefix so it can never shadow core/admin routes."""
+    pref = str(raw or "").strip().rstrip("/")
+    if not pref or not _EXT_API_PREFIX_RE.fullmatch(pref):
+        return None
+    for reserved in _RESERVED_API_PREFIXES:
+        if (
+            pref == reserved
+            or pref.startswith(reserved + "/")
+            or reserved.startswith(pref + "/")
+        ):
+            return None
+    return pref
+
+
 def allowed_extension_api_prefixes() -> tuple[str, ...]:
     """Return safe API prefixes declared by enabled plugins for ``browser-control`` ACL."""
     out: list[str] = []
     for ext in loaded_extensions():
         for raw in ext.api_prefixes:
-            pref = str(raw or "").strip()
-            if not pref.startswith("/api/v1/"):
-                continue
-            if any(pref == r or pref.startswith(r + "/") for r in _RESERVED_API_PREFIXES):
+            pref = _normalize_safe_extension_api_prefix(raw)
+            if not pref:
                 continue
             if pref not in out:
                 out.append(pref)

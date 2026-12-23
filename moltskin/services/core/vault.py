@@ -331,7 +331,7 @@ def sync_profile_platform_credentials(
     if not profile_id or not entries:
         return
     now = db.now()
-    prepared: list[tuple[str, str, str | None, str | None, bool, bool, str]] = []
+    prepared: list[tuple[str, str, str, str | None, str | None, bool, bool, str]] = []
     for raw in entries:
         if not isinstance(raw, dict):
             continue
@@ -339,6 +339,7 @@ def sync_profile_platform_credentials(
         if not plat_list:
             continue
         plat = plat_list[0]
+        entry_id = str(raw.get("id") or "").strip()[:64]
         uname = str(raw.get("username") or "").strip()[:200]
         raw_pw = raw.get("password")
         pw_enc: str | None = None
@@ -355,7 +356,7 @@ def sync_profile_platform_credentials(
         custom_url = str(raw.get("site_url") or "").strip()[:512]
         if custom_url and "://" not in custom_url:
             custom_url = f"https://{custom_url}"
-        prepared.append((plat, uname, pw_enc, totp_enc, clear_pw, clear_totp, custom_url))
+        prepared.append((entry_id, plat, uname, pw_enc, totp_enc, clear_pw, clear_totp, custom_url))
 
     if not prepared:
         return
@@ -366,23 +367,45 @@ def sync_profile_platform_credentials(
             "SELECT * FROM vault_items WHERE profile_id = ? ORDER BY updated_at DESC",
             (profile_id,),
         ).fetchall()
-        by_scope: dict[tuple[str, str], Any] = {}
+        by_id: dict[str, dict[str, Any]] = {}
+        by_account: dict[tuple[str, str, str], dict[str, Any]] = {}
         for r in rows:
-            pk = str(r["platform"] or "").strip().lower()
+            rd = dict(r)
+            rid = str(rd.get("id") or "")
+            if rid:
+                by_id[rid] = rd
+            pk = str(rd.get("platform") or "").strip().lower()
             if pk:
-                by_scope.setdefault((pk, _normalize_dedupe_site(r["site_url"])), r)
+                acct_key = (
+                    pk,
+                    _normalize_dedupe_site(rd.get("site_url")),
+                    str(rd.get("username") or "").strip().lower(),
+                )
+                by_account.setdefault(acct_key, rd)
 
-        for plat, uname, pw_enc, totp_enc, clear_pw, clear_totp, custom_url in prepared:
+        for entry_id, plat, uname, pw_enc, totp_enc, clear_pw, clear_totp, custom_url in prepared:
             meta = social_accounts.SOCIAL_PLATFORMS.get(plat) or {}
             label = meta.get("label") or plat
             site_url = custom_url
             title = f"{profile_name} · {label}"[:120]
-            # A platform-only update must never change a narrower, site-bound record.
-            existing = by_scope.get((plat, _normalize_dedupe_site(custom_url)))
+            norm_site = _normalize_dedupe_site(custom_url)
+            norm_uname = uname.lower()
+            # Match by explicit id first, then by (platform, site_url, username) so multiple
+            # accounts on the same platform inside one profile never overwrite each other (Issue #77).
+            # A platform-only update still never mutates a narrower site-bound record.
+            existing = by_id.get(entry_id) if entry_id else None
+            if existing is None:
+                existing = by_account.get((plat, norm_site, norm_uname))
+            if existing is None and norm_uname:
+                # Upgrade an existing blank-username placeholder for the exact same (platform, site)
+                placeholder = by_account.get((plat, norm_site, ""))
+                if placeholder is not None:
+                    existing = placeholder
+                    by_account.pop((plat, norm_site, ""), None)
             if existing is not None:
-                next_pw = "" if clear_pw else (pw_enc if pw_enc is not None else (existing["password_enc"] or ""))
-                next_totp = "" if clear_totp else (totp_enc if totp_enc is not None else (existing["totp_secret_enc"] or ""))
-                next_url = custom_url or existing["site_url"] or ""
+                next_pw = "" if clear_pw else (pw_enc if pw_enc is not None else (existing.get("password_enc") or ""))
+                next_totp = "" if clear_totp else (totp_enc if totp_enc is not None else (existing.get("totp_secret_enc") or ""))
+                next_url = custom_url or existing.get("site_url") or ""
                 conn.execute(
                     """
                     UPDATE vault_items
@@ -392,6 +415,17 @@ def sync_profile_platform_credentials(
                     """,
                     (title, plat, next_url, uname, next_pw, next_totp, now, existing["id"]),
                 )
+                updated_row = {
+                    **existing,
+                    "title": title,
+                    "platform": plat,
+                    "site_url": next_url,
+                    "username": uname,
+                    "password_enc": next_pw,
+                    "totp_secret_enc": next_totp,
+                }
+                by_id[str(existing["id"])] = updated_row
+                by_account[(plat, _normalize_dedupe_site(next_url), norm_uname)] = updated_row
             else:
                 if not (uname or pw_enc or totp_enc or custom_url):
                     continue
@@ -415,6 +449,18 @@ def sync_profile_platform_credentials(
                         now,
                     ),
                 )
+                inserted_row = {
+                    "id": item_id,
+                    "title": title,
+                    "platform": plat,
+                    "site_url": site_url,
+                    "username": uname,
+                    "password_enc": pw_enc or "",
+                    "totp_secret_enc": totp_enc or "",
+                    "profile_id": profile_id,
+                }
+                by_id[item_id] = inserted_row
+                by_account[(plat, norm_site, norm_uname)] = inserted_row
 
 
 def profile_platform_accounts_summary(row: Any) -> dict[str, dict[str, Any]]:

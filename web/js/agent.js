@@ -478,15 +478,27 @@ document.querySelectorAll("[data-agent-prompt]").forEach((chip) => {
   ]).then(() => {
     renderAgentWelcomeState(false);
   });
-  setInterval(() => {
-    if (document.hidden) return;
-    const edited = state.editingId;
-    if (edited && $("profileMask").classList.contains("show") && $("fEngine").value === "chromium") {
-      api(`/profiles/${edited}/status`).then((p) => updateEditLock(edited, p.status)).catch(() => {});
-    } else if (canAutoRefresh()) {
-      pollDashboard().catch(() => {});
-    }
-  }, 4000);
+  // Adaptive polling: 4s when any browser window is active (or edit modal open), 10s when idle (Issue #80).
+  const scheduleDashboardPoll = () => {
+    const hasRunning = Array.isArray(state.profiles) && state.profiles.some((p) => p && p.status === "running");
+    const modalOpen = Boolean(state.editingId && $("profileMask").classList.contains("show"));
+    const delayMs = hasRunning || modalOpen ? 4000 : 10000;
+    setTimeout(async () => {
+      try {
+        if (!document.hidden) {
+          const edited = state.editingId;
+          if (edited && $("profileMask").classList.contains("show") && $("fEngine").value === "chromium") {
+            await api(`/profiles/${edited}/status`).then((p) => updateEditLock(edited, p.status)).catch(() => {});
+          } else if (canAutoRefresh()) {
+            await pollDashboard().catch(() => {});
+          }
+        }
+      } finally {
+        scheduleDashboardPoll();
+      }
+    }, delayMs);
+  };
+  scheduleDashboardPoll();
   if (location.hostname !== "panel.test") {
     setInterval(() => {
       if (!document.hidden && canAutoRefresh() && state.directIpProbeEnabled !== false) {

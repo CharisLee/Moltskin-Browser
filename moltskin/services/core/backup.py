@@ -14,6 +14,7 @@ import base64
 import hashlib
 import io
 import json
+import logging
 import os
 from pathlib import Path
 import shutil
@@ -38,6 +39,13 @@ DB_NAME = "moltskin.db"
 WRAPPED_KEY_ARC = "secrets/master.key.enc"
 _PBKDF2_ITERS = 310_000
 _RESTORE_LOCK = threading.Lock()
+_RESTORE_ACTIVE = False
+logger = logging.getLogger("moltskin.backup")
+
+
+def is_restore_in_progress() -> bool:
+    """Return True while a backup restore is holding ``_RESTORE_LOCK``."""
+    return _RESTORE_ACTIVE
 
 
 class BackupRestoreError(RuntimeError):
@@ -210,9 +218,11 @@ def _write_archive(workdir: Path, include_profiles: bool, *, passphrase: str | N
         sync_state = {}
         if include_profiles and conn.execute("PRAGMA table_info(profile_sync_state)").fetchone():
             sync_state = {r["profile_id"]: dict(r) for r in conn.execute("SELECT * FROM profile_sync_state")}
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(profiles)")}
+        sel_cols = "id, name, engine, last_opened_at" if "last_opened_at" in cols else "id, name, engine, NULL AS last_opened_at"
         profiles = [
             dict(row)
-            for row in conn.execute("SELECT id, name, engine FROM profiles ORDER BY created_at")
+            for row in conn.execute(f"SELECT {sel_cols} FROM profiles ORDER BY created_at")
         ]
         trashed = [
             dict(row)
@@ -222,6 +232,7 @@ def _write_archive(workdir: Path, include_profiles: bool, *, passphrase: str | N
         ]
     all_profiles = profiles + trashed
     cookie_profiles = set()
+    missing_profile_dirs: list[str] = []
 
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.write(db_copy, DB_NAME)
@@ -240,6 +251,14 @@ def _write_archive(workdir: Path, include_profiles: bool, *, passphrase: str | N
                 if profile.get("purge_started"):
                     continue
                 base = config.profile_directory(profile["id"])
+                if not base.is_dir() and profile.get("last_opened_at"):
+                    missing_profile_dirs.append(str(profile["id"]))
+                    logger.warning(
+                        "Backup warning: profile %s (%s) was previously launched but directory %s is missing",
+                        profile["id"],
+                        profile.get("name", ""),
+                        base,
+                    )
                 try:
                     cookie_store.check_snapshot_source(base, sync_state.get(profile["id"], {}))
                     if base.is_dir():
@@ -319,6 +338,7 @@ def _write_archive(workdir: Path, include_profiles: bool, *, passphrase: str | N
                         for p in all_profiles
                         if include_profiles and p.get("purge_started")
                     ],
+                    "missing_profile_dirs": missing_profile_dirs,
                     "extensions": sum(1 for _ in (config.DATA_DIR / "extensions").rglob("*"))
                     if (config.DATA_DIR / "extensions").exists()
                     else 0,
@@ -581,17 +601,35 @@ def _prepare_incoming(incoming: Path, backup_key: bytes | None = None) -> set[st
     return restorable
 
 
+def _assert_no_active_sessions_for_restore() -> None:
+    if not config.DB_PATH.exists():
+        return
+    with db.session() as conn:
+        if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sessions'"
+        ).fetchone():
+            active = conn.execute(
+                "SELECT COUNT(*) AS n FROM sessions WHERE state IN ('starting', 'running', 'stopping')"
+            ).fetchone()["n"]
+            if active:
+                raise ValueError(f"还有 {active} 个环境正在运行或启动中，请先关闭后再恢复备份")
+
+
 def restore(archive: bytes, *, passphrase: str | None = None) -> dict[str, Any]:
     """从备份包恢复。会先校验、再把当前数据库备份成 .bak。"""
+    global _RESTORE_ACTIVE
     if not _RESTORE_LOCK.acquire(blocking=False):
         raise ValueError("当前已有备份恢复任务正在进行，请等待完成后重试")
+    _RESTORE_ACTIVE = True
     try:
         return _restore_locked(archive, passphrase=passphrase)
     finally:
+        _RESTORE_ACTIVE = False
         _RESTORE_LOCK.release()
 
 
 def _restore_locked(archive: bytes, *, passphrase: str | None = None) -> dict[str, Any]:
+    _assert_no_active_sessions_for_restore()
     try:
         zf = zipfile.ZipFile(io.BytesIO(archive))
     except zipfile.BadZipFile:
@@ -636,12 +674,20 @@ def _restore_locked(archive: bytes, *, passphrase: str | None = None) -> dict[st
         ):
             raise ValueError("备份中的窗口 Cookie 数据库缺失或与清单不符")
         cookie_profiles = set(cookie_profiles)
+        is_full_profile_backup = bool(isinstance(manifest, dict) and manifest.get("include_profiles") is True)
+        raw_excluded = manifest.get("profile_data_excluded") if isinstance(manifest, dict) else []
+        excluded_profile_ids = (
+            {str(pid) for pid in raw_excluded if isinstance(pid, str)}
+            if isinstance(raw_excluded, list)
+            else set()
+        )
         if profiles_in.is_dir():
             for profile_dir in profiles_in.iterdir():
                 if profile_dir.is_dir() and profile_dir.name in restorable:
                     cookie_store.hydrate_portable_chromium_cookies(profile_dir, backup_key=backup_key)
-                    if profile_dir.name in cookie_profiles:
-                        cookie_store.read_cookies(profile_dir, strict=True)
+                    if profile_dir.name in cookie_profiles or is_full_profile_backup:
+                        if profile_dir.name in cookie_profiles:
+                            cookie_store.read_cookies(profile_dir, strict=True)
                         dest = config.profile_directory(profile_dir.name)
                         for rel in cookie_store.CHROMIUM_COOKIE_FILES:
                             target = dest / rel
@@ -672,19 +718,33 @@ def _restore_locked(archive: bytes, *, passphrase: str | None = None) -> dict[st
 
             step = "stage_extensions"
             ext_in = workdir / "extensions"
+            target_ext = config.DATA_DIR / "extensions"
+            incoming_ext_rels: set[str] = set()
             if ext_in.exists():
-                target_ext = config.DATA_DIR / "extensions"
                 for path in ext_in.rglob("*"):
                     if path.is_file():
                         rel = path.relative_to(ext_in)
+                        incoming_ext_rels.add(rel.as_posix())
                         staged_ext = stage_root / "extensions" / rel
                         staged_ext.parent.mkdir(parents=True, exist_ok=True)
                         shutil.copy2(path, staged_ext)
                         ops.append(("commit_extensions", staged_ext, target_ext / rel))
+            # Replace extensions cleanly when restoring a backup that declares extensions state
+            # (or ships an extensions/ tree), removing stale files that were not in the archive (Issue #73).
+            if target_ext.is_dir() and (
+                ext_in.exists() or (isinstance(manifest, dict) and isinstance(manifest.get("extensions"), int))
+            ):
+                for existing_ext in target_ext.rglob("*"):
+                    if existing_ext.is_symlink() or not existing_ext.is_file():
+                        continue
+                    rel_posix = existing_ext.relative_to(target_ext).as_posix()
+                    if rel_posix not in incoming_ext_rels:
+                        removals.append(("commit_extensions", existing_ext))
 
             step = "stage_profiles"
             restored_profiles = 0
             restored_profile_ids: set[str] = set()
+            staged_rels_by_profile: dict[str, set[str]] = {}
             if profiles_in.exists():
                 for profile_dir in profiles_in.iterdir():
                     if not profile_dir.is_dir() or profile_dir.name not in restorable:
@@ -697,10 +757,11 @@ def _restore_locked(archive: bytes, *, passphrase: str | None = None) -> dict[st
                         "Default/LocalStorage",
                         "Default/SessionStorage",
                     ):
-                        if (profile_dir / sqlite_rel).is_file():
+                        if is_full_profile_backup or (profile_dir / sqlite_rel).is_file():
                             for suffix in ("-wal", "-shm", "-journal"):
                                 removals.append((f"commit_profile:{profile_dir.name}", Path(str(dest / sqlite_rel) + suffix)))
                     copied_any = False
+                    incoming_rels: set[str] = set()
                     for item in profile_dir.rglob("*"):
                         if not item.is_file():
                             continue
@@ -708,20 +769,48 @@ def _restore_locked(archive: bytes, *, passphrase: str | None = None) -> dict[st
                         rel_posix = rel.as_posix()
                         if not _is_allowed_chromium_restore_rel(rel_posix):
                             continue
+                        incoming_rels.add(rel_posix)
                         staged_item = stage_root / "profiles" / profile_dir.name / rel
                         staged_item.parent.mkdir(parents=True, exist_ok=True)
                         shutil.copy2(item, staged_item)
                         ops.append((f"commit_profile:{profile_dir.name}", staged_item, dest / rel))
                         copied_any = True
+                    staged_rels_by_profile[profile_dir.name] = incoming_rels
                     # Only a verified full backup may remove absent companions.
                     # Keep config-only and older, partial archives non-destructive.
-                    if profile_dir.name in cookie_profiles:
+                    if profile_dir.name in cookie_profiles or is_full_profile_backup:
                         for rel in cookie_store.CHROMIUM_COOKIE_FILES:
-                            if not (profile_dir / rel).is_file():
+                            if rel not in incoming_rels:
                                 removals.append((f"commit_profile:{profile_dir.name}", dest / rel))
                     if copied_any:
                         restored_profiles += 1
                         restored_profile_ids.add(profile_dir.name)
+
+            # For full profile backups (`include_profiles=True`), replace each non-excluded
+            # profile's Chromium state cleanly rather than merging over stale storage/cookies (Issue #73).
+            if is_full_profile_backup:
+                for pid in sorted(restorable - excluded_profile_ids):
+                    dest = config.profile_directory(pid)
+                    if not dest.is_dir() or dest.is_symlink():
+                        continue
+                    incoming_rels = staged_rels_by_profile.get(pid, set())
+                    for existing_file, rel_arc in _iter_chromium_state_files(dest):
+                        if rel_arc not in incoming_rels:
+                            removals.append((f"commit_profile:{pid}", existing_file))
+                    for rel in cookie_store.CHROMIUM_COOKIE_FILES:
+                        if rel not in incoming_rels:
+                            removals.append((f"commit_profile:{pid}", dest / rel))
+                    for sqlite_rel in (
+                        "Default/Network/Cookies",
+                        "Default/Cookies",
+                        "Default/LocalStorage",
+                        "Default/SessionStorage",
+                    ):
+                        for suffix in ("-wal", "-shm", "-journal"):
+                            removals.append((f"commit_profile:{pid}", Path(str(dest / sqlite_rel) + suffix)))
+
+            # Re-verify zero sessions started while staging before mutating live DB/files (Issue #76).
+            _assert_no_active_sessions_for_restore()
 
             # Take an atomic safety copy of the live DB only after all staging succeeded.
             step = "backup_current_db"
