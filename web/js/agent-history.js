@@ -620,7 +620,7 @@ function bindProviderFormEvents(scope) {
     modSel.onchange = () => {
       const provObj = findAgentProvider(provSel?.value);
       const hasFetched = Number(provObj?.fetched_count || 0) > 0;
-      const showCustom = (provSel?.value === "custom" && !hasFetched) || modSel.value === "__custom__";
+      const showCustom = (isCustomAgentProvider(provObj) && !hasFetched) || modSel.value === "__custom__";
       if (customWrap) customWrap.hidden = !showCustom;
       if (showCustom && customInput) customInput.focus();
     };
@@ -631,9 +631,11 @@ bindProviderFormEvents("settings");
 function collectAgentFormPayload(scope) {
   const isSettings = scope === "settings";
   const prov = $(isSettings ? "sAgentProvider" : "agentQuickProvider")?.value || agentState.provider;
+  const provObj = findAgentProvider(prov);
+  const isCustomProv = isCustomAgentProvider(provObj);
   const modVal = $(isSettings ? "sDeepseekModel" : "agentQuickModel")?.value || "";
   const customMod = ($(isSettings ? "sAgentCustomModel" : "agentQuickCustomModel")?.value || "").trim();
-  const useCustom = modVal === "__custom__" || (prov === "custom" && Boolean(customMod));
+  const useCustom = modVal === "__custom__" || (isCustomProv && Boolean(customMod));
   const finalModel = useCustom ? customMod : modVal;
   if (!finalModel) {
     throw new Error("请填写自定义模型名称（Model ID）");
@@ -642,22 +644,27 @@ function collectAgentFormPayload(scope) {
   const keyInput = $(isSettings ? "sDeepseekKey" : "agentQuickKey");
   const rawKey = (keyInput?.value || "").trim();
   const modeVal = isSettings ? ($("sAgentDefaultMode")?.value || agentState.mode) : agentState.mode;
-  return { prov, finalModel, baseUrl, rawKey, keyInput, modeVal };
+  const customName = isSettings && isCustomProv ? ($("sAgentCustomName")?.value || "").trim() : undefined;
+  const customProtocol = isSettings && isCustomProv ? ($("sAgentCustomProtocol")?.value || "openai") : undefined;
+  return { prov, finalModel, baseUrl, rawKey, keyInput, modeVal, customName, customProtocol };
 }
 
 async function saveAgentProviderFrom(scope) {
   const hintEl = $(scope === "settings" ? "sAgentTestResult" : "agentQuickHintText");
   try {
-    const { prov, finalModel, baseUrl, rawKey, keyInput, modeVal } = collectAgentFormPayload(scope);
+    const { prov, finalModel, baseUrl, rawKey, keyInput, modeVal, customName, customProtocol } = collectAgentFormPayload(scope);
+    const body = {
+      provider: prov,
+      base_url: baseUrl,
+      api_key: rawKey || undefined,
+      model: finalModel,
+      mode: modeVal,
+    };
+    if (customName) body.name = customName;
+    if (customProtocol) body.protocol = customProtocol;
     const cfg = await api("/agent/config", {
       method: "PUT",
-      body: JSON.stringify({
-        provider: prov,
-        base_url: baseUrl,
-        api_key: rawKey || undefined,
-        model: finalModel,
-        mode: modeVal,
-      }),
+      body: JSON.stringify(body),
     });
     if (keyInput) keyInput.value = "";
     applyAgentConfigPayload(cfg);
@@ -678,7 +685,7 @@ async function testAgentProviderFrom(scope, btn) {
   const orig = labelNode.textContent;
   labelNode.textContent = "测速中…";
   try {
-    const { prov, finalModel, baseUrl, rawKey } = collectAgentFormPayload(scope);
+    const { prov, finalModel, baseUrl, rawKey, customProtocol } = collectAgentFormPayload(scope);
     const res = await api("/agent/test", {
       method: "POST",
       body: JSON.stringify({
@@ -686,6 +693,7 @@ async function testAgentProviderFrom(scope, btn) {
         base_url: baseUrl,
         api_key: rawKey,
         model: finalModel,
+        protocol: customProtocol || undefined,
       }),
     });
     const msg = `✓ ${res.provider_name || prov} 接口连通正常（${res.model} · ${res.latency_ms}ms）`;
@@ -712,12 +720,15 @@ async function fetchAgentModelsFrom(scope, btn) {
   const orig = labelNode.textContent;
   labelNode.textContent = "拉取中…";
   try {
+    const provObj = findAgentProvider(prov);
+    const customProtocol = isSettings && isCustomAgentProvider(provObj) ? ($("sAgentCustomProtocol")?.value || "openai") : undefined;
     const res = await api("/agent/fetch-models", {
       method: "POST",
       body: JSON.stringify({
         provider: prov,
         base_url: baseUrl,
         api_key: rawKey,
+        protocol: customProtocol,
       }),
     });
     if (keyInput && rawKey) keyInput.value = "";
@@ -749,6 +760,70 @@ async function fetchAgentModelsFrom(scope, btn) {
 $("sSaveDeepseekBtn").onclick = () => saveAgentProviderFrom("settings");
 $("sTestDeepseekBtn").onclick = (e) => testAgentProviderFrom("settings", e.currentTarget);
 $("sFetchModelsBtn").onclick = (e) => fetchAgentModelsFrom("settings", e.currentTarget);
+
+if ($("sAddCustomProviderBtn")) {
+  $("sAddCustomProviderBtn").onclick = async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const res = await api("/agent/providers", {
+        method: "POST",
+        body: JSON.stringify({ activate: true }),
+      });
+      if (res?.config) applyAgentConfigPayload(res.config);
+      if (res?.id) syncProviderFormScope("settings", res.id);
+      const nameInput = $("sAgentCustomName");
+      if (nameInput) {
+        nameInput.focus();
+        nameInput.select();
+      }
+      if ($("sAgentTestResult")) {
+        $("sAgentTestResult").textContent = `已新增「${res?.provider?.name || "自定义兼容接口"}」，填写名称、Base URL 与 API Key 后保存即可`;
+      }
+      toast(`已新增自定义接口：${res?.provider?.name || ""}`);
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+}
+
+let _delCustomArmTimer = null;
+if ($("sDeleteCustomProviderBtn")) {
+  $("sDeleteCustomProviderBtn").onclick = async (e) => {
+    const btn = e.currentTarget;
+    const pid = $("sAgentProvider")?.value || "";
+    const provObj = findAgentProvider(pid);
+    if (!provObj?.deletable) return;
+    if (btn.dataset.armed !== "1") {
+      btn.dataset.armed = "1";
+      btn.textContent = "再点确认删除";
+      clearTimeout(_delCustomArmTimer);
+      _delCustomArmTimer = setTimeout(() => {
+        btn.dataset.armed = "0";
+        btn.textContent = "删除此接口";
+      }, 3000);
+      return;
+    }
+    clearTimeout(_delCustomArmTimer);
+    btn.disabled = true;
+    try {
+      const res = await api(`/agent/providers/${encodeURIComponent(pid)}`, { method: "DELETE" });
+      if (res?.config) applyAgentConfigPayload(res.config);
+      if ($("sAgentTestResult")) {
+        $("sAgentTestResult").textContent = `✓ 已删除「${provObj.name}」`;
+      }
+      toast(`已删除自定义接口：${provObj.name}`);
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.dataset.armed = "0";
+      btn.textContent = "删除此接口";
+    }
+  };
+}
 
 $("agentResetBtn").onclick = async () => {
   ++historySelection;

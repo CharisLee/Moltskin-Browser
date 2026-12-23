@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import time
 from typing import Any
+import uuid
 
 import httpx
 
@@ -15,6 +16,9 @@ DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 DEEPSEEK_MODELS = ("deepseek-chat", "deepseek-flash", "deepseek-reasoner", "deepseek-v4-pro")
 AGENT_MODES = ("confirm_account", "confirm_publish", "auto")
 AGENT_INPUT_MODES = ("auto", "fast", "human")
+VALID_PROTOCOLS = ("openai", "anthropic")
+_CUSTOM_PROVIDER_ID_RE = re.compile(r"^custom_[a-z0-9]{6,16}$")
+_MAX_CUSTOM_PROVIDERS = 30
 
 SETTING_API_KEY = "agent_deepseek_key"
 SETTING_MODEL = "agent_deepseek_model"
@@ -178,9 +182,75 @@ def _load_provider_api_key(provider_id: str) -> str:
     return _provider_key(provider_id, entry or {}, str(settings[SETTING_API_KEY] or ""))
 
 
+def _is_user_custom_provider_id(provider_id: str) -> bool:
+    return bool(_CUSTOM_PROVIDER_ID_RE.fullmatch(str(provider_id or "").strip()))
+
+
+def _is_custom_provider_id(provider_id: str) -> bool:
+    pid = str(provider_id or "").strip()
+    return pid == "custom" or _is_user_custom_provider_id(pid)
+
+
+def _all_provider_metas(vault: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+    """Return built-in providers merged with all user-created custom compatible providers."""
+    v = vault if isinstance(vault, dict) else _load_provider_vault()
+    metas: dict[str, dict[str, Any]] = {}
+    for pid, base_meta in AGENT_PROVIDERS.items():
+        m = dict(base_meta)
+        m["is_custom"] = pid == "custom"
+        m["deletable"] = False
+        if pid == "custom":
+            entry = v.get("custom")
+            if isinstance(entry, dict):
+                custom_name = str(entry.get("name") or "").strip()[:48]
+                if custom_name:
+                    m["name"] = custom_name
+                proto = str(entry.get("protocol") or "").strip().lower()
+                if proto in VALID_PROTOCOLS:
+                    m["protocol"] = proto
+                    if proto == "anthropic":
+                        m["default_base_url"] = "https://api.anthropic.com/v1"
+                        m["key_placeholder"] = "sk-ant-…"
+        metas[pid] = m
+
+    dynamic_entries: list[tuple[float, str, dict[str, Any]]] = []
+    for pid, entry in v.items():
+        if not _is_user_custom_provider_id(pid) or not isinstance(entry, dict):
+            continue
+        try:
+            ts = float(entry.get("created_at") or 0.0)
+        except (TypeError, ValueError):
+            ts = 0.0
+        dynamic_entries.append((ts, pid, entry))
+    dynamic_entries.sort(key=lambda item: (item[0], item[1]))
+
+    for _, pid, entry in dynamic_entries:
+        proto = str(entry.get("protocol") or "openai").strip().lower()
+        if proto not in VALID_PROTOCOLS:
+            proto = "openai"
+        is_anth = proto == "anthropic"
+        metas[pid] = {
+            "id": pid,
+            "name": str(entry.get("name") or "").strip()[:48] or "自定义兼容接口",
+            "protocol": proto,
+            "default_base_url": "https://api.anthropic.com/v1" if is_anth else "https://api.openai.com/v1",
+            "key_placeholder": "sk-ant-…" if is_anth else "sk-…（本地 Ollama 可填 local）",
+            "models": (
+                [{"id": "claude-sonnet-4-20250514", "label": "Claude Sonnet 4 (示例)"}]
+                if is_anth
+                else [{"id": "gpt-4o-mini", "label": "gpt-4o-mini (示例)"}]
+            ),
+            "is_custom": True,
+            "deletable": True,
+        }
+    return metas
+
+
 def _load_decrypted_api_key() -> str:
+    vault = _load_provider_vault()
+    all_metas = _all_provider_metas(vault)
     prov = str(db.get_setting(SETTING_PROVIDER, "deepseek") or "deepseek")
-    if prov not in AGENT_PROVIDERS:
+    if prov not in all_metas:
         prov = "deepseek"
     return _load_provider_api_key(prov)
 
@@ -189,9 +259,11 @@ def _provider_models_with_custom(
     provider_id: str,
     active_model: str,
     fetched_models: list[dict[str, str]] | None = None,
+    *,
+    meta: dict[str, Any] | None = None,
 ) -> list[dict[str, str]]:
-    meta = AGENT_PROVIDERS.get(provider_id) or AGENT_PROVIDERS["deepseek"]
-    preset_map = {m["id"]: m["label"] for m in meta["models"]}
+    resolved_meta = meta or _all_provider_metas().get(provider_id) or AGENT_PROVIDERS["deepseek"]
+    preset_map = {m["id"]: m["label"] for m in resolved_meta["models"]}
     models: list[dict[str, str]] = []
     seen: set[str] = set()
     for fm in fetched_models or []:
@@ -202,12 +274,12 @@ def _provider_models_with_custom(
         lbl = preset_map.get(mid) or str(fm.get("label") or mid).strip() or mid
         models.append({"id": mid, "label": lbl})
     if not models:
-        for m in meta["models"]:
+        for m in resolved_meta["models"]:
             if m["id"] not in seen:
                 seen.add(m["id"])
                 models.append(dict(m))
-    elif provider_id != "custom":
-        for m in meta["models"]:
+    elif not _is_custom_provider_id(provider_id):
+        for m in resolved_meta["models"]:
             if m["id"] not in seen:
                 seen.add(m["id"])
                 models.append(dict(m))
@@ -217,18 +289,21 @@ def _provider_models_with_custom(
 
 
 def _active_provider(settings: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    raw_vault = settings[SETTING_PROVIDER_VAULT]
+    vault = raw_vault if isinstance(raw_vault, dict) else {}
+    all_metas = _all_provider_metas(vault)
     provider_id = str(settings[SETTING_PROVIDER] or "deepseek")
-    if provider_id not in AGENT_PROVIDERS:
+    if provider_id not in all_metas:
         provider_id = "deepseek"
-    vault = settings[SETTING_PROVIDER_VAULT]
-    return provider_id, vault if isinstance(vault, dict) else {}
+    return provider_id, vault
 
 
 def active_provider_base_url() -> str:
     """Resolve the redaction boundary without decrypting unrelated model credentials."""
     provider_id, vault = _active_provider(db.get_settings({SETTING_PROVIDER: "deepseek", SETTING_PROVIDER_VAULT: {}}))
+    all_metas = _all_provider_metas(vault)
     entry = vault.get(provider_id) or {}
-    return str(entry.get("base_url") or "").strip() or AGENT_PROVIDERS[provider_id]["default_base_url"]
+    return str(entry.get("base_url") or "").strip() or all_metas[provider_id]["default_base_url"]
 
 
 def _read_agent_config() -> tuple[dict[str, Any], dict[str, str]]:
@@ -237,6 +312,7 @@ def _read_agent_config() -> tuple[dict[str, Any], dict[str, str]]:
         SETTING_INPUT_MODE: "auto", SETTING_MODEL: "deepseek-chat", SETTING_API_KEY: "",
     })
     provider_id, vault = _active_provider(settings)
+    all_metas = _all_provider_metas(vault)
     mode = str(settings[SETTING_MODE] or "confirm_account")
     if mode not in AGENT_MODES:
         mode = "confirm_account"
@@ -246,7 +322,7 @@ def _read_agent_config() -> tuple[dict[str, Any], dict[str, str]]:
 
     providers_out: list[dict[str, Any]] = []
     keys: dict[str, str] = {}
-    for pid, meta in AGENT_PROVIDERS.items():
+    for pid, meta in all_metas.items():
         v_entry = vault.get(pid) or {}
         p_key = _provider_key(pid, v_entry, str(settings[SETTING_API_KEY] or ""))
         keys[pid] = p_key
@@ -264,7 +340,7 @@ def _read_agent_config() -> tuple[dict[str, Any], dict[str, str]]:
             legacy_m = str(settings[SETTING_MODEL] or "deepseek-chat")
             saved_m = legacy_m if legacy_m in DEEPSEEK_MODELS else "deepseek-chat"
         sel_m = saved_m or default_m
-        merged_models = _provider_models_with_custom(pid, sel_m, fetched_list)
+        merged_models = _provider_models_with_custom(pid, sel_m, fetched_list, meta=meta)
         from .agent_vision import model_vision_support
 
         for m_item in merged_models:
@@ -274,6 +350,8 @@ def _read_agent_config() -> tuple[dict[str, Any], dict[str, str]]:
                 "id": pid,
                 "name": meta["name"],
                 "protocol": meta["protocol"],
+                "is_custom": bool(meta.get("is_custom")),
+                "deletable": bool(meta.get("deletable")),
                 "default_base_url": meta["default_base_url"],
                 "custom_base_url": custom_url,
                 "base_url": eff_url,
@@ -298,6 +376,8 @@ def _read_agent_config() -> tuple[dict[str, Any], dict[str, str]]:
         "provider": provider_id,
         "provider_name": active_entry["name"],
         "protocol": active_entry["protocol"],
+        "is_custom": active_entry["is_custom"],
+        "deletable": active_entry["deletable"],
         "base_url": active_entry["base_url"],
         "default_base_url": active_entry["default_base_url"],
         "custom_base_url": active_entry["custom_base_url"],
@@ -327,13 +407,14 @@ def resolve_model_target(
 ) -> dict[str, str]:
     """Resolve `(provider, protocol, base_url, model, api_key, provider_name)` from spec or active config."""
     cfg, keys = _read_agent_config()
+    known_ids = {p["id"] for p in cfg["providers"]}
     raw_spec = (model_spec or "").strip()
     prov_id = (provider_override or "").strip()
     mod_id = raw_spec
 
     if "::" in raw_spec and not prov_id:
         prefix, rest = raw_spec.split("::", 1)
-        if prefix in AGENT_PROVIDERS and rest.strip():
+        if prefix in known_ids and rest.strip():
             prov_id = prefix
             mod_id = rest.strip()
 
@@ -356,7 +437,7 @@ def resolve_model_target(
         else:
             prov_id = cfg["provider"]
 
-    if prov_id not in AGENT_PROVIDERS:
+    if prov_id not in known_ids:
         prov_id = "deepseek"
 
     p_info = next(p for p in cfg["providers"] if p["id"] == prov_id)
@@ -376,34 +457,129 @@ def resolve_model_target(
     }
 
 
+def create_custom_provider(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Create an additional user-defined OpenAI/Anthropic-compatible provider profile (Issue #71)."""
+    body = payload if isinstance(payload, dict) else {}
+    vault = _load_provider_vault()
+    existing_customs = [pid for pid in vault if _is_user_custom_provider_id(pid) and isinstance(vault[pid], dict)]
+    if len(existing_customs) >= _MAX_CUSTOM_PROVIDERS:
+        raise ValueError(f"最多支持添加 {_MAX_CUSTOM_PROVIDERS} 个自定义兼容接口")
+
+    raw_name = str(body.get("name") or "").strip()[:48]
+    if not raw_name:
+        used_names = {
+            str(m.get("name") or "").strip()
+            for m in _all_provider_metas(vault).values()
+        }
+        seq = len(existing_customs) + 2
+        while f"自定义兼容接口 {seq}" in used_names:
+            seq += 1
+        raw_name = f"自定义兼容接口 {seq}"
+
+    proto = str(body.get("protocol") or "openai").strip().lower()
+    if proto not in VALID_PROTOCOLS:
+        raise ValueError(f"不支持的兼容协议：{proto}（仅支持 openai / anthropic）")
+
+    b_url = str(body.get("base_url") or "").strip()
+    if b_url and not b_url.startswith(("http://", "https://")):
+        raise ValueError("接口地址 Base URL 必须以 http:// 或 https:// 开头")
+
+    raw_model = str(body.get("model") or "").strip()
+    if len(raw_model) > 160:
+        raise ValueError("模型名称过长")
+
+    pid = f"custom_{uuid.uuid4().hex[:8]}"
+    while pid in vault:
+        pid = f"custom_{uuid.uuid4().hex[:8]}"
+
+    entry: dict[str, Any] = {
+        "is_custom": True,
+        "name": raw_name,
+        "protocol": proto,
+        "base_url": b_url[:300],
+        "api_key": "",
+        "model": raw_model,
+        "created_at": time.time(),
+    }
+    raw_key = str(body.get("api_key") or "").strip()
+    if raw_key:
+        entry["api_key"] = encrypt(raw_key) or ""
+
+    vault[pid] = entry
+    db.set_setting(SETTING_PROVIDER_VAULT, vault)
+    if body.get("activate", True):
+        db.set_setting(SETTING_PROVIDER, pid)
+
+    cfg = get_agent_config()
+    created_info = next(p for p in cfg["providers"] if p["id"] == pid)
+    return {"id": pid, "provider": created_info, "config": cfg}
+
+
+def delete_custom_provider(provider_id: str) -> dict[str, Any]:
+    """Delete a user-created custom compatible provider profile."""
+    pid = str(provider_id or "").strip()
+    if not _is_user_custom_provider_id(pid):
+        raise ValueError("内置模型服务商不支持删除，仅支持删除新增的自定义兼容接口")
+    vault = _load_provider_vault()
+    if pid not in vault:
+        raise KeyError(f"自定义接口不存在：{pid}")
+
+    vault.pop(pid, None)
+    db.set_setting(SETTING_PROVIDER_VAULT, vault)
+
+    active_pid = str(db.get_setting(SETTING_PROVIDER, "deepseek") or "deepseek")
+    if active_pid == pid:
+        cfg_next = get_agent_config()
+        fallback_pid = next((p["id"] for p in cfg_next["providers"] if p["has_api_key"]), "deepseek")
+        db.set_setting(SETTING_PROVIDER, fallback_pid)
+
+    return {"deleted": pid, "config": get_agent_config()}
+
+
 def update_agent_config(payload: dict[str, Any]) -> dict[str, Any]:
     vault = _load_provider_vault()
+    all_metas = _all_provider_metas(vault)
     current_prov = str(db.get_setting(SETTING_PROVIDER, "deepseek") or "deepseek")
-    if current_prov not in AGENT_PROVIDERS:
+    if current_prov not in all_metas:
         current_prov = "deepseek"
 
     raw_model_in = str(payload.get("model") or "").strip()
     target_prov = str(payload.get("provider") or "").strip()
     if "::" in raw_model_in and not target_prov:
         pfx, rest = raw_model_in.split("::", 1)
-        if pfx in AGENT_PROVIDERS and rest.strip():
+        if pfx in all_metas and rest.strip():
             target_prov = pfx
             raw_model_in = rest.strip()
 
     if target_prov:
-        if target_prov not in AGENT_PROVIDERS:
+        if target_prov not in all_metas:
             raise ValueError(f"不支持的模型服务商：{target_prov}")
         current_prov = target_prov
         db.set_setting(SETTING_PROVIDER, current_prov)
 
     entry = dict(vault.get(current_prov) or {})
 
+    if _is_custom_provider_id(current_prov):
+        if "name" in payload and payload["name"] is not None:
+            clean_name = str(payload["name"]).strip()[:48]
+            if clean_name:
+                entry["name"] = clean_name
+        if "protocol" in payload and payload["protocol"] is not None:
+            proto = str(payload["protocol"]).strip().lower()
+            if proto:
+                if proto not in VALID_PROTOCOLS:
+                    raise ValueError(f"不支持的兼容协议：{proto}（仅支持 openai / anthropic）")
+                entry["protocol"] = proto
+
     if "base_url" in payload and payload["base_url"] is not None:
         b_url = str(payload["base_url"]).strip()
-        default_u = AGENT_PROVIDERS[current_prov]["default_base_url"]
+        default_u = all_metas[current_prov]["default_base_url"]
         if b_url and not b_url.startswith(("http://", "https://")):
             raise ValueError("接口地址 Base URL 必须以 http:// 或 https:// 开头")
-        entry["base_url"] = "" if b_url == default_u else b_url[:300]
+        if _is_user_custom_provider_id(current_prov):
+            entry["base_url"] = b_url[:300]
+        else:
+            entry["base_url"] = "" if b_url == default_u else b_url[:300]
 
     if "api_key" in payload and payload["api_key"] is not None:
         key_val = str(payload["api_key"]).strip()
@@ -528,6 +704,7 @@ def fetch_provider_models(
     provider_override: str = "",
     base_url_override: str = "",
     api_key_override: str = "",
+    protocol_override: str = "",
 ) -> dict[str, Any]:
     target = resolve_model_target(
         "",
@@ -536,6 +713,8 @@ def fetch_provider_models(
     )
     prov_id = target["provider"]
     prov_name = target["provider_name"]
+    proto = str(protocol_override or "").strip().lower()
+    effective_proto = proto if proto in VALID_PROTOCOLS else target["protocol"]
     base_url = (base_url_override or "").strip() or target["base_url"]
     if not base_url or not base_url.startswith(("http://", "https://")):
         raise AgentError("请先填写以 http:// 或 https:// 开头的接口地址（Base URL）")
@@ -543,7 +722,7 @@ def fetch_provider_models(
     key = (api_key_override or "").strip() or target["api_key"]
     headers: dict[str, str] = {"Accept": "application/json"}
     if key:
-        if target["protocol"] == "anthropic":
+        if effective_proto == "anthropic":
             headers["x-api-key"] = key
             headers["anthropic-version"] = "2023-06-01"
         else:
@@ -574,7 +753,7 @@ def fetch_provider_models(
                     continue
                 models = _extract_models_from_payload(
                     data,
-                    strip_models_prefix=(target["protocol"] == "openai"),
+                    strip_models_prefix=(effective_proto == "openai"),
                 )
                 if models:
                     matched_url = url
@@ -590,17 +769,23 @@ def fetch_provider_models(
     # If a bare host URL succeeded via `/v1/models` or Ollama `/api/tags`, normalize to `<origin>/v1`
     # so subsequent OpenAI-compatible `/chat/completions` calls hit the working endpoint directly.
     vault = _load_provider_vault()
+    all_metas = _all_provider_metas(vault)
     entry = dict(vault.get(prov_id) or {})
-    default_u = AGENT_PROVIDERS[prov_id]["default_base_url"]
+    if _is_custom_provider_id(prov_id) and proto in VALID_PROTOCOLS:
+        entry["protocol"] = proto
+    default_u = all_metas[prov_id]["default_base_url"]
     effective_base = (base_url_override or "").strip() or str(entry.get("base_url") or "").strip()
-    if effective_base and target["protocol"] == "openai":
+    if effective_base and effective_proto == "openai":
         stripped = effective_base.rstrip("/")
         if matched_url.endswith("/v1/models") and not stripped.endswith(("/v1", "/v3", "/openai", "/chat/completions")):
             effective_base = f"{stripped}/v1"
         elif matched_url.endswith("/api/tags") and not stripped.endswith(("/v1", "/chat/completions")):
             effective_base = f"{re.sub(r'/api/tags$', '', stripped)}/v1"
     if effective_base:
-        entry["base_url"] = "" if effective_base == default_u else effective_base[:300]
+        if _is_user_custom_provider_id(prov_id):
+            entry["base_url"] = effective_base[:300]
+        else:
+            entry["base_url"] = "" if effective_base == default_u else effective_base[:300]
     if api_key_override and api_key_override.strip():
         enc_key = encrypt(api_key_override.strip()) or ""
         entry["api_key"] = enc_key
@@ -698,12 +883,15 @@ def test_deepseek_connection(
     model_override: str = "",
     provider_override: str = "",
     base_url_override: str = "",
+    protocol_override: str = "",
 ) -> dict[str, Any]:
     target = resolve_model_target(
         model_override,
         provider_override=provider_override,
         base_url_override=base_url_override,
     )
+    proto = str(protocol_override or "").strip().lower()
+    effective_proto = proto if proto in VALID_PROTOCOLS else target["protocol"]
     key = api_key_override.strip() or target["api_key"]
     prov_name = target["provider_name"]
     if not key:
@@ -716,7 +904,7 @@ def test_deepseek_connection(
     resp = None
     try:
         with httpx.Client(timeout=20.0, trust_env=_should_trust_env(target["base_url"])) as client:
-            if target["protocol"] == "anthropic":
+            if effective_proto == "anthropic":
                 resp = client.post(
                     _anthropic_messages_url(target["base_url"]),
                     headers={
@@ -780,7 +968,7 @@ def test_deepseek_connection(
     if err_obj:
         detail = err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj)
         raise AgentError(f"{prov_name} 接口返回错误：{detail}")
-    if target["protocol"] == "anthropic":
+    if effective_proto == "anthropic":
         if not isinstance(body.get("content"), list):
             raise AgentError(f"{prov_name} 接口响应缺少 content 字段，请检查 Anthropic 接口地址与模型名")
     else:

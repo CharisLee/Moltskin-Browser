@@ -71,6 +71,8 @@ from .agent_providers import (  # noqa: F401
     _openai_chat_url,
     _provider_models_with_custom,
     _should_trust_env,
+    create_custom_provider,
+    delete_custom_provider,
     fetch_provider_models,
     get_agent_config,
     resolve_model_target,

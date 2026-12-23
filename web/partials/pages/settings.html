@@ -593,11 +593,28 @@
                 <div class="ai-cfg-box">
                   <div class="ai-cfg-field">
                     <label class="ai-cfg-label" for="sAgentProvider">模型服务商</label>
-                    <select class="select" id="sAgentProvider"></select>
+                    <div style="display:flex;gap:6px">
+                      <select class="select" id="sAgentProvider" style="flex:1;min-width:0"></select>
+                      <button class="btn small" type="button" id="sAddCustomProviderBtn" style="flex:none;white-space:nowrap" title="新增一个自定义 OpenAI / Anthropic 兼容接口供应商">+ 新增接口</button>
+                    </div>
                   </div>
                   <div class="ai-cfg-field">
                     <label class="ai-cfg-label" for="sDeepseekModel">默认模型</label>
                     <select class="select" id="sDeepseekModel"></select>
+                  </div>
+                  <div class="ai-cfg-field" id="sAgentCustomNameWrap" hidden>
+                    <label class="ai-cfg-label" for="sAgentCustomName">
+                      <span>供应商名称</span>
+                      <button type="button" id="sDeleteCustomProviderBtn" hidden style="font-size:11.5px;font-weight:500;color:#ef4444;background:none;border:0;padding:0;cursor:pointer">删除此接口</button>
+                    </label>
+                    <input class="input" id="sAgentCustomName" maxlength="48" spellcheck="false" placeholder="例如 中转站 A / 本地 Ollama / 公司网关">
+                  </div>
+                  <div class="ai-cfg-field" id="sAgentCustomProtoWrap" hidden>
+                    <label class="ai-cfg-label" for="sAgentCustomProtocol">兼容协议</label>
+                    <select class="select" id="sAgentCustomProtocol">
+                      <option value="openai">OpenAI 兼容（/v1/chat/completions）</option>
+                      <option value="anthropic">Anthropic 兼容（/v1/messages）</option>
+                    </select>
                   </div>
                   <div class="ai-cfg-field full" id="sAgentCustomModelWrap" hidden>
                     <label class="ai-cfg-label" for="sAgentCustomModel">自定义模型名称（Model ID）</label>

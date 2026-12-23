@@ -29,6 +29,24 @@ def put_side_agent_config(payload: dict[str, Any]):
         raise HTTPException(422, detail={"code": "INVALID_AGENT_CONFIG", "message": str(exc)}) from exc
 
 
+@router.post("/api/v1/agent/providers")
+def create_side_agent_custom_provider(payload: dict[str, Any] | None = None):
+    try:
+        return {"data": side_agent.create_custom_provider(payload or {})}
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_CUSTOM_PROVIDER", "message": str(exc)}) from exc
+
+
+@router.delete("/api/v1/agent/providers/{provider_id}")
+def delete_side_agent_custom_provider(provider_id: str):
+    try:
+        return {"data": side_agent.delete_custom_provider(provider_id)}
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "PROVIDER_NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "CANNOT_DELETE_PROVIDER", "message": str(exc)}) from exc
+
+
 @router.post("/api/v1/agent/test")
 def test_side_agent_connection(payload: dict[str, Any] | None = None):
     body = payload or {}
@@ -38,6 +56,7 @@ def test_side_agent_connection(payload: dict[str, Any] | None = None):
             model_override=str(body.get("model") or ""),
             provider_override=str(body.get("provider") or ""),
             base_url_override=str(body.get("base_url") or ""),
+            protocol_override=str(body.get("protocol") or ""),
         )
         return {"data": res}
     except side_agent.AgentError as exc:
@@ -52,6 +71,7 @@ def fetch_side_agent_models(payload: dict[str, Any] | None = None):
             provider_override=str(body.get("provider") or ""),
             base_url_override=str(body.get("base_url") or ""),
             api_key_override=str(body.get("api_key") or ""),
+            protocol_override=str(body.get("protocol") or ""),
         )
         return {"data": res}
     except side_agent.AgentError as exc:

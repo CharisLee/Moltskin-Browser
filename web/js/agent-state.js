@@ -167,6 +167,13 @@ function findAgentProvider(providerId) {
   return list.find((p) => p.id === providerId) || list[0];
 }
 
+function isCustomAgentProvider(prov) {
+  if (!prov) return false;
+  const pid = typeof prov === "string" ? prov : String(prov.id || "");
+  if (typeof prov === "object" && prov.is_custom) return true;
+  return pid === "custom" || pid.startsWith("custom_");
+}
+
 function renderComposerModelSelect() {
   const sel = $("agentModelSelect");
   if (!sel) return;
@@ -209,17 +216,34 @@ function syncProviderFormScope(scope, providerId, preferredModel = "") {
   modSel.innerHTML = presetModels.map((m) => `<option value="${esc(m.id)}">${esc(m.label || m.id)}</option>`).join("")
     + `<option value="__custom__">自定义模型 ID…</option>`;
 
+  const isCustomProv = isCustomAgentProvider(prov);
   const inPreset = presetModels.some((m) => m.id === activeMod);
   const hasFetched = Number(prov.fetched_count || 0) > 0;
-  const useCustom = (prov.id === "custom" && !hasFetched) || (Boolean(activeMod) && !inPreset);
+  const useCustom = (isCustomProv && !hasFetched) || (Boolean(activeMod) && !inPreset);
   modSel.value = useCustom && !inPreset ? "__custom__" : (inPreset ? activeMod : (presetModels[0]?.id || "__custom__"));
   if (customWrap && customInput) {
-    const showCustom = (prov.id === "custom" && !hasFetched) || modSel.value === "__custom__";
+    const showCustom = (isCustomProv && !hasFetched) || modSel.value === "__custom__";
     customWrap.hidden = !showCustom;
-    if (showCustom && activeMod && (!inPreset || prov.id === "custom")) {
+    if (showCustom && activeMod && (!inPreset || isCustomProv)) {
       customInput.value = activeMod;
     } else if (!showCustom) {
       customInput.value = "";
+    }
+  }
+  if (isSettings) {
+    const nameWrap = $("sAgentCustomNameWrap");
+    const nameInput = $("sAgentCustomName");
+    const protoWrap = $("sAgentCustomProtoWrap");
+    const protoSel = $("sAgentCustomProtocol");
+    const delBtn = $("sDeleteCustomProviderBtn");
+    if (nameWrap) nameWrap.hidden = !isCustomProv;
+    if (nameInput && isCustomProv) nameInput.value = prov.name || "";
+    if (protoWrap) protoWrap.hidden = !isCustomProv;
+    if (protoSel && isCustomProv) protoSel.value = prov.protocol === "anthropic" ? "anthropic" : "openai";
+    if (delBtn) {
+      delBtn.hidden = !prov.deletable;
+      delBtn.dataset.armed = "0";
+      delBtn.textContent = "删除此接口";
     }
   }
   if (baseInput) {
