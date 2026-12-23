@@ -7,7 +7,7 @@
 ### Open-Source Anti-Detect Fingerprint Browser for Multi-Account & AI Agents
 
 <p>
-  <a href="https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.15"><img src="https://img.shields.io/badge/Release-v1.0.15-2563eb?style=flat-square" alt="Release v1.0.15"></a>
+  <a href="https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.16"><img src="https://img.shields.io/badge/Release-v1.0.16-2563eb?style=flat-square" alt="Release v1.0.16"></a>
   <img src="https://img.shields.io/badge/Chromium-159.0.8154.59_(10_Orthogonal_C%2B%2B_Patches)-0f172a?style=flat-square" alt="Chromium 159.0.8154.59">
   <img src="https://img.shields.io/badge/OS-macOS_arm64_%7C_Windows_x64_%7C_Linux_x86__64-475569?style=flat-square" alt="OS">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-16a34a?style=flat-square" alt="MIT License"></a>
@@ -18,9 +18,9 @@
 </p>
 
 <p>
-  <a href="#why-moltskin--v1015-highlights">Highlights</a> ·
+  <a href="#why-moltskin--v1016-highlights">Highlights</a> ·
   <a href="#how-moltskin-compares">Comparison</a> ·
-  <a href="#downloads-v1015">Desktop Downloads</a> ·
+  <a href="#downloads-v1016">Desktop Downloads</a> ·
   <a href="#mcp--cdp-for-ai-agents--developers">MCP / CDP (Source)</a> ·
   <a href="#verification--reproducible-acceptance">Self-Verify (1 min)</a> ·
   <a href="#quick-start">Quick Start</a> ·
@@ -42,23 +42,24 @@
   <img src="docs/screenshots/product-showcase.png" width="100%" alt="Moltskin desktop control panel and multi-profile browser workspace">
 </p>
 
-## Why Moltskin? — `v1.0.15` Highlights
+## Why Moltskin? — `v1.0.16` Highlights
 
 | Pillar | What Ships Out of the Box |
 | :--- | :--- |
-| **Patched Chromium `159` Kernel (`39/39`)** | 10 orthogonal C++ patches (`0001`–`0010`, `105` upstream files, `+6,034/-89` diff lines) — BrowserScan `100%`, CreepJS `0% Headless / 0% Stealth`, `rebrowser-bot-detector 16/16`, `20/20` multi-surface parity, and compliant external Widevine CDM loading (`39/39` live in shipped macOS `v1.0.15` DMG & `v115` kernel). |
+| **Patched Chromium `159` Kernel (`39/39`)** | 10 orthogonal C++ patches (`0001`–`0010`, `106` upstream files, `+6,175/-89` diff lines + V8 console-preview suppression) — `rebrowser-bot-detector` 0 red / 0 yellow, Sannysoft `31/0`, BotD `bot: false`, AreYouABot `You are human!` (`22/22` false), CreepJS `0% Headless / 0% Stealth`, BrowserLeaks WebRTC `No Leak`, and compliant external Widevine CDM (`39/39` live in shipped macOS `v1.0.16` DMG & `v116` kernel). |
 | **300+ OS Factory Fonts + Per-Window Variation** | Blocks host user-font leaks *without* collapsing into suspicious ~50-font minimal buckets (`macOS 300+129`, `Windows 92+210`, `Linux 34+21`) — real-world BrowserScan reports `313–331` authentic macOS fonts with unique per-profile hashes. |
 | **11,474 Coherent Hardware Pool (`0` Collisions)** | `5,964` macOS Apple Silicon (`M1`–`M5 Max`, 15 OS builds, 17 displays) + `5,510` Windows x64 (`14` Intel/NVIDIA/AMD GPUs, 5 Chrome Client Hint versions) using market-share weights & **sampling without replacement** (`0` collisions across 567 macOS & 1,000 Windows profiles). |
 | **Global Template + 2,000-Row Safe Migration** | Configure coherent random hardware + fixed anti-detect recipe once across Single Create, Batch Create, and Table Import (Excel / CSV / JSON / AdsPower / BitBrowser) with `external_id` idempotent retries and per-row transactions. |
-| **Dual-Mode AI Control (`auto` · `fast` / `human`)** | `119–152 ms` fast form pipeline on normal pages, automatic Fitts/Bézier biometric telemetry on social & high-risk sites; native zero-`Runtime.enable` MCP (`64` tools), `moltskin-browser` CLI, and 3-line CDP drop-in for Playwright / `browser-use` / Stagehand. |
+| **Dual-Mode AI Control (`auto` · `fast` / `human`)** | `119–152 ms` fast form pipeline on normal pages, automatic Fitts/Bézier biometric telemetry on social & high-risk sites; multimodal Side Agent (chat images + live `screenshot_page` vision), native zero-`Runtime.enable` MCP (`64` tools), `moltskin-browser` CLI, and 3-line CDP drop-in for Playwright / `browser-use` / Stagehand. |
 | **Local-First Security & Instant Native UX** | Fail-closed macOS Keychain / Windows DPAPI master keys (never silently downgrades to plaintext), `122–249 ms` non-blocking direct-IP startup (`direct_ip_probe_enabled` toggle), and native macOS instant quit on last window close (`105–206 ms`). |
 
-### What's New in `v1.0.15`
+### What's New in `v1.0.16`
 
-- **Compliant External Widevine CDM (`39/39`, `#47`)**: Built with `enable_widevine = true` (`bundle_widevine_cdm = false` — **zero Google proprietary binaries bundled**) and `--moltskin-widevine-cdm-path`. Defaults to `auto` mode, reusing Widevine CDM from locally installed Chrome / Edge / Brave application directories into a single host-arch shared cache (`DATA_DIR/widevine/<version>/`, zero macOS TCC prompts), with Settings UI controls (`auto` / `custom` / `off`), live status, and 20-language UI. Verified under Developer ID + Hardened Runtime (`requestMediaKeySystemAccess` AVC1/VP8/VP9/AV1 + `createMediaKeys()` + `generateRequest()` generating real `license-request` EME messages).
-- **Rebuilt macOS `arm64` Chromium `159` Kernel (`v115`) with All C++ Tamper Guards (`#47`)**: The freshly compiled macOS `arm64` kernel shipped in `v1.0.15` now bundles all C++ anti-tampering patches (`0001` / `0003` / `0004` / `0008`: exact unclipped integer Canvas solid-fill rects, synthesis/DSP-gated `OfflineAudioContext` noise preserving bit-exact `AudioBufferSourceNode` pass-through, `1/64 px` `LayoutUnit`-aligned inline/text `ClientRects`, and C++ UA-CH preservation).
-- **Email OTP Timestamp Hardening (`#53`, PR `#56` by `@musaaak`)**: Missing or unparseable IMAP / Microsoft Graph email timestamps now fail closed instead of bypassing `not_before` freshness checks, with explicit warning logs and stricter regression coverage.
-- **Carried Over from `v1.0.14`**: Quote-free `|` batch account import & Microsoft OAuth2 `Mail.Read` OTP binding, isolated-world `snap-ref` CDP speedups & topmost dialog priority, and recycle-bin `_directory_id` / Vault reveal / editable `external_id` fixes (`#48–#50`).
+- **Rebuilt macOS `arm64` Chromium `159` Kernel (`v116`, `39/39`)**: Bundles the new V8 Inspector console-preview suppression patch (`patches/v8/0001-v8-inspector-suppress-console-preview.patch`, suppressing `console.table` / `Error.stack` side channels under CDP stealth) and cross-OS CSS `ActiveText` alignment (`0008`), plus `cdp.py` / `cdp_async.py` `userGesture=False` & visible `new_page` fixes.
+- **Multimodal Side Agent Vision (`#57`)**: Supports both uploaded chat images and live `screenshot_page` browser screenshots for vision-capable models (OpenAI, DeepSeek Flash/Reasoner, Claude, Gemini, Qwen3.5/Qwen-VL, Doubao Seed 1.6/1.8/2.0, GLM-4V–5V, Kimi K2.5, etc.), with zero SQLite base64 bloat, honest text-only fallback, and automatic HTTP 400/422 retry.
+- **Open-Core Plugin Platform & AI Multi-Account Hub (`PR #65`, `PR #66` by `@Yeadon8888`)**: Modularized vertical workbenches into loadable plugins with unified MCP/Agent/scheduler hooks, docked true-window AI multi-account switching, tabbed Settings, and split Extensions Center.
+- **Windows Table Upgrade, Pager Fix & Lazy Personal Browser (`#62`, `#68`, `#69`)**: Sequence sort/inline edit/range filter, 1:1 draggable column resizing, promoted Last Opened & full monospace exit IP, `#pager` select flash fix + `localStorage` page-size persistence, and zero-setup hidden Personal Browser fallback for MCP/CLI (excluded from `profile_limit`).
+- **Performance, Widevine & Data-Safety Fixes (`PR #60` by `@xwhder`; `#52`, `#55`, `#58`, `#59`)**: Memoized i18n lookups, >500 profile pagination, Widevine `auto`/env status refresh, and fail-closed recycle restore guards.
 
 ### How Moltskin Compares
 
@@ -75,7 +76,7 @@
 
 ## MCP & CDP for AI Agents & Developers
 
-> **Recommended install for `v1.0.15`**: Use the [Desktop App installers below](#downloads-v1015) or [install from source](#option-4-run-from-source-macos--windows--linux). *(The standalone PyPI package is currently paused at `1.0.4`.)*
+> **Recommended install for `v1.0.16`**: Use the [Desktop App installers below](#downloads-v1016) or [install from source](#option-4-run-from-source-macos--windows--linux). *(The standalone PyPI package is currently paused at `1.0.4`.)*
 
 Use Moltskin directly as a **profile-isolated stealth Chromium backend** for coding agents and browser automation from a local source checkout (first run auto-downloads & SHA-256 verifies the prebuilt Chromium `159` kernel; no desktop UI required for CDP):
 
@@ -104,19 +105,19 @@ Use Moltskin directly as a **profile-isolated stealth Chromium backend** for cod
 
 > Looking for the visual multi-account desktop workspace, proxy pool, and built-in AI Control Center? Download the desktop app right below.
 
-## Downloads (`v1.0.15`)
+## Downloads (`v1.0.16`)
 
 Desktop builds ship with Chromium `159.0.8154.59` bundled out of the box across **macOS Apple Silicon (`arm64`)**, **Windows (`x64`)**, and **Linux (`x86_64`)**.
 
-### Desktop App (`v1.0.15` · Chromium `159.0.8154.59` Built-In)
+### Desktop App (`v1.0.16` · Chromium `159.0.8154.59` Built-In)
 
 | Platform | Package | Direct Download | Notes & Checksums |
 | :--- | :--- | :--- | :--- |
-| **macOS (`arm64`)** | Apple Silicon `.dmg` (`v1.0.15`) | [`Moltskin-1.0.15-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/Moltskin-1.0.15-macOS-arm64.dmg) | Pure Open-Core · Developer ID signed & Apple-notarized (**rebuilt `39/39` Chromium `159` kernel** · compliant external Widevine CDM auto-reuse, C++ Canvas/Audio/ClientRects/UA-CH tamper guards & email OTP timestamp hardening) · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/Moltskin-1.0.15-macOS-arm64.dmg.sha256) |
-| **Windows (`x64`)** | Installer `.exe` (`v1.0.15`) | [`Moltskin-1.0.15-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/Moltskin-1.0.15-Setup-x64.exe) | Windows 10/11 Inno Setup 6 installer (`38/38` C++ capabilities · Widevine CDM · Windows `tzdata` timezone fix · Moltskin window/taskbar icon · rebuilt kernel v115) · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/SHA256SUMS.txt) |
-| **Windows (`x64`)** | Portable `.zip` (`v1.0.15`) | [`Moltskin-1.0.15-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/Moltskin-1.0.15-Windows-x64.zip) | Extract to ASCII path & run `Moltskin.exe` (`38/38` C++ capabilities · Widevine CDM · Windows `tzdata` timezone fix · Moltskin window/taskbar icon · rebuilt kernel v115) · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/SHA256SUMS.txt) |
-| **Linux (`x86_64`)** | Ubuntu / Debian `.deb` (`v1.0.8`) | [`Moltskin-1.0.8-Linux-x64.deb`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/Moltskin-1.0.8-Linux-x64.deb) | Self-contained CPython 3.12 + Chromium `159` + AppArmor sandbox (`v1.0.15` pending Linux rebuild) · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/SHA256SUMS-linux.txt) |
-| **Linux (`x86_64`)** | Portable `.tar.gz` (`v1.0.8`) | [`Moltskin-1.0.8-Linux-x64.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/Moltskin-1.0.8-Linux-x64.tar.gz) | Extract & run `./moltskin` (`v1.0.15` pending Linux rebuild) · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/SHA256SUMS-linux.txt) |
+| **macOS (`arm64`)** | Apple Silicon `.dmg` (`v1.0.16`) | [`Moltskin-1.0.16-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.16/Moltskin-1.0.16-macOS-arm64.dmg) | Pure Open-Core · Developer ID signed & Apple-notarized (**rebuilt `39/39` Chromium `159` `v116` kernel** · V8 console-preview suppression, cross-OS CSS `ActiveText`, multimodal Side Agent vision + `screenshot_page`, Open-Core plugins & table/pager upgrades) · [`.sha256`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.16/Moltskin-1.0.16-macOS-arm64.dmg.sha256) |
+| **Windows (`x64`)** | Installer `.exe` (`v1.0.15`) | [`Moltskin-1.0.15-Setup-x64.exe`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/Moltskin-1.0.15-Setup-x64.exe) | Windows 10/11 Inno Setup 6 installer (`38/38` C++ capabilities · Widevine CDM · Windows `tzdata` timezone fix · Moltskin window/taskbar icon · kernel `v115` · `v1.0.16` Windows build pending) · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/SHA256SUMS.txt) |
+| **Windows (`x64`)** | Portable `.zip` (`v1.0.15`) | [`Moltskin-1.0.15-Windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/Moltskin-1.0.15-Windows-x64.zip) | Extract to ASCII path & run `Moltskin.exe` (`38/38` C++ capabilities · Widevine CDM · Windows `tzdata` timezone fix · Moltskin window/taskbar icon · kernel `v115` · `v1.0.16` Windows build pending) · [`SHA256SUMS.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/SHA256SUMS.txt) |
+| **Linux (`x86_64`)** | Ubuntu / Debian `.deb` (`v1.0.8`) | [`Moltskin-1.0.8-Linux-x64.deb`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/Moltskin-1.0.8-Linux-x64.deb) | Self-contained CPython 3.12 + Chromium `159` + AppArmor sandbox (`v1.0.16` pending Linux rebuild) · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/SHA256SUMS-linux.txt) |
+| **Linux (`x86_64`)** | Portable `.tar.gz` (`v1.0.8`) | [`Moltskin-1.0.8-Linux-x64.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/Moltskin-1.0.8-Linux-x64.tar.gz) | Extract & run `./moltskin` (`v1.0.16` pending Linux rebuild) · [`SHA256SUMS-linux.txt`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.8/SHA256SUMS-linux.txt) |
 
 ### Standalone Chromium Kernels ([`chromium-kernels`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/chromium-kernels))
 
@@ -124,7 +125,7 @@ Desktop builds ship with Chromium `159.0.8154.59` bundled out of the box across 
 
 | Chromium Kernel | Maintenance Status | macOS (`arm64`) | Windows (`x64`) |
 | :--- | :--- | :--- | :--- |
-| **`159.0.8154.59`** | **Current Stable · Primary Active Line** *(Default)* | [`macos-arm64-v115.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.59-macos-arm64-v115.tar.gz) (`186 MB`, `39/39`) | [`windows-x64-v115.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.59-windows-x64-v115.zip) (`202 MB`) |
+| **`159.0.8154.59`** | **Current Stable · Primary Active Line** *(Default)* | [`macos-arm64-v116.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.59-macos-arm64-v116.tar.gz) (`186 MB`, `39/39`) | [`windows-x64-v115.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.59-windows-x64-v115.zip) (`202 MB`) |
 | **`158.0.8127.88`** | **Archived · On-Demand Only** *(N-1)* | [`macos-arm64.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-158.0.8127.88-macos-arm64.tar.gz) (`184 MB`) | [`windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-158.0.8127.88-windows-x64.zip) (`199 MB`) |
 | **`156.0.8078.129`** | **Archived · On-Demand Only** *(ES)* | [`macos-arm64.tar.gz`](https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-156.0.8078.129-macos-arm64.tar.gz) (`178 MB`) | [`windows-x64.zip`](https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-156.0.8078.129-windows-x64.zip) (`193 MB`) |
 
@@ -132,7 +133,7 @@ Desktop builds ship with Chromium `159.0.8154.59` bundled out of the box across 
 
 | Platform | Current Release Status | Kernel & Distribution | Verification Scope |
 | :--- | :--- | :--- | :--- |
-| **macOS (`arm64`)** | **Beta (`v1.0.15`)** | Primary 10-patch Chromium `159` (`158`/`156` archived) · Developer ID signed & Apple-notarized `.dmg` | Local native compile + `39/39` C++ capability probe + Hardened Runtime Widevine CDM IPC (`license-request`) + C++ tamper-guard suite (`4/4`) + BrowserScan 100% (313–331 fonts) + `rebrowser-bot-detector` 16/16 on [v1.0.15](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.15) |
+| **macOS (`arm64`)** | **Beta (`v1.0.16`)** | Primary 10-patch Chromium `159` (`v116` + V8 stealth; `158`/`156` archived) · Developer ID signed & Apple-notarized `.dmg` | Local native compile + `39/39` C++ capability probe + live mature-site audit (`rebrowser` 0 red/0 yellow, Sannysoft `31/0`, BotD `false`, AreYouABot `You are human!`, CreepJS `0% headless / 0% stealth`, BrowserLeaks WebRTC `No Leak`) + 4-path Playwright `connect_over_cdp` audit + multimodal Side Agent & UI Playwright `58/58` on [v1.0.16](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.16) |
 | **Windows (`x64`)** | **Beta (`v1.0.15`)** | Primary 10-patch Chromium `159` (`158`/`156` archived) · Inno Setup `.exe` & Portable `.zip` (unsigned; Azure Trusted Signing ready) | Rebuilt Windows `159` kernel (`v115`) + `38/38` C++ capability probe + Widevine CDM + `tzdata` timezone fix + Moltskin window/taskbar icon published to [`v1.0.15`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.15) with `SHA256SUMS.txt` |
 | **Linux (`x86_64`)** | **Beta (`v1.0.8`)** | Primary 10-patch Chromium `159.0.8154.59` · Ubuntu/Debian `.deb` & Portable `.tar.gz` (plus source build via `chromium/build_linux.py`) | Native Ubuntu 24.04 x86_64 compile + `37/37` C++ capability probe + real desktop & Xvfb verification published to [`v1.0.8`](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.8) with `SHA256SUMS-linux.txt` |
 
@@ -408,8 +409,8 @@ with MoltskinClient() as client:
 
 ## Quick Start
 
-### Option 1: macOS Apple Silicon `.dmg` (`v1.0.15`, Apple-Notarized)
-1. Download [`Moltskin-1.0.15-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.15/Moltskin-1.0.15-macOS-arm64.dmg) and its `.sha256` from [GitHub Releases](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.15).
+### Option 1: macOS Apple Silicon `.dmg` (`v1.0.16`, Apple-Notarized)
+1. Download [`Moltskin-1.0.16-macOS-arm64.dmg`](https://github.com/yushui2022/Moltskin-Browser/releases/download/v1.0.16/Moltskin-1.0.16-macOS-arm64.dmg) and its `.sha256` from [GitHub Releases](https://github.com/yushui2022/Moltskin-Browser/releases/tag/v1.0.16).
 2. Open the disk image and drag **`Moltskin`** into **`Applications`**.
 3. Launch **`Moltskin`** from Applications (UI language can be switched under **Settings → Interface Language**).
 

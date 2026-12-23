@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.0.16 — 2026-12-23
+
+### Rebuilt macOS Chromium `159` (`v116`), Multimodal Side Agent Vision, Open-Core Plugin Platform, Personal Browser & Windows Table Upgrade (`Issues #52, #55, #57–#59, #62, #68, #69`; `PRs #60, #65, #66`)
+
+> **Community Thanks**: Sincere thanks to **[@jayck88](https://github.com/jayck88)** for relentless source audits, real-world testing, and repros across **Issues #52, #55, #57, #58, #59, #62, #68 & #69**; **[@Yeadon8888](https://github.com/Yeadon8888)** for contributing **PR #65 & PR #66** (loadable plugin platform & AI multi-account quota hub); **[@xwhder](https://github.com/xwhder)** for **PR #60** (i18n lookup memoization & hot-path resource bounding); and **[@lsg1998](https://github.com/lsg1998)** along with our WeChat developer community members who shared full self-build anti-detect evaluations and multimodal feedback.
+
+- **Rebuilt macOS `arm64` Chromium `159.0.8154.59` Kernel (`v116`, `39/39` Capabilities) & CDP Stealth**:
+  - Added companion V8 Inspector patch (`chromium/patches/v8/0001-v8-inspector-suppress-console-preview.patch`) and Blink `ThreadDebuggerCommonImpl::suppressConsolePreview()` in patch `0010` to suppress eager `generatePreview` under `--moltskin-hide-webdriver`, eliminating `console.table` / `Error.stack` preview side-channel leaks even under standard Playwright `connect_over_cdp` while keeping `page.on('console')`, `exposeFunction`, and normal JS `err.stack` intact.
+  - Added `MoltskinSystemColorOverride` in patch `0008` (`layout_theme.cc`) to align cross-OS CSS system colors (`ActiveText`, `LinkText`, `VisitedText`, `Highlight`, `ButtonFace`, `GrayText`), bringing `rebrowser-bot-detector` `platformMismatch` cleanly green.
+  - Defaulted `cdp.py` / `cdp_async.py` `evaluate()` `userGesture=False` (preventing false `popupBlocking` flags) and opened `new_page` visibly so background-tab throttling no longer stalls detectors.
+- **Side Agent Multimodal Vision & Live Browser Screenshot Inspection (`Issue #57`)**:
+  - Added full chat image-attachment understanding (`moltskin/services/core/agent_vision.py`) with strict media-vault path validation, Pillow EXIF/resize/compression, OpenAI & Anthropic multimodal wire hydration, multi-turn re-hydration, automatic HTTP 400/422 single-retry text fallback, and zero base64 persisted in SQLite `agent_threads`.
+  - Upgraded `screenshot_page` so vision-capable models directly inspect live browser window screenshots (capped at 2 transient captures per request, strictly preserving contiguous `tool` call order for OpenAI/DeepSeek/Qwen/Gemini/Doubao and auto-merging after `tool_result` for Anthropic), with honest `vision_note` & `VISION_UNSUPPORTED` notices for text-only models.
+  - Expanded `model_vision_support()` for `qwen3.5-*`, `doubao-seed-1-8` / `doubao-seed-2`, `glm-4.1v`–`glm-5v`, `kimi-k2.5`, `ui-tars`, `gpt-5` / `o4`, `gemma4`, and broader Chinese/gateway vision error detection.
+- **Open-Core Plugin Platform, AI Multi-Account Hub & Tabbed Settings (`PRs #65, #66`)**:
+  - Modularized vertical workbenches (AI Multi-Account Hub, Social Ops, Data Scraper, Cross-Border Ecommerce, AI Web) into Open-Core loadable plugins with unified MCP, Side Agent, and scheduler hooks; added docked true-window tab switching, brand logos, quota dashboard, and plugin security hardening.
+  - Reorganized **Extensions Center** into separate **Workbench Plugins** (default) and **Chrome Extensions** tabs, and restructured **Settings** into clean tabbed sections.
+- **Lazy Default Personal Browser & Social CLI Suite (`Issue #68`)**:
+  - Added an automatic zero-setup Default Personal Browser (`pf_default_personal`) for MCP / CLI / Agent fallback when no target window is specified — lazily created, excluded from `profile_limit` quotas, and kept invisible in the Windows table UI per community feedback (`#68`).
+  - Added multi-platform Social CLI suite and improved `moltskin-browser` CLI ergonomics.
+- **Windows Table Upgrade & Pager Select Fix (`Issues #62, #69`)**:
+  - Moved the **Sequence** column ahead of window names with asc/desc sorting (`GET /api/v1/profiles?sort=sequence`), inline click-to-move (`POST /api/v1/profiles/{id}/move`), and numeric/range filtering (`10-50`, `1,5,10-20`, `>100`).
+  - Implemented 1:1 draggable column resizing with fixed data column widths, subtle column dividers, live vertical alignment guide, background-refresh deferral during drag, `localStorage` persistence, and double-click/one-click reset.
+  - Promoted **Last Opened** between Module and Proxy IP, widened default spacing, and gave direct-network exit IPs their own untruncated monospace line.
+  - Fixed `#pager` click delegation escaping into ancestor `<section id="page-windows" data-page="windows">` (`#69`), switched `#pager` / `#logPager` to in-place `syncPager()` updates so background refreshes never destroy open `<select>` dropdowns or jump inputs, and persisted selected page size in `localStorage`.
+- **Reliability, Scale, Performance & Data-Safety Fixes (`Issues #52, #55, #58, #59`; `PR #60`)**:
+  - Memoized `i18n` lookups and bounded hot-path resource usage (`PR #60` by `@xwhder`).
+  - Paginated dashboard profile loading past the 500-profile cap, hardened Widevine `auto`/env status & refresh (`#58`, `#59`), and made recycle restore fail closed on missing backup dirs and legacy trash records (`#52`, `#55`).
+
 ## 1.0.15 — 2026-12-18
 
 ### Compliant External Widevine CDM (`39/39`), Rebuilt macOS Chromium `159` Kernel & Email OTP Hardening (`Issues #47, #53`, `PR #56`)
