@@ -152,6 +152,7 @@ def list_profiles(request: Request, q: str = "", status: str = "", group_id: str
         "status": "p.status",
         "created_at": "p.created_at",
         "last_opened": "COALESCE(p.last_opened_at, p.created_at)",
+        "task_checked_at": "COALESCE(p.task_checked_at, '')",
         "open_count": "COALESCE(p.open_count, 0)",
     }
     order_sql = "DESC" if str(order).lower() != "asc" else "ASC"
@@ -887,6 +888,112 @@ def move_profile_position(profile_id: str, payload: ProfileMoveRequest, request:
             conn.execute("UPDATE profiles SET sort_order=? WHERE id=?", (idx, pid))
     db.log("profile.reorder", profile_id, {"position": target_idx + 1, "total": len(without)})
     return {"data": {"id": profile_id, "position": target_idx + 1, "total": len(without)}}
+
+
+def _local_day_utc_bounds(tz_offset_minutes: int | None) -> tuple[datetime, datetime]:
+    """Return ``[start_utc, end_utc)`` for the caller's local calendar day.
+
+    ``tz_offset_minutes`` follows JS ``Date.prototype.getTimezoneOffset()`` convention
+    (UTC - local, e.g. ``-480`` for UTC+8). Falls back to host local timezone when omitted.
+    """
+    now_utc = datetime.now(timezone.utc)
+    if tz_offset_minutes is None:
+        local_now = now_utc.astimezone()
+        tzinfo = local_now.tzinfo or timezone.utc
+    else:
+        clamped = max(-840, min(840, int(tz_offset_minutes)))
+        tzinfo = timezone(timedelta(minutes=-clamped))
+        local_now = now_utc.astimezone(tzinfo)
+    day_start = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    day_end = day_start + timedelta(days=1)
+    return day_start.astimezone(timezone.utc), day_end.astimezone(timezone.utc)
+
+
+def _parse_utc_timestamp(raw: str | None) -> datetime | None:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except ValueError:
+        return None
+
+
+@router.patch("/api/v1/profiles/{profile_id}/daily-check")
+def set_profile_daily_check(profile_id: str, request: Request, payload: dict[str, Any] = Body(...)):
+    ok_acl, acl_code, acl_msg = security.check_profile_acl(getattr(request.state, "auth", None), [profile_id])
+    if not ok_acl:
+        raise HTTPException(403, detail={"code": acl_code, "message": acl_msg, "required_scope": "profile-acl"})
+    checked = bool((payload or {}).get("checked", True))
+    ts = db.now()
+    checked_at = ts if checked else None
+    with db.session() as conn:
+        cur = conn.execute(
+            "UPDATE profiles SET task_checked_at=?, updated_at=? WHERE id=?",
+            (checked_at, ts, profile_id),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(404, detail={"code": "PROFILE_NOT_FOUND", "message": "环境不存在"})
+    return {"data": serialize_profile(get_profile_row(profile_id))}
+
+
+@router.post("/api/v1/profiles/daily-check/batch")
+def batch_profile_daily_check(request: Request, payload: dict[str, Any] = Body(...)):
+    body = payload or {}
+    raw_ids = body.get("ids")
+    ids = [str(x).strip() for x in raw_ids if str(x).strip()] if isinstance(raw_ids, list) else []
+    if not ids:
+        raise HTTPException(422, detail={"code": "EMPTY_IDS", "message": "请至少选择 1 个环境"})
+    if len(ids) > 5000:
+        raise HTTPException(422, detail={"code": "BATCH_TOO_LARGE", "message": "一次最多操作 5000 个环境"})
+    ok_acl, acl_code, acl_msg = security.check_profile_acl(getattr(request.state, "auth", None), ids)
+    if not ok_acl:
+        raise HTTPException(403, detail={"code": acl_code, "message": acl_msg, "required_scope": "profile-acl"})
+    checked = bool(body.get("checked", True))
+    ts = db.now()
+    checked_at = ts if checked else None
+    updated = 0
+    with db.session() as conn:
+        for pid in ids:
+            cur = conn.execute(
+                "UPDATE profiles SET task_checked_at=?, updated_at=? WHERE id=?",
+                (checked_at, ts, pid),
+            )
+            updated += int(cur.rowcount or 0)
+    db.log("profile.daily_check_batch", None, {"checked": checked, "updated": updated})
+    return {"data": {"updated": updated, "checked": checked, "task_checked_at": checked_at}}
+
+
+@router.post("/api/v1/profiles/daily-check/clear-today")
+def clear_today_profile_daily_checks(request: Request, payload: dict[str, Any] | None = Body(default=None)):
+    body = payload or {}
+    tz_raw = body.get("tz_offset_minutes")
+    tz_offset = int(tz_raw) if isinstance(tz_raw, (int, float)) and not isinstance(tz_raw, bool) else None
+    day_start, day_end = _local_day_utc_bounds(tz_offset)
+    allowed = security.allowed_profile_ids_for_auth(getattr(request.state, "auth", None))
+    ts = db.now()
+    cleared_ids: list[str] = []
+    with db.session() as conn:
+        rows = conn.execute(
+            "SELECT id, task_checked_at FROM profiles WHERE task_checked_at IS NOT NULL AND task_checked_at != ''"
+        ).fetchall()
+        for row in rows:
+            pid = str(row["id"])
+            if allowed is not None and pid not in allowed:
+                continue
+            dt = _parse_utc_timestamp(row["task_checked_at"])
+            if dt is not None and day_start <= dt < day_end:
+                cleared_ids.append(pid)
+        for pid in cleared_ids:
+            conn.execute(
+                "UPDATE profiles SET task_checked_at=NULL, updated_at=? WHERE id=?",
+                (ts, pid),
+            )
+    db.log("profile.daily_check_clear_today", None, {"cleared": len(cleared_ids)})
+    return {"data": {"cleared": len(cleared_ids), "ids": cleared_ids}}
 
 
 @router.post("/api/v1/profiles/batch")

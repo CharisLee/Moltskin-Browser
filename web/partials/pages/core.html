@@ -65,9 +65,33 @@
           <span id="filterChips" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"></span>
         </div>
 
+        <div class="daily-task-bar" id="dailyTaskBar" hidden>
+          <div class="daily-task-filters">
+            <select class="select daily-task-sel" id="taskStatusFilter" aria-label="按今日任务状态筛选">
+              <option value="all">任务：全部</option>
+              <option value="unchecked">任务：未打勾</option>
+              <option value="checked">任务：今日已完成</option>
+            </select>
+            <select class="select daily-task-sel" id="taskDateFilter" aria-label="按完成日期筛选">
+              <option value="all">完成日期：全部</option>
+              <option value="today">完成日期：今天</option>
+              <option value="yesterday">完成日期：昨天</option>
+              <option value="7d">完成日期：近 7 天</option>
+              <option value="never">完成日期：从未</option>
+            </select>
+          </div>
+          <div class="daily-task-progress">
+            <span class="daily-task-count" id="dailyTaskCount">今日完成 0 / 0</span>
+            <div class="daily-task-track" aria-hidden="true"><span class="daily-task-fill" id="dailyTaskFill" style="width:0%"></span></div>
+            <button type="button" class="btn small ghost daily-task-clear" id="clearTodayTasksBtn">清空今日</button>
+          </div>
+        </div>
+
         <div class="batch-bar" id="batchBar" hidden>
           <span>已选 <b id="selCount">0</b> 个环境</span>
           <div class="spacer"></div>
+          <button class="btn small" id="batchDailyCheckBtn" data-batch="daily-check" hidden>标记今日完成</button>
+          <button class="btn small" id="batchDailyUncheckBtn" data-batch="daily-uncheck" hidden>取消今日完成</button>
           <button class="btn small" data-batch="launch"><svg class="i"><use href="#i-play"/></svg>打开</button>
           <button class="btn small" data-batch="stop"><svg class="i"><use href="#i-stop"/></svg>关闭</button>
           <button class="btn small" data-batch="warmup"><svg class="i"><use href="#i-cookie"/></svg>自动养号</button>

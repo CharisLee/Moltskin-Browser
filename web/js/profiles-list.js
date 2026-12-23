@@ -94,13 +94,67 @@ function matchesSequenceQuery(rawSeq, op, rawQuery) {
   return false;
 }
 
+function dailyTaskFeatureActive() {
+  return Boolean(state.columns.daily_task || state.columns.task_checked_at);
+}
+
+function dayDiffFromToday(rawTs) {
+  if (!rawTs) return null;
+  const dt = new Date(rawTs);
+  if (Number.isNaN(dt.getTime())) return null;
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const targetStart = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime();
+  return Math.round((todayStart - targetStart) / 86400000);
+}
+
+function isDailyTaskDoneToday(p) {
+  return dayDiffFromToday(p?.task_checked_at) === 0;
+}
+
+function formatTaskCheckedAtText(rawTs) {
+  const diff = dayDiffFromToday(rawTs);
+  if (diff === null) return "—";
+  const dt = new Date(rawTs);
+  const hh = String(dt.getHours()).padStart(2, "0");
+  const mm = String(dt.getMinutes()).padStart(2, "0");
+  if (diff === 0) return `今天 ${hh}:${mm}`;
+  if (diff === 1) return `昨天 ${hh}:${mm}`;
+  if (diff > 1 && diff < 7) return `${diff} 天前`;
+  return fmtTime(rawTs);
+}
+
+function formatTaskCheckedAtHtml(rawTs) {
+  const diff = dayDiffFromToday(rawTs);
+  if (diff === null) return '<span class="dim">—</span>';
+  const dt = new Date(rawTs);
+  const label = formatTaskCheckedAtText(rawTs);
+  const cls = diff === 0 ? "task-done-time is-today" : "task-done-time";
+  return `<time class="${cls}" datetime="${esc(rawTs)}" title="${esc(dt.toLocaleString("zh-CN"))}">${esc(label)}</time>`;
+}
+
+function dailyTaskCellHtml(p) {
+  const doneToday = isDailyTaskDoneToday(p);
+  const prevText = p.task_checked_at && !doneToday ? `（上次完成：${formatTaskCheckedAtText(p.task_checked_at)}，已按天自动重置）` : "";
+  const title = doneToday
+    ? `今日已完成（${formatTaskCheckedAtText(p.task_checked_at)}），点击取消`
+    : `点击标记今日完成${prevText}`;
+  return `<td class="daily-task-cell">
+    <button type="button" class="daily-check-btn ${doneToday ? "is-done" : ""}" data-action="toggle-daily-task" data-id="${p.id}" aria-pressed="${doneToday ? "true" : "false"}" aria-label="${esc(title)}" title="${esc(title)}">
+      <svg class="daily-check-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3.5 8.5 6.6 11.4 12.6 4.8"/></svg>
+    </button>
+  </td>`;
+}
+
 function visibleProfileColKeys() {
   const c = state.columns;
   const keys = [];
   if (c.sequence) keys.push("sequence");
+  if (c.daily_task) keys.push("daily_task");
   keys.push("name");
   if (c.group) keys.push("group");
   if (c.last_opened) keys.push("last_opened");
+  if (c.task_checked_at) keys.push("task_checked_at");
   if (c.proxy) keys.push("proxy");
   if (c.remark) keys.push("remark");
   if (c.created) keys.push("created_at");
@@ -161,9 +215,11 @@ function theadHtml(pageItems = []) {
   return `
     <th class="col-select" style="width:32px;--column-width:32px"><input type="checkbox" id="selectAll" aria-label="全选"></th>
     ${c.sequence ? sortBtn("sequence", "序号", "sequence", "col-seq") : ""}
+    ${c.daily_task ? plainTh("daily_task", "今日任务", { cls: "col-daily-task", title: "按天自动重置的每日任务打卡（点击切换今日完成状态）" }) : ""}
     ${sortBtn("name", "窗口名称", "name")}
     ${c.group ? plainTh("group", "所属模块") : ""}
     ${c.last_opened ? sortBtn("last_opened", "最近打开时间", "last_opened") : ""}
+    ${c.task_checked_at ? sortBtn("task_checked_at", "完成时间", "task_checked_at") : ""}
     ${c.proxy ? plainTh("proxy", "代理 IP") : ""}
     ${c.remark ? plainTh("remark", "备注") : ""}
     ${c.created ? sortBtn("created_at", "创建时间", "created_at") : ""}
@@ -190,6 +246,20 @@ function filtered() {
   else if (state.moduleKey) list = list.filter((p) => profileModulesOf(p).includes(state.moduleKey));
 
   if (state.tag) list = list.filter((p) => (p.tags || []).includes(state.tag));
+
+  if (dailyTaskFeatureActive()) {
+    if (state.taskStatus === "checked") list = list.filter((p) => isDailyTaskDoneToday(p));
+    else if (state.taskStatus === "unchecked") list = list.filter((p) => !isDailyTaskDoneToday(p));
+
+    if (state.taskDate === "today") list = list.filter((p) => dayDiffFromToday(p.task_checked_at) === 0);
+    else if (state.taskDate === "yesterday") list = list.filter((p) => dayDiffFromToday(p.task_checked_at) === 1);
+    else if (state.taskDate === "7d") {
+      list = list.filter((p) => {
+        const d = dayDiffFromToday(p.task_checked_at);
+        return d !== null && d >= 0 && d < 7;
+      });
+    } else if (state.taskDate === "never") list = list.filter((p) => !p.task_checked_at);
+  }
 
   if (q) {
     if (state.field === "sequence") {
@@ -220,13 +290,14 @@ function filtered() {
     name: (p) => p.name,
     created_at: (p) => p.created_at,
     last_opened: (p) => p.last_opened_at || "",
+    task_checked_at: (p) => p.task_checked_at || "",
     open_count: (p) => p.open_count || 0,
   }[state.sort];
   if (key) {
     list = list.toSorted((a, b) => {
       const av = key(a), bv = key(b);
       if (av === bv) return 0;
-      if (state.sort === "last_opened" && (!av || !bv)) return av ? -1 : 1;
+      if ((state.sort === "last_opened" || state.sort === "task_checked_at") && (!av || !bv)) return av ? -1 : 1;
       return av > bv ? dir : -dir;
     });
   }
@@ -371,6 +442,7 @@ function rowHtml(p, index) {
   return `<tr class="${state.selected.has(p.id) ? "selected" : ""}" data-profile-id="${p.id}" draggable="true">
     <td class="col-select"><input type="checkbox" data-select="${p.id}" ${state.selected.has(p.id) ? "checked" : ""} aria-label="选择 ${esc(p.name)}"></td>
     ${c.sequence ? `<td class="dim seq-cell" title="点击数字修改序号，或拖动行调整顺序"><button type="button" class="seq-num-btn" data-action="edit-seq" data-id="${p.id}" title="点击输入目标序号">${profileSeq(p.id)}</button></td>` : ""}
+    ${c.daily_task ? dailyTaskCellHtml(p) : ""}
     <td class="profile-identity">
       <div class="cell-name">
         <div class="cell-name-top">
@@ -390,6 +462,7 @@ function rowHtml(p, index) {
       </div>` : `<span class="muted">—</span>`}
     </td>` : ""}
     ${c.last_opened ? `<td class="muted nowrap">${lastOpenedHtml(p.last_opened_at)}</td>` : ""}
+    ${c.task_checked_at ? `<td class="muted nowrap">${formatTaskCheckedAtHtml(p.task_checked_at)}</td>` : ""}
     ${c.proxy ? `<td>
       <div class="ip-cell">
         ${proxy.badgeHtml || `<span class="badge">${proxy.flag || icon("globe")}</span>`}
@@ -557,8 +630,37 @@ function renderList() {
   }
   $("batchBar").hidden = state.selected.size === 0;
   $("selCount").textContent = state.selected.size;
+  const taskOn = dailyTaskFeatureActive();
+  if ($("batchDailyCheckBtn")) $("batchDailyCheckBtn").hidden = !taskOn;
+  if ($("batchDailyUncheckBtn")) $("batchDailyUncheckBtn").hidden = !taskOn;
+  syncDailyTaskBar();
   renderFilterBar();
   renderQuota();
+}
+
+function syncDailyTaskBar() {
+  const bar = $("dailyTaskBar");
+  if (!bar) return;
+  const active = dailyTaskFeatureActive();
+  bar.hidden = !active;
+  if (!active) return;
+
+  const allProfiles = state.profiles.filter((p) => !isPersonalBrowser(p));
+  const total = allProfiles.length;
+  const doneToday = allProfiles.filter((p) => isDailyTaskDoneToday(p)).length;
+  const pct = total > 0 ? Math.min(100, (doneToday / total) * 100) : 0;
+
+  if ($("taskStatusFilter")) $("taskStatusFilter").value = state.taskStatus || "all";
+  if ($("taskDateFilter")) $("taskDateFilter").value = state.taskDate || "all";
+  if ($("dailyTaskCount")) {
+    $("dailyTaskCount").textContent = `今日完成 ${doneToday} / ${total}`;
+  }
+  if ($("dailyTaskFill")) {
+    $("dailyTaskFill").style.width = `${pct.toFixed(1)}%`;
+  }
+  if ($("clearTodayTasksBtn")) {
+    $("clearTodayTasksBtn").disabled = doneToday === 0;
+  }
 }
 
 function pagerNavHtml(current, total, attr) {
@@ -682,6 +784,16 @@ function renderFilterBar() {
   if (state.tag) {
     chips.push(`<span class="chip">标签：${esc(state.tag)}<button data-clear="tag" aria-label="清除标签筛选">${icon("x")}</button></span>`);
   }
+  if (dailyTaskFeatureActive()) {
+    if (state.taskStatus && state.taskStatus !== "all") {
+      const lbl = state.taskStatus === "checked" ? "今日已完成" : "未打勾";
+      chips.push(`<span class="chip">任务：${lbl}<button data-clear="taskStatus" aria-label="清除任务状态筛选">${icon("x")}</button></span>`);
+    }
+    if (state.taskDate && state.taskDate !== "all") {
+      const dateLabels = { today: "今天", yesterday: "昨天", "7d": "近 7 天", never: "从未" };
+      chips.push(`<span class="chip">完成日期：${dateLabels[state.taskDate] || state.taskDate}<button data-clear="taskDate" aria-label="清除完成日期筛选">${icon("x")}</button></span>`);
+    }
+  }
   if (state.q) {
     if (state.field === "sequence") {
       const seqOpLabels = { range: "范围", equals: "等于", gt: ">", lt: "<", gte: "≥", lte: "≤" };
@@ -716,6 +828,8 @@ $("windowEmptyReset").onclick = () => {
   state.moduleKey = "";
   state.tag = "";
   state.q = "";
+  state.taskStatus = "all";
+  state.taskDate = "all";
   $("searchInput").value = "";
   setTab("all");
 };
@@ -726,10 +840,58 @@ $("filterChips").addEventListener("click", (e) => {
   if (what === "group" || what === "all") state.groupId = "";
   if (what === "module" || what === "all") state.moduleKey = "";
   if (what === "tag" || what === "all") state.tag = "";
+  if (what === "taskStatus" || what === "all") state.taskStatus = "all";
+  if (what === "taskDate" || what === "all") state.taskDate = "all";
   if (what === "q" || what === "all") { state.q = ""; $("searchInput").value = ""; }
   state.pageNo = 1;
   renderList();
 });
+
+if ($("taskStatusFilter")) {
+  $("taskStatusFilter").addEventListener("change", (e) => {
+    state.taskStatus = e.target.value || "all";
+    state.pageNo = 1;
+    renderList();
+  });
+}
+if ($("taskDateFilter")) {
+  $("taskDateFilter").addEventListener("change", (e) => {
+    state.taskDate = e.target.value || "all";
+    state.pageNo = 1;
+    renderList();
+  });
+}
+if ($("clearTodayTasksBtn")) {
+  $("clearTodayTasksBtn").addEventListener("click", async () => {
+    const doneCount = state.profiles.filter((p) => !isPersonalBrowser(p) && isDailyTaskDoneToday(p)).length;
+    if (!doneCount) return;
+    const ok = await askConfirm({
+      title: "清空今日任务打勾",
+      text: `确定将今日已完成的 <b>${doneCount}</b> 个环境全部重置为未打勾吗？昨天及更早的历史完成时间不受影响。`,
+      okText: "清空今日",
+      danger: true,
+    });
+    if (!ok) return;
+    const btn = $("clearTodayTasksBtn");
+    btn.disabled = true;
+    try {
+      const res = await api("/profiles/daily-check/clear-today", {
+        method: "POST",
+        body: JSON.stringify({ tz_offset_minutes: new Date().getTimezoneOffset() }),
+      });
+      const clearedSet = new Set(res?.ids || []);
+      for (const p of state.profiles) {
+        if (clearedSet.has(p.id)) p.task_checked_at = null;
+      }
+      renderList();
+      toast(`已清空今日 ${res?.cleared || 0} 个环境的打勾记录`);
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      syncDailyTaskBar();
+    }
+  });
+}
 
 let searchTimer;
 $("searchInput").addEventListener("input", (e) => {
@@ -825,6 +987,10 @@ pop.addEventListener("change", (e) => {
   const box = e.target.closest("[data-col]");
   if (!box) return;
   state.columns[box.dataset.col] = box.checked ? 1 : 0;
+  if (!dailyTaskFeatureActive()) {
+    state.taskStatus = "all";
+    state.taskDate = "all";
+  }
   localStorage.setItem(COLUMNS_STORAGE_KEY, JSON.stringify(state.columns));
   renderList();
 });

@@ -1478,6 +1478,64 @@ body.is-col-resizing, body.is-col-resizing * { cursor: col-resize !important; us
 .seq-inline-input::-webkit-inner-spin-button,
 .seq-inline-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 
+/* 今日任务可选列与联动打卡条（默认隐藏） */
+.daily-task-bar {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 14px;
+  padding: 8px 16px; border-bottom: 1px solid var(--border-soft);
+  background: color-mix(in srgb, var(--panel-2) 65%, var(--panel));
+}
+.daily-task-bar[hidden] { display: none; }
+.daily-task-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.daily-task-sel {
+  height: 28px; min-width: 126px; padding: 0 24px 0 9px; font-size: 12px; border-radius: 7px;
+}
+.daily-task-progress { display: flex; align-items: center; gap: 10px; margin-inline-start: auto; flex-wrap: wrap; }
+.daily-task-count {
+  font-size: 12px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.daily-task-track {
+  width: 104px; height: 6px; border-radius: 999px; overflow: hidden;
+  background: color-mix(in srgb, var(--border) 75%, transparent);
+}
+.daily-task-fill {
+  display: block; height: 100%; border-radius: inherit;
+  background: linear-gradient(90deg, #10b981, #059669);
+  transition: width .22s ease;
+}
+.daily-task-clear { height: 26px; padding: 0 9px; font-size: 11.5px; color: var(--muted); }
+.daily-task-clear:hover:not(:disabled) { color: var(--err); }
+.daily-task-clear:disabled { opacity: .45; cursor: not-allowed; }
+#profileTable th.col-daily-task, #profileTable td.daily-task-cell { text-align: center; padding-left: 6px; padding-right: 6px; }
+.daily-check-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; padding: 0; border-radius: 999px;
+  border: 1.5px solid color-mix(in srgb, var(--dim) 55%, var(--border));
+  background: transparent; color: transparent; cursor: pointer; vertical-align: middle;
+  transition: background .14s ease, border-color .14s ease, color .14s ease, transform .1s ease, box-shadow .14s ease;
+}
+.daily-check-btn:hover {
+  border-color: #10b981;
+  background: rgba(16, 185, 129, .09);
+  color: #10b981;
+}
+.daily-check-btn:active { transform: scale(.92); }
+.daily-check-btn:focus-visible { outline: 2px solid #10b981; outline-offset: 2px; }
+.daily-check-btn.is-done {
+  border-color: #10b981;
+  background: #10b981;
+  color: #ffffff;
+  box-shadow: 0 1px 3px rgba(16, 185, 129, .30);
+}
+.daily-check-btn.is-done:hover {
+  border-color: #059669;
+  background: #059669;
+  color: #ffffff;
+}
+.daily-check-ico { width: 12px; height: 12px; display: block; }
+.task-done-time { font-variant-numeric: tabular-nums; font-size: 12px; }
+.task-done-time.is-today { color: #059669; font-weight: 500; }
+:root[data-mode="dark"] .task-done-time.is-today { color: #34d399; }
+
 /* ---------------- dropdown / popover ---------------- */
 .pop {
   position: fixed; z-index: 60; min-width: 168px; padding: 5px;

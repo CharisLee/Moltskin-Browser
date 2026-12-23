@@ -43,8 +43,10 @@ $("skipContent").onclick = (event) => {
 
 const COLUMNS = [
   { key: "sequence", label: "序号" },
+  { key: "daily_task", label: "今日任务", visible: 0 },
   { key: "group", label: "所属模块" },
   { key: "last_opened", label: "最近打开时间" },
+  { key: "task_checked_at", label: "完成时间", visible: 0 },
   { key: "proxy", label: "代理 IP" },
   { key: "remark", label: "备注", visible: 0 },
   { key: "created", label: "创建时间", visible: 0 },
@@ -67,7 +69,7 @@ function loadColumns() {
 }
 
 const SORT_STORAGE_KEY = "moltskin.sort.v1";
-const VALID_SORT_KEYS = new Set(["sequence", "name", "created_at", "last_opened", "open_count"]);
+const VALID_SORT_KEYS = new Set(["sequence", "name", "created_at", "last_opened", "task_checked_at", "open_count"]);
 function loadSortPref() {
   try {
     const saved = JSON.parse(localStorage.getItem(SORT_STORAGE_KEY) || "null");
@@ -87,8 +89,10 @@ const COL_WIDTH_STORAGE_KEY = "moltskin.colWidths.v1";
 const COL_WIDTH_SPEC = {
   name: { def: 256, min: 180, max: 720 },
   sequence: { def: 54, min: 46, max: 120 },
+  daily_task: { def: 68, min: 56, max: 110 },
   group: { def: 128, min: 88, max: 320 },
   last_opened: { def: 160, min: 110, max: 260 },
+  task_checked_at: { def: 122, min: 92, max: 200 },
   proxy: { def: 230, min: 140, max: 420 },
   remark: { def: 156, min: 80, max: 480 },
   created_at: { def: 118, min: 92, max: 220 },
@@ -226,6 +230,7 @@ const state = {
   profiles: [], proxies: [], groups: [], stats: null, tags: [], engine: null,
   extensions: [], schedules: [],
   tab: "all", q: "", field: "all", op: "contains", groupId: "", moduleKey: "", tag: "",
+  taskStatus: "all", taskDate: "all",
   sort: _initSortPref.sort, order: _initSortPref.order,
   pageNo: 1, pageSize: loadPageSizePref(),
   view: preferredView(),
@@ -276,6 +281,8 @@ const ACTION_LABEL = {
   "profile.stop": "关闭环境",
   "profile.proxy_assign": "分配代理",
   "profile.move": "调整窗口序号",
+  "profile.daily_check_batch": "批量标记今日任务",
+  "profile.daily_check_clear_today": "清空今日任务打勾",
   "profile.batch_update": "批量修改环境",
   "session.start": "会话开始",
   "session.stop": "会话结束",

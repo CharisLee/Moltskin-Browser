@@ -36,6 +36,7 @@ _PROFILE_COLLECTION_SEGMENTS = frozenset({
     "batch",
     "batch-async",
     "clear-cache",
+    "daily-check",
     "reorder",
     "preset-preview",
 })
@@ -57,6 +58,7 @@ _PROFILE_ID_KEYS = frozenset({
 })
 _GENERIC_ID_ACL_PREFIXES = (
     "/api/v1/profiles/batch",
+    "/api/v1/profiles/daily-check",
     "/api/v1/profiles/reorder",
     "/api/v1/profiles/clear-cache",
     "/api/v1/trash/profiles/",

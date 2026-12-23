@@ -136,6 +136,7 @@ CREATE TABLE IF NOT EXISTS profiles (
   status           TEXT NOT NULL DEFAULT 'draft',
   last_session_id  TEXT,
   last_opened_at   TEXT,
+  task_checked_at  TEXT,
   open_count       INTEGER NOT NULL DEFAULT 0,
   created_at       TEXT NOT NULL,
   updated_at       TEXT NOT NULL
@@ -2183,6 +2184,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
         "sms_phone": "TEXT NOT NULL DEFAULT ''",
         "badge_text": "TEXT NOT NULL DEFAULT ''",
         "badge_color": "TEXT NOT NULL DEFAULT ''",
+        "task_checked_at": "TEXT",
     }
     for name, ddl in additions.items():
         if name not in columns:
@@ -2278,6 +2280,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
                   status           TEXT NOT NULL DEFAULT 'draft',
                   last_session_id  TEXT,
                   last_opened_at   TEXT,
+                  task_checked_at  TEXT,
                   open_count       INTEGER NOT NULL DEFAULT 0,
                   created_at       TEXT NOT NULL,
                   updated_at       TEXT NOT NULL

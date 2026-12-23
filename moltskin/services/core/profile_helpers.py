@@ -255,6 +255,7 @@ def serialize_profile(
         ),
         "last_session_id": row["last_session_id"],
         "last_opened_at": row["last_opened_at"],
+        "task_checked_at": row["task_checked_at"] if "task_checked_at" in row.keys() else None,
         "open_count": row["open_count"] if "open_count" in row.keys() else 0,
         "agent_control": (
             memory_governor.get_agent_control(row["id"])

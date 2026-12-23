@@ -11,6 +11,7 @@ async function handleProfileAction(e) {
   const { action, id } = el.dataset;
   if (action === "detail") return openDetail(id);
   if (action === "edit-seq") return beginInlineSeqEdit(id, el);
+  if (action === "toggle-daily-task") return toggleDailyTaskCheck(id);
   if (action === "quick-module") return openModulePicker([id]);
   if (action === "quick-group") return openQuickGroupModal([id]);
   if (action === "quick-proxy") return openQuickProxyModal(id, el.dataset.seq);
@@ -59,6 +60,29 @@ async function handleProfileAction(e) {
 }
 $("rows").addEventListener("click", handleProfileAction);
 $("cards").addEventListener("click", handleProfileAction);
+
+async function toggleDailyTaskCheck(id) {
+  const p = state.profiles.find((x) => x.id === id);
+  if (!p) return;
+  const nextChecked = !isDailyTaskDoneToday(p);
+  const prevTs = p.task_checked_at;
+  p.task_checked_at = nextChecked ? new Date().toISOString() : null;
+  renderList();
+  try {
+    const updated = await api(`/profiles/${id}/daily-check`, {
+      method: "PATCH",
+      body: JSON.stringify({ checked: nextChecked }),
+    });
+    if (updated && "task_checked_at" in updated) {
+      p.task_checked_at = updated.task_checked_at;
+      renderList();
+    }
+  } catch (err) {
+    p.task_checked_at = prevTs;
+    renderList();
+    toast(err.message, true);
+  }
+}
 
 function beginInlineSeqEdit(id, btnEl) {
   if (!btnEl || btnEl.dataset.editing === "1") return;
@@ -291,6 +315,26 @@ async function runBatch(action) {
   }
   if (action === "move") {
     return openQuickGroupModal(ids, { fromBatch: true });
+  }
+  if (action === "daily-check" || action === "daily-uncheck") {
+    const checked = action === "daily-check";
+    try {
+      const res = await api("/profiles/daily-check/batch", {
+        method: "POST",
+        body: JSON.stringify({ ids, checked }),
+      });
+      const idSet = new Set(ids);
+      const nextTs = checked ? (res?.task_checked_at || new Date().toISOString()) : null;
+      for (const p of state.profiles) {
+        if (idSet.has(p.id)) p.task_checked_at = nextTs;
+      }
+      state.selected.clear();
+      renderList();
+      toast(checked ? `已标记 ${res?.updated || ids.length} 个环境今日完成` : `已取消 ${res?.updated || ids.length} 个环境的今日完成标记`);
+    } catch (err) {
+      toast(err.message, true);
+    }
+    return;
   }
 
   if (action === "trash") {
