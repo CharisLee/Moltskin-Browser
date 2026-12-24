@@ -69,6 +69,8 @@ class _AsyncLoopbackWebSocket:
         self._writer = writer
         self._timeout = max(0.5, float(timeout))
         self.read_deadline: float | None = None
+        self._buf = bytearray()
+        self._fragments = bytearray()
 
     @classmethod
     async def connect(cls, port: int, path: str, timeout: float = 30.0) -> "_AsyncLoopbackWebSocket":
@@ -133,18 +135,55 @@ class _AsyncLoopbackWebSocket:
         if headers.get("sec-websocket-accept") != expected_accept:
             raise CDPError("CDP_HANDSHAKE_FAILED", "WebSocket 握手校验失败", 502)
 
-    async def _read_exact(self, n: int) -> bytes:
-        if n <= 0:
-            return b""
-        timeout = self._timeout
+    def _try_pop_frame(self) -> tuple[bool, int, bytes] | None:
+        buf = self._buf
+        buf_len = len(buf)
+        if buf_len < 2:
+            return None
+        b0, b1 = buf[0], buf[1]
+        fin = bool(b0 & 0x80)
+        opcode = b0 & 0x0F
+        masked = bool(b1 & 0x80)
+        length = b1 & 0x7F
+        offset = 2
+        if length == 126:
+            if buf_len < offset + 2:
+                return None
+            length = struct.unpack("!H", buf[offset : offset + 2])[0]
+            offset += 2
+        elif length == 127:
+            if buf_len < offset + 8:
+                return None
+            length = struct.unpack("!Q", buf[offset : offset + 8])[0]
+            offset += 8
+        mask_len = 4 if masked else 0
+        frame_end = offset + mask_len + length
+        if buf_len < frame_end:
+            return None
+        mask_key = bytes(buf[offset : offset + 4]) if masked else b""
+        payload_start = offset + mask_len
+        data = bytes(buf[payload_start:frame_end]) if length else b""
+        del buf[:frame_end]
+        if masked:
+            data = _mask_ws_payload(data, mask_key)
+        return fin, opcode, data
+
+    async def _fill_buf(self, *, timeout: float | None = None) -> None:
+        eff_timeout = self._timeout if timeout is None else max(0.01, float(timeout))
         if self.read_deadline is not None:
-            timeout = min(timeout, self.read_deadline - time.monotonic())
+            remaining = self.read_deadline - time.monotonic()
+            if remaining <= 0:
+                raise CDPError("CDP_TIMEOUT", "等待浏览器调试响应超时", 504)
+            eff_timeout = min(eff_timeout, remaining)
         try:
-            return await asyncio.wait_for(self._reader.readexactly(n), timeout=timeout)
+            chunk = await asyncio.wait_for(self._reader.read(65536), timeout=eff_timeout)
         except asyncio.TimeoutError as exc:
             raise CDPError("CDP_TIMEOUT", "等待浏览器调试响应超时", 504) from exc
-        except (asyncio.IncompleteReadError, OSError) as exc:
+        except OSError as exc:
             raise CDPError("CDP_CLOSED", "浏览器调试连接已关闭", 409) from exc
+        if not chunk:
+            raise CDPError("CDP_CLOSED", "浏览器调试连接已关闭", 409)
+        self._buf.extend(chunk)
 
     async def _send_frame(self, opcode: int, payload: bytes) -> None:
         mask_key = os.urandom(4)
@@ -172,23 +211,19 @@ class _AsyncLoopbackWebSocket:
         raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         await self._send_frame(0x1, raw)
 
-    async def recv_json(self) -> dict[str, Any]:
-        fragments = bytearray()
+    async def recv_json(self, *, timeout: float | None = None) -> dict[str, Any]:
+        call_deadline = (time.monotonic() + max(0.05, float(timeout))) if timeout is not None else None
         while True:
-            b0, b1 = await self._read_exact(2)
-            fin = bool(b0 & 0x80)
-            opcode = b0 & 0x0F
-            masked = bool(b1 & 0x80)
-            length = b1 & 0x7F
-            if length == 126:
-                length = struct.unpack("!H", await self._read_exact(2))[0]
-            elif length == 127:
-                length = struct.unpack("!Q", await self._read_exact(8))[0]
-            mask_key = await self._read_exact(4) if masked else b""
-            data = await self._read_exact(length) if length else b""
-            if masked:
-                data = _mask_ws_payload(data, mask_key)
-
+            frame = self._try_pop_frame()
+            if frame is None:
+                step_timeout: float | None = None
+                if call_deadline is not None:
+                    step_timeout = call_deadline - time.monotonic()
+                    if step_timeout <= 0:
+                        raise CDPError("CDP_TIMEOUT", "等待浏览器调试响应超时", 504)
+                await self._fill_buf(timeout=step_timeout)
+                continue
+            fin, opcode, data = frame
             if opcode == 0x8:  # Close
                 raise CDPError("CDP_CLOSED", "浏览器调试连接已关闭", 409)
             if opcode == 0x9:  # Ping -> Pong
@@ -197,9 +232,11 @@ class _AsyncLoopbackWebSocket:
             if opcode == 0xA:  # Pong
                 continue
             if opcode in (0x0, 0x1, 0x2):
-                fragments.extend(data)
+                self._fragments.extend(data)
                 if fin:
-                    return json.loads(fragments.decode("utf-8"))
+                    raw = bytes(self._fragments)
+                    self._fragments.clear()
+                    return json.loads(raw.decode("utf-8"))
 
     async def close(self) -> None:
         try:
@@ -237,9 +274,13 @@ class AsyncCDPBrowserSession:
         if timeout is None:
             return await self._ws.recv_json()
         try:
-            return await asyncio.wait_for(self._ws.recv_json(), timeout=max(0.05, float(timeout)))
+            return await self._ws.recv_json(timeout=max(0.05, float(timeout)))
         except asyncio.TimeoutError:
             return None
+        except CDPError as exc:
+            if exc.code == "CDP_TIMEOUT":
+                return None
+            raise
 
     async def send_async(
         self,
@@ -554,6 +595,7 @@ async def fill(
     submit: bool = False,
     humanize_input: bool | str | None = True,
     speed: float = 1.0,
+    expected_origin: str = "",
 ) -> dict[str, Any]:
     if not selector:
         raise CDPError("MISSING_SELECTOR", "fill 需要提供 selector", 422)
@@ -568,6 +610,7 @@ async def fill(
                 submit=submit,
                 humanize_input=humanize_input,
                 speed=speed,
+                expected_origin=expected_origin,
             ),
         )
 
@@ -715,11 +758,18 @@ async def press_key(
     target_id: str = "",
     humanize_input: bool | str | None = True,
     speed: float = 1.0,
+    expected_origin: str = "",
 ) -> dict[str, Any]:
     async with AsyncCDPBrowserSession(profile_dir) as session:
         return await cdp_ops.run_async(
             session,
-            cdp_ops.press_key_op(key, target_id=target_id, humanize_input=humanize_input, speed=speed),
+            cdp_ops.press_key_op(
+                key,
+                target_id=target_id,
+                humanize_input=humanize_input,
+                speed=speed,
+                expected_origin=expected_origin,
+            ),
         )
 
 

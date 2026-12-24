@@ -164,17 +164,24 @@ def test_native_platform_is_consistent(preset):
     assert values["data"]["platform"] == expected["platform"]
     assert values["data"]["high"]["architecture"] == expected["architecture"]
     assert values["data"]["high"]["bitness"] == "64"
-    assert values["data"]["high"]["platformVersion"] == expected["platform_version"]
+    # Real Linux Chrome always reports empty Sec-CH-UA-Platform-Version ("")
+    # (fixed in v117; pre-v117 CI kernels reported "6.8.0").
+    allowed_pvs = (
+        ("", expected["platform_version"])
+        if preset.startswith("linux:")
+        else (expected["platform_version"],)
+    )
+    assert values["data"]["high"]["platformVersion"] in allowed_pvs
 
     hinted = [
         request for request in requests
-        if request.get("sec-ch-ua-platform-version")
+        if "sec-ch-ua-platform-version" in request
     ]
     assert hinted, requests
     assert hinted[-1]["sec-ch-ua-platform"] == f'"{expected["platform"]}"'
     assert hinted[-1]["sec-ch-ua-arch"] == f'"{expected["architecture"]}"'
     assert hinted[-1]["sec-ch-ua-bitness"] == '"64"'
-    assert hinted[-1]["sec-ch-ua-platform-version"] == f'"{expected["platform_version"]}"'
+    assert hinted[-1]["sec-ch-ua-platform-version"] in {f'"{v}"' for v in allowed_pvs}
 
 
 @pytest.mark.skipif(

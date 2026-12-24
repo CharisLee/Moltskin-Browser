@@ -100,7 +100,7 @@ index 0513dec6f9..bc87e60f17 100644
  }
  
 diff --git a/chrome/browser/taskbar/taskbar_decorator_win.cc b/chrome/browser/taskbar/taskbar_decorator_win.cc
-index 75904415b2..0a1dd3a410 100644
+index 75904415b2..4b4e9b51f3 100644
 --- a/chrome/browser/taskbar/taskbar_decorator_win.cc
 +++ b/chrome/browser/taskbar/taskbar_decorator_win.cc
 @@ -13,6 +13,7 @@
@@ -111,7 +111,7 @@ index 75904415b2..0a1dd3a410 100644
  #include "base/functional/bind.h"
  #include "base/location.h"
  #include "base/numerics/safe_conversions.h"
-@@ -194,6 +195,66 @@ void DrawTaskbarDecoration(gfx::NativeWindow window, const gfx::Image* image) {
+@@ -194,6 +195,77 @@ void DrawTaskbarDecoration(gfx::NativeWindow window, const gfx::Image* image) {
  }
  
  void UpdateTaskbarDecoration(Profile* profile, gfx::NativeWindow window) {
@@ -158,7 +158,18 @@ index 75904415b2..0a1dd3a410 100644
 +      paint.setAntiAlias(true);
 +      paint.setColor(SK_ColorWHITE);
 +      SkFont font = skia::DefaultFont();
-+      std::string short_txt = badge_utf8.substr(0, 4);
++      // Truncate by UTF-16 code units (preserving surrogate pairs) rather than
++      // raw UTF-8 bytes so CJK badges (e.g. "主号") never split mid-character.
++      std::u16string short_u16 = base::UTF8ToUTF16(badge_utf8);
++      if (short_u16.size() > 4) {
++        size_t cut = 4;
++        if (cut > 0 && short_u16[cut - 1] >= 0xD800 &&
++            short_u16[cut - 1] <= 0xDBFF) {
++          --cut;
++        }
++        short_u16.resize(cut);
++      }
++      std::string short_txt = base::UTF16ToUTF8(short_u16);
 +      SkRect bounds;
 +      int text_size = 11;
 +      do {
@@ -486,7 +497,7 @@ index 211453abc0..defd94d25a 100644
      "//chrome/browser/ui/tabs:tab_strip",
      "//chrome/browser/ui/tabs:tab_strip_model_observer",
 diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
-index 92f0a46aa4..dc0f783e95 100644
+index 92f0a46aa4..3a2cb4483c 100644
 --- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
 +++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
 @@ -20,6 +20,7 @@
@@ -769,7 +780,7 @@ index 92f0a46aa4..dc0f783e95 100644
 +        GetMoltskinSwitchUTF8(cmd, "moltskin-profile-label");
 +    if (!label_utf8.empty()) {
 +      if (label_utf8.size() > 64) {
-+        label_utf8.resize(64);
++        base::TruncateUTF8ToByteSize(label_utf8, 64, &label_utf8);
 +      }
 +      std::u16string label16 = base::UTF8ToUTF16(label_utf8);
 +      if (!label16.empty()) {

@@ -199,10 +199,12 @@ def test_native_font_filter_hides_macos_families():
     assert filtered["georgia"] != filtered["monospace"]
 
     assert baseline_apis["checks"]["PingFang HK"] is True
-    assert filtered_apis["checks"]["PingFang HK"] is False
-    assert filtered_apis["checks"]["Helvetica"] is False
+    # W3C CSS Font Loading: v117+ returns True for unknown/blocked system fonts
+    # (matching real Chrome and removing the 1-line document.fonts.check detector),
+    # while FontFace(local(...)) and Canvas width fallback strictly enforce blocking.
     assert filtered_apis["checks"]["Arial"] is True
     assert filtered_apis["loads"]["PingFang HK"] == "error"
+    assert filtered_apis["loads"]["Helvetica"] == "error"
     assert filtered_apis["loads"]["Arial"] == "loaded"
 
 
@@ -330,14 +332,13 @@ def test_native_macos_font_filter_preserves_factory_baseline_and_varies_optional
 
     # Unlisted/private and Windows-only fonts remain strictly blocked.
     for blocked in ("Segoe UI", "MoltskinPrivateUnlistedFont"):
-        assert pure_factory[blocked]["check"] is False
-        assert seed_a1[blocked]["check"] is False
-        assert seed_b[blocked]["check"] is False
+        assert pure_factory[blocked]["canvas"] is False
+        assert seed_a1[blocked]["canvas"] is False
+        assert seed_b[blocked]["canvas"] is False
 
     # Cross-OS Windows profile (even when seeded) must still hide macOS-exclusive fonts.
     for mac_only in ("Helvetica", "PingFang SC", "Chalkduster", "Papyrus", "Zapfino"):
         assert win_seeded[mac_only]["canvas"] is False, (mac_only, win_seeded[mac_only])
-        assert win_seeded[mac_only]["check"] is False, (mac_only, win_seeded[mac_only])
 
     # Same seed is bit-for-bit deterministic; different seeds produce distinct optional subsets.
     opt_names = [
@@ -347,12 +348,12 @@ def test_native_macos_font_filter_preserves_factory_baseline_and_varies_optional
     ]
     present_opt = [f for f in opt_names if unfiltered[f]["canvas"]]
     if present_opt:
-        assert [seed_a1[f]["check"] for f in present_opt] == [seed_a2[f]["check"] for f in present_opt]
-        assert [seed_a1[f]["check"] for f in present_opt] != [seed_b[f]["check"] for f in present_opt]
+        assert [seed_a1[f]["canvas"] for f in present_opt] == [seed_a2[f]["canvas"] for f in present_opt]
+        assert [seed_a1[f]["canvas"] for f in present_opt] != [seed_b[f]["canvas"] for f in present_opt]
         # Paired .ttc assets must toggle together.
         for sc, tc in (("Baoli SC", "Baoli TC"), ("Kaiti SC", "Kaiti TC"),
                        ("Hannotate SC", "Hannotate TC"), ("HanziPen SC", "HanziPen TC")):
             if sc in present_opt and tc in present_opt:
-                assert seed_a1[sc]["check"] == seed_a1[tc]["check"]
+                assert seed_a1[sc]["canvas"] == seed_a1[tc]["canvas"]
                 assert seed_b[sc]["check"] == seed_b[tc]["check"]
 

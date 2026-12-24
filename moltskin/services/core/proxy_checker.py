@@ -835,13 +835,20 @@ def _race_direct_probe_urls(
             return None, None, str(exc)
 
     last_error: str | None = None
+    fallback_result: tuple[dict[str, Any], int] | None = None
     pool = ThreadPoolExecutor(max_workers=min(4, len(urls)), thread_name_prefix="moltskin-ip-probe")
     futures = [pool.submit(_probe_one, u) for u in urls]
     try:
         for fut in as_completed(futures, timeout=eff_timeout + 0.5):
             try:
                 parsed, latency_ms = fut.result()
-                return parsed, latency_ms, None
+                # Prefer geo-complete responses (country + timezone) so fast
+                # IP-only endpoints like checkip.amazonaws.com / ipify do not
+                # poison the 5-minute direct-IP cache with country=None.
+                if parsed.get("country") and parsed.get("timezone"):
+                    return parsed, latency_ms, None
+                if fallback_result is None:
+                    fallback_result = (parsed, latency_ms)
             except Exception as exc:  # noqa: BLE001
                 last_error = str(exc)
     except Exception as exc:  # noqa: BLE001 - TimeoutError or transient pool error
@@ -850,6 +857,8 @@ def _race_direct_probe_urls(
         for fut in futures:
             fut.cancel()
         pool.shutdown(wait=False, cancel_futures=True)
+    if fallback_result is not None:
+        return fallback_result[0], fallback_result[1], None
     return None, None, last_error
 
 

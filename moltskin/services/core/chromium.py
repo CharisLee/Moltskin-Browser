@@ -284,10 +284,23 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
         args.append(f"--{GEOLOCATION_SPOOF_CAPABILITY}={lat:.6f},{lon:.6f},{acc:.1f}")
     if hardware_reporting == "limited":
         args.append("--" + HARDWARE_REPORTING_CAPABILITY)
-    if hardware_concurrency:
-        args.append(f"--moltskin-hardware-concurrency={hardware_concurrency}")
-    if device_memory:
-        args.append(f"--moltskin-device-memory={device_memory}")
+    target_family = _platform_family(chromium_platform)
+    cross_os = target_family != _host_platform_family()
+    eff_cores = hardware_concurrency
+    eff_mem = device_memory
+    if HARDWARE_PROFILE_CAPABILITY in capabilities and hardware_reporting != "limited":
+        if not eff_cores:
+            chip_label = chromium_webgl.partition("|")[0] if chromium_webgl else ""
+            if chip_label in _APPLE_SILICON_DEFAULT_CORES:
+                eff_cores = _APPLE_SILICON_DEFAULT_CORES[chip_label]
+            elif cross_os or target_family in ("android", "ios"):
+                eff_cores = 6 if target_family == "ios" else 8
+        if not eff_mem and (cross_os or target_family in ("android", "ios")):
+            eff_mem = 4 if target_family == "ios" else 8
+    if eff_cores:
+        args.append(f"--moltskin-hardware-concurrency={eff_cores}")
+    if eff_mem:
+        args.append(f"--moltskin-device-memory={eff_mem}")
     effective_hardware_seed = hardware_seed
     if not effective_hardware_seed and profile_dir.name.startswith("pf_"):
         effective_hardware_seed = _noise_seed("hardware", profile_dir.name)
@@ -308,8 +321,6 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
     blink_settings: list[str] = []
     if block_images:
         blink_settings.append("imagesEnabled=false")
-    target_family = _platform_family(chromium_platform)
-    cross_os = target_family != _host_platform_family()
     if target_family in ("android", "ios"):
         args.extend(["--touch-events=enabled", "--enable-viewport"])
         blink_settings.extend([
@@ -317,6 +328,15 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
             "availablePointerTypes=2",
             "primaryHoverType=1",
             "availableHoverTypes=1",
+        ])
+    elif cross_os and target_family == "macos":
+        # Real MacBooks never expose touchscreen / coarse pointer capability.
+        args.append("--touch-events=disabled")
+        blink_settings.extend([
+            "primaryPointerType=4",
+            "availablePointerTypes=4",
+            "primaryHoverType=2",
+            "availableHoverTypes=2",
         ])
     if blink_settings:
         args.append("--blink-settings=" + ",".join(blink_settings))
@@ -345,19 +365,35 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
     )
     if chromium_user_agent and not skip_redundant_ua:
         args.append(f"--user-agent={chromium_user_agent}")
-    if browser_window_size:
-        args.append("--window-size=" + browser_window_size.replace("x", ","))
+    effective_window_size = browser_window_size
+    screen_avail: str | None = None
     if chromium_screen:
         screen_value = chromium_screen
         if "|" not in screen_value and SCREEN_AVAIL_CAPABILITY in capabilities:
             avail_map = config.CHROMIUM_SCREEN_AVAIL.get(
-                _platform_family(chromium_platform),
+                target_family,
                 config.CHROMIUM_SCREEN_AVAIL["windows"],
             )
-            avail = avail_map.get(screen_value)
-            if avail:
-                screen_value += "|" + avail
+            screen_avail = avail_map.get(screen_value)
+            if screen_avail:
+                screen_value += "|" + screen_avail
+        elif "|" in screen_value:
+            screen_avail = screen_value.split("|", 1)[1]
+        if effective_window_size and "x" in effective_window_size and screen_avail and "x" in screen_avail:
+            try:
+                win_w, win_h = (int(x) for x in effective_window_size.split("x", 1))
+                avail_w, avail_h = (int(x) for x in screen_avail.split("x", 1))
+                clamped_w = min(win_w, avail_w)
+                clamped_h = min(win_h, avail_h)
+                if (clamped_w, clamped_h) != (win_w, win_h):
+                    effective_window_size = f"{clamped_w}x{clamped_h}"
+            except ValueError:
+                pass
+        if effective_window_size:
+            args.append("--window-size=" + effective_window_size.replace("x", ","))
         args.append("--" + SCREEN_METRICS_CAPABILITY + "=" + screen_value)
+    elif effective_window_size:
+        args.append("--window-size=" + effective_window_size.replace("x", ","))
     if chromium_platform:
         args.append("--" + PLATFORM_CAPABILITY + "=" + chromium_platform)
     if FONT_FILTER_CAPABILITY in capabilities:
@@ -386,21 +422,24 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
                     args.append("--moltskin-webgl-profile=" + webgl_profile)
                 elif cross_os and target_family == "windows":
                     args.append("--moltskin-webgl-profile=windows")
-    elif cross_os and target_family == "linux":
-        # Cross-OS Linux profiles default chromium_webgl="" — emit coherent
-        # Linux Mesa WebGL/WebGPU identity so the host GPU (Windows D3D11 or
-        # macOS Metal) never leaks alongside a Linux platform preset.
-        if WEBGL_INFO_CAPABILITY in capabilities:
-            args.append("--moltskin-webgl-vendor=Google Inc. (Intel)")
-            args.append(
-                "--moltskin-webgl-renderer="
-                "ANGLE (Intel, Mesa Intel(R) UHD Graphics 630 (CFL GT2), OpenGL 4.6)"
-            )
-        if WEBGPU_CAPABILITY in capabilities:
-            args.append("--moltskin-webgpu-vendor=intel")
-            args.append("--moltskin-webgpu-architecture=gen-9")
-        if WEBGL_GPU_FAMILIES_CAPABILITY in capabilities:
-            args.append("--moltskin-webgl-profile=linux-mesa")
+    elif cross_os:
+        # Cross-OS profiles without an explicit chromium_webgl must still mask
+        # WebGL/WebGPU so the host GPU (D3D11 / Metal / Mesa) never leaks.
+        plat_arch = chromium_platform.split(":")[2] if chromium_platform.count(":") >= 2 else ""
+        default_gpu = _default_cross_os_gpu(target_family, plat_arch)
+        if default_gpu is not None:
+            vendor, renderer, gpu_vendor, gpu_arch, gl_profile = default_gpu
+            if WEBGL_INFO_CAPABILITY in capabilities:
+                args.append("--moltskin-webgl-vendor=" + vendor)
+                args.append("--moltskin-webgl-renderer=" + renderer)
+            if WEBGPU_CAPABILITY in capabilities:
+                args.append("--moltskin-webgpu-vendor=" + gpu_vendor)
+                args.append("--moltskin-webgpu-architecture=" + gpu_arch)
+            if gl_profile:
+                if WEBGL_GPU_FAMILIES_CAPABILITY in capabilities:
+                    args.append("--moltskin-webgl-profile=" + gl_profile)
+                elif WEBGL_PARAMS_CAPABILITY in capabilities and target_family == "windows":
+                    args.append("--moltskin-webgl-profile=windows")
     if canvas_noise_seed:
         args.append(f"--{CANVAS_NOISE_CAPABILITY}={canvas_noise_seed}")
     effective_rects_seed = client_rects_noise_seed or canvas_noise_seed
@@ -460,10 +499,89 @@ def _default_host_reduced_ua(reduced_version: str) -> str | None:
     )
 
 
+_APPLE_SILICON_DEFAULT_CORES: dict[str, int] = {
+    "Apple M1": 8,
+    "Apple M1 Pro": 10,
+    "Apple M2": 8,
+    "Apple M2 Pro": 10,
+    "Apple M3": 8,
+    "Apple M3 Pro": 12,
+    "Apple M4": 10,
+    "Apple M4 Pro": 12,
+    "Apple M5": 10,
+    "Apple M5 Pro": 14,
+    "Apple M5 Max": 16,
+}
+
+
+def _default_cross_os_gpu(
+    target_family: str,
+    target_arch: str = "",
+) -> tuple[str, str, str, str, str] | None:
+    """Return (webgl_vendor, webgl_renderer, webgpu_vendor, webgpu_arch, webgl_profile)."""
+    if target_family == "linux":
+        return (
+            "Google Inc. (Intel)",
+            "ANGLE (Intel, Mesa Intel(R) UHD Graphics 630 (CFL GT2), OpenGL 4.6)",
+            "intel",
+            "gen-9",
+            "linux-mesa",
+        )
+    if target_family == "windows":
+        return (
+            "Google Inc. (Intel)",
+            "ANGLE (Intel, Intel(R) UHD Graphics 630 (0x00003E9B) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+            "intel",
+            "gen-9",
+            "windows-intel",
+        )
+    if target_family == "macos":
+        if target_arch == "x86_64":
+            return (
+                "Google Inc. (Intel)",
+                "ANGLE (Intel Inc., Intel(R) Iris(TM) Plus Graphics OpenGL Engine, OpenGL 4.1)",
+                "intel",
+                "gen-9",
+                "macos-apple",
+            )
+        return (
+            "Google Inc. (Apple)",
+            "ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)",
+            "apple",
+            "metal-3",
+            "macos-apple",
+        )
+    if target_family == "android":
+        return ("ARM", "Mali-G715", "arm", "valhall", "android-mali")
+    if target_family == "ios":
+        return ("Apple Inc.", "Apple GPU", "apple", "metal-3", "ios-apple")
+    return None
+
+
+_AUTO_KERNEL_UA_RE = re.compile(r"\b(Chrome|CriOS)/(156|158|159)\.0\.0\.0\b")
+
+
+def sync_auto_kernel_user_agent(user_agent: str, launched_version: str) -> str:
+    """Keep auto-generated reduced UAs aligned with the launched kernel major after upgrades."""
+    if not user_agent or not launched_version:
+        return user_agent
+    launched_major = launched_version.split(".", 1)[0]
+    if not launched_major.isdigit():
+        return user_agent
+
+    def _replace(match: re.Match[str]) -> str:
+        token, ua_major = match.group(1), match.group(2)
+        if ua_major == launched_major:
+            return match.group(0)
+        return f"{token}/{launched_major}.0.0.0"
+
+    return _AUTO_KERNEL_UA_RE.sub(_replace, user_agent, count=1)
+
+
 def _brand_versions(user_agent: str, fallback: str) -> tuple[str, str] | None:
     """Return reduced UA and full Chrome versions only for Chrome-like UAs."""
     if user_agent:
-        match = re.search(r"(?:Chrome|Chromium)/([0-9]+(?:\.[0-9]+)*)", user_agent)
+        match = re.search(r"(?:Chrome|Chromium|CriOS)/([0-9]+(?:\.[0-9]+)*)", user_agent)
         if not match:
             return None
         parts = match.group(1).split(".")
@@ -520,8 +638,26 @@ def _webgpu_profile(webgl_preset: str) -> tuple[str, str, str] | None:
 
 
 def _webgl_profile_family(target_family: str, webgl_preset: str) -> str | None:
-    """Map target OS family + WebGL GPU preset to a C++ 0005 hardware profile."""
+    """Map explicit GPU backend (then target OS family) to a C++ 0005 hardware profile."""
     lower = webgl_preset.lower()
+    if target_family == "ios":
+        return "ios-apple"
+    if "direct3d11" in lower or "d3d11" in lower:
+        if any(token in lower for token in ("nvidia", "geforce", "rtx", "gtx")):
+            return "windows-nvidia"
+        if any(token in lower for token in ("amd", "radeon")):
+            return "windows-amd"
+        if "intel" in lower:
+            return "windows-intel"
+        return "windows"
+    if "angle metal renderer: apple m" in lower:
+        return "macos-apple"
+    if "adreno" in lower:
+        return "android-adreno"
+    if "mali-" in lower:
+        return "android-mali"
+    if "apple gpu" in lower and "angle" not in lower:
+        return "ios-apple"
     if target_family == "windows":
         if any(token in lower for token in ("nvidia", "geforce", "rtx", "gtx")):
             return "windows-nvidia"

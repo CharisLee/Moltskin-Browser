@@ -76,6 +76,7 @@ class _LoopbackWebSocket:
         self._sock.settimeout(timeout)
         self.read_deadline: float | None = None
         self._buf = bytearray()
+        self._fragments = bytearray()
         self._handshake(port, path)
 
     def _handshake(self, port: int, path: str) -> None:
@@ -116,25 +117,62 @@ class _LoopbackWebSocket:
             self.close()
             raise CDPError("CDP_HANDSHAKE_FAILED", "WebSocket 握手校验失败", 502)
 
-    def _read_exact(self, n: int) -> bytes:
-        while len(self._buf) < n:
-            if self.read_deadline is not None:
-                remaining = self.read_deadline - time.monotonic()
-                if remaining <= 0:
-                    raise CDPError("CDP_TIMEOUT", "等待浏览器调试响应超时", 504)
-                self._sock.settimeout(remaining)
+    def _try_pop_frame(self) -> tuple[bool, int, bytes] | None:
+        buf = self._buf
+        buf_len = len(buf)
+        if buf_len < 2:
+            return None
+        b0, b1 = buf[0], buf[1]
+        fin = bool(b0 & 0x80)
+        opcode = b0 & 0x0F
+        masked = bool(b1 & 0x80)
+        length = b1 & 0x7F
+        offset = 2
+        if length == 126:
+            if buf_len < offset + 2:
+                return None
+            length = struct.unpack("!H", buf[offset : offset + 2])[0]
+            offset += 2
+        elif length == 127:
+            if buf_len < offset + 8:
+                return None
+            length = struct.unpack("!Q", buf[offset : offset + 8])[0]
+            offset += 8
+        mask_len = 4 if masked else 0
+        frame_end = offset + mask_len + length
+        if buf_len < frame_end:
+            return None
+        mask_key = bytes(buf[offset : offset + 4]) if masked else b""
+        payload_start = offset + mask_len
+        data = bytes(buf[payload_start:frame_end]) if length else b""
+        del buf[:frame_end]
+        if masked:
+            data = _mask_ws_payload(data, mask_key)
+        return fin, opcode, data
+
+    def _fill_buf(self, *, timeout: float | None = None) -> None:
+        prev_timeout = self._sock.gettimeout()
+        eff_timeout = prev_timeout if timeout is None else max(0.05, float(timeout))
+        if self.read_deadline is not None:
+            remaining = self.read_deadline - time.monotonic()
+            if remaining <= 0:
+                raise CDPError("CDP_TIMEOUT", "等待浏览器调试响应超时", 504)
+            eff_timeout = remaining if eff_timeout is None else min(eff_timeout, remaining)
+        try:
+            self._sock.settimeout(eff_timeout)
+            chunk = self._sock.recv(65536)
+        except TimeoutError as exc:
+            raise CDPError("CDP_TIMEOUT", "等待浏览器调试响应超时", 504) from exc
+        except OSError as exc:
+            raise CDPError("CDP_CLOSED", "浏览器调试连接已关闭", 409) from exc
+        finally:
             try:
-                chunk = self._sock.recv(max(65536, n - len(self._buf)))
-            except TimeoutError as exc:
-                if self.read_deadline is None:
-                    raise
-                raise CDPError("CDP_TIMEOUT", "等待浏览器调试响应超时", 504) from exc
-            if not chunk:
-                raise CDPError("CDP_CLOSED", "浏览器调试连接已关闭", 409)
-            self._buf.extend(chunk)
-        out = bytes(self._buf[:n])
-        del self._buf[:n]
-        return out
+                self._sock.settimeout(prev_timeout)
+            except OSError:
+                pass
+        if not chunk:
+            raise CDPError("CDP_CLOSED", "浏览器调试连接已关闭", 409)
+        self._buf.extend(chunk)
 
     def _send_frame(self, opcode: int, payload: bytes) -> None:
         mask_key = os.urandom(4)
@@ -156,23 +194,19 @@ class _LoopbackWebSocket:
         raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self._send_frame(0x1, raw)
 
-    def recv_json(self) -> dict[str, Any]:
-        fragments = bytearray()
+    def recv_json(self, *, timeout: float | None = None) -> dict[str, Any]:
+        call_deadline = (time.monotonic() + max(0.05, float(timeout))) if timeout is not None else None
         while True:
-            b0, b1 = self._read_exact(2)
-            fin = bool(b0 & 0x80)
-            opcode = b0 & 0x0F
-            masked = bool(b1 & 0x80)
-            length = b1 & 0x7F
-            if length == 126:
-                length = struct.unpack("!H", self._read_exact(2))[0]
-            elif length == 127:
-                length = struct.unpack("!Q", self._read_exact(8))[0]
-            mask_key = self._read_exact(4) if masked else b""
-            data = self._read_exact(length) if length else b""
-            if masked:
-                data = _mask_ws_payload(data, mask_key)
-
+            frame = self._try_pop_frame()
+            if frame is None:
+                step_timeout: float | None = None
+                if call_deadline is not None:
+                    step_timeout = call_deadline - time.monotonic()
+                    if step_timeout <= 0:
+                        raise CDPError("CDP_TIMEOUT", "等待浏览器调试响应超时", 504)
+                self._fill_buf(timeout=step_timeout)
+                continue
+            fin, opcode, data = frame
             if opcode == 0x8:  # Close
                 raise CDPError("CDP_CLOSED", "浏览器调试连接已关闭", 409)
             if opcode == 0x9:  # Ping -> Pong
@@ -181,9 +215,11 @@ class _LoopbackWebSocket:
             if opcode == 0xA:  # Pong
                 continue
             if opcode in (0x0, 0x1, 0x2):
-                fragments.extend(data)
+                self._fragments.extend(data)
                 if fin:
-                    return json.loads(fragments.decode("utf-8"))
+                    raw = bytes(self._fragments)
+                    self._fragments.clear()
+                    return json.loads(raw.decode("utf-8"))
 
     def close(self) -> None:
         try:
@@ -225,21 +261,14 @@ class CDPBrowserSession:
     def recv_event(self, timeout: float | None = None) -> dict[str, Any] | None:
         if timeout is None:
             return self._ws.recv_json()
-        prev_timeout = self._ws._sock.gettimeout()
         try:
-            self._ws._sock.settimeout(max(0.05, float(timeout)))
-            return self._ws.recv_json()
+            return self._ws.recv_json(timeout=max(0.05, float(timeout)))
         except socket.timeout:
             return None
         except CDPError as exc:
             if exc.code == "CDP_TIMEOUT":
                 return None
             raise
-        finally:
-            try:
-                self._ws._sock.settimeout(prev_timeout)
-            except OSError:
-                pass
 
     def send_async(
         self,

@@ -262,7 +262,7 @@ index 4083c0f99f..4265f6d1af 100644
        !current_result_->get_position()->is_precise) {
      current_result_->get_position()->heading = mojom::kBadHeading;
 diff --git a/third_party/blink/renderer/modules/mediastream/media_devices.cc b/third_party/blink/renderer/modules/mediastream/media_devices.cc
-index 55281de489..3b47f5ce87 100644
+index 55281de489..757af4a3f9 100644
 --- a/third_party/blink/renderer/modules/mediastream/media_devices.cc
 +++ b/third_party/blink/renderer/modules/mediastream/media_devices.cc
 @@ -4,6 +4,9 @@
@@ -275,7 +275,7 @@ index 55281de489..3b47f5ce87 100644
  #include <algorithm>
  #include <utility>
  
-@@ -1495,6 +1498,73 @@ void MediaDevices::DevicesEnumerated(
+@@ -1495,6 +1498,95 @@ void MediaDevices::DevicesEnumerated(
      }
    }
  
@@ -294,7 +294,24 @@ index 55281de489..3b47f5ce87 100644
 +          mojom::blink::MediaDeviceType::kMediaAudioOutput));
 +    } else {
 +      const std::optional<MoltskinPlatform> platform = GetMoltskinPlatform();
-+      const bool is_windows = platform && platform->platform == "windows";
++      std::string target_os;
++      if (platform) {
++        target_os = platform->platform;
++      } else {
++#if BUILDFLAG(IS_WIN)
++        target_os = "windows";
++#elif BUILDFLAG(IS_LINUX)
++        target_os = "linux";
++#elif BUILDFLAG(IS_ANDROID)
++        target_os = "android";
++#else
++        target_os = "macos";
++#endif
++      }
++      const bool is_windows = target_os == "windows";
++      const bool is_linux = target_os == "linux";
++      const bool is_android = target_os == "android";
++      const bool is_ios = target_os == "ios";
 +      const std::string audio_group_hex =
 +          GetMoltskinHardwareHexId(hardware_seed, 0xD04U);
 +      const std::string video_group_hex =
@@ -309,18 +326,23 @@ index 55281de489..3b47f5ce87 100644
 +          String::FromUtf8(std::string_view(audio_group_hex));
 +      const String video_group =
 +          String::FromUtf8(std::string_view(video_group_hex));
-+      const bool is_linux =
-+          platform && platform->platform == "linux";
 +      const char* microphone_label =
 +          is_windows ? "Default - Microphone (Realtek(R) Audio)"
-+                     : is_linux ? "Built-in Microphone"
-+                                : "Built-in Microphone";
++                     : is_android ? "Default"
++                                  : is_ios ? "iPhone Microphone"
++                                           : "Built-in Microphone";
 +      const char* camera_label =
 +          is_windows ? "HD WebCam"
-+                     : is_linux ? "Integrated Camera" : "FaceTime HD Camera";
++                     : is_linux ? "Integrated Camera"
++                                : is_android ? "camera2 1, facing front"
++                                             : is_ios ? "Front Camera"
++                                                      : "FaceTime HD Camera";
 +      const char* output_label =
 +          is_windows ? "Default - Speakers (Realtek(R) Audio)"
-+                     : is_linux ? "Built-in Audio" : "Built-in Output";
++                     : is_linux ? "Built-in Audio"
++                                : is_android ? "Default"
++                                             : is_ios ? "Speaker"
++                                                      : "Built-in Output";
 +      InputDeviceInfo* audio_in = MakeGarbageCollected<InputDeviceInfo>(
 +          String::FromUtf8(std::string_view(audio_in_hex)), microphone_label,
 +          audio_group, mojom::blink::MediaDeviceType::kMediaAudioInput);
@@ -988,7 +1010,7 @@ index 12d08682af..32264137bf 100644
  
  }  // namespace blink
 diff --git a/third_party/blink/renderer/modules/websockets/websocket_common.cc b/third_party/blink/renderer/modules/websockets/websocket_common.cc
-index 27fe209fd3..88aac97e1d 100644
+index 27fe209fd3..e3519fbb40 100644
 --- a/third_party/blink/renderer/modules/websockets/websocket_common.cc
 +++ b/third_party/blink/renderer/modules/websockets/websocket_common.cc
 @@ -4,6 +4,8 @@
@@ -1000,7 +1022,7 @@ index 27fe209fd3..88aac97e1d 100644
  #include <stddef.h>
  
  #include "base/metrics/histogram_macros.h"
-@@ -104,6 +106,18 @@ WebSocketCommon::ConnectResult WebSocketCommon::Connect(
+@@ -104,6 +106,20 @@ WebSocketCommon::ConnectResult WebSocketCommon::Connect(
      return ConnectResult::kAsyncError;
    }
  
@@ -1009,7 +1031,9 @@ index 27fe209fd3..88aac97e1d 100644
 +    const std::string initiator_host =
 +        origin ? origin->Host().Utf8() : std::string();
 +    const std::string target_host = url_.Host().Utf8();
-+    const int target_port = url_.HasPort() ? static_cast<int>(url_.Port()) : 0;
++    const int target_port =
++        url_.HasPort() ? static_cast<int>(url_.Port())
++                       : (url_.ProtocolIs("wss") ? 443 : 80);
 +    if (ShouldBlockMoltskinPortScan(initiator_host, target_host, target_port)) {
 +      state_ = kClosed;
 +      return ConnectResult::kAsyncError;

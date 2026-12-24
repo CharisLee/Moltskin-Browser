@@ -48,7 +48,7 @@ index ebcbcaade9..1173aa8901 100644
  }
  
 diff --git a/third_party/blink/renderer/modules/speech/speech_synthesis.cc b/third_party/blink/renderer/modules/speech/speech_synthesis.cc
-index 6c5b40a313..e446c7a2a4 100644
+index 6c5b40a313..5c90b45acf 100644
 --- a/third_party/blink/renderer/modules/speech/speech_synthesis.cc
 +++ b/third_party/blink/renderer/modules/speech/speech_synthesis.cc
 @@ -25,9 +25,15 @@
@@ -67,7 +67,7 @@ index 6c5b40a313..e446c7a2a4 100644
  #include "third_party/blink/public/common/thread_safe_browser_interface_broker_proxy.h"
  #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
  #include "third_party/blink/public/platform/platform.h"
-@@ -47,6 +53,201 @@
+@@ -47,6 +53,277 @@
  
  namespace blink {
  
@@ -101,6 +101,51 @@ index 6c5b40a313..e446c7a2a4 100644
 +constexpr MoltskinVoiceSpec kChineseVoices[] = {
 +    {"Microsoft Huihui - Chinese (Simplified, PRC)"},
 +    {"Microsoft Yaoyao - Chinese (Simplified, PRC)"},
++};
++constexpr MoltskinVoiceSpec kChineseTwVoices[] = {
++    {"Microsoft Hanhan - Chinese (Traditional, Taiwan)"},
++    {"Microsoft Yating - Chinese (Traditional, Taiwan)"},
++};
++constexpr MoltskinVoiceSpec kKoreanVoices[] = {
++    {"Microsoft Heami - Korean (Korea)"},
++};
++constexpr MoltskinVoiceSpec kSpanishVoices[] = {
++    {"Microsoft Helena - Spanish (Spain)"},
++    {"Microsoft Pablo - Spanish (Spain)"},
++};
++constexpr MoltskinVoiceSpec kPortugueseBrVoices[] = {
++    {"Microsoft Maria - Portuguese (Brazil)"},
++    {"Microsoft Daniel - Portuguese (Brazil)"},
++};
++constexpr MoltskinVoiceSpec kItalianVoices[] = {
++    {"Microsoft Elsa - Italian (Italy)"},
++    {"Microsoft Cosimo - Italian (Italy)"},
++};
++constexpr MoltskinVoiceSpec kRussianVoices[] = {
++    {"Microsoft Irina - Russian (Russia)"},
++    {"Microsoft Pavel - Russian (Russia)"},
++};
++constexpr MoltskinVoiceSpec kDutchVoices[] = {
++    {"Microsoft Frank - Dutch (Netherlands)"},
++};
++constexpr MoltskinVoiceSpec kPolishVoices[] = {
++    {"Microsoft Paulina - Polish (Poland)"},
++    {"Microsoft Adam - Polish (Poland)"},
++};
++constexpr MoltskinVoiceSpec kTurkishVoices[] = {
++    {"Microsoft Tolga - Turkish (Turkey)"},
++};
++constexpr MoltskinVoiceSpec kVietnameseVoices[] = {
++    {"Microsoft An - Vietnamese (Vietnam)"},
++};
++constexpr MoltskinVoiceSpec kThaiVoices[] = {
++    {"Microsoft Pattara - Thai (Thailand)"},
++};
++constexpr MoltskinVoiceSpec kIndonesianVoices[] = {
++    {"Microsoft Andika - Indonesian (Indonesia)"},
++};
++constexpr MoltskinVoiceSpec kArabicVoices[] = {
++    {"Microsoft Naayf - Arabic (Saudi Arabia)"},
 +};
 +
 +std::optional<std::string> GetMoltskinSpeechLanguage() {
@@ -247,19 +292,50 @@ index 6c5b40a313..e446c7a2a4 100644
 +
 +Vector<mojom::blink::SpeechSynthesisVoicePtr> BuildMoltskinSpeechVoices(
 +    const std::string& language) {
++  const std::string norm = NormalizeLangTag(language);
 +  Vector<mojom::blink::SpeechSynthesisVoicePtr> result;
-+  if (language == "en-US") {
-+    AppendMoltskinSpeechVoices(kEnglishUsVoices, language, &result);
-+  } else if (language == "en-GB") {
-+    AppendMoltskinSpeechVoices(kEnglishGbVoices, language, &result);
-+  } else if (language == "ja-JP") {
-+    AppendMoltskinSpeechVoices(kJapaneseVoices, language, &result);
-+  } else if (language == "de-DE") {
-+    AppendMoltskinSpeechVoices(kGermanVoices, language, &result);
-+  } else if (language == "fr-FR") {
-+    AppendMoltskinSpeechVoices(kFrenchVoices, language, &result);
-+  } else if (language == "zh-CN") {
-+    AppendMoltskinSpeechVoices(kChineseVoices, language, &result);
++  if (norm == "en-us") {
++    AppendMoltskinSpeechVoices(kEnglishUsVoices, "en-US", &result);
++  } else if (norm == "en-gb") {
++    AppendMoltskinSpeechVoices(kEnglishGbVoices, "en-GB", &result);
++  } else if (norm == "ja-jp") {
++    AppendMoltskinSpeechVoices(kJapaneseVoices, "ja-JP", &result);
++  } else if (norm == "de-de") {
++    AppendMoltskinSpeechVoices(kGermanVoices, "de-DE", &result);
++  } else if (norm == "fr-fr") {
++    AppendMoltskinSpeechVoices(kFrenchVoices, "fr-FR", &result);
++  } else if (norm == "zh-cn") {
++    AppendMoltskinSpeechVoices(kChineseVoices, "zh-CN", &result);
++  } else if (norm == "zh-tw" || norm == "zh-hk") {
++    AppendMoltskinSpeechVoices(kChineseTwVoices, "zh-TW", &result);
++  } else if (norm == "ko-kr") {
++    AppendMoltskinSpeechVoices(kKoreanVoices, "ko-KR", &result);
++  } else if (norm == "es-es" || norm.starts_with("es-")) {
++    AppendMoltskinSpeechVoices(kSpanishVoices, "es-ES", &result);
++  } else if (norm == "pt-br" || norm.starts_with("pt-")) {
++    AppendMoltskinSpeechVoices(kPortugueseBrVoices, "pt-BR", &result);
++  } else if (norm == "it-it") {
++    AppendMoltskinSpeechVoices(kItalianVoices, "it-IT", &result);
++  } else if (norm == "ru-ru") {
++    AppendMoltskinSpeechVoices(kRussianVoices, "ru-RU", &result);
++  } else if (norm == "nl-nl") {
++    AppendMoltskinSpeechVoices(kDutchVoices, "nl-NL", &result);
++  } else if (norm == "pl-pl") {
++    AppendMoltskinSpeechVoices(kPolishVoices, "pl-PL", &result);
++  } else if (norm == "tr-tr") {
++    AppendMoltskinSpeechVoices(kTurkishVoices, "tr-TR", &result);
++  } else if (norm == "vi-vn") {
++    AppendMoltskinSpeechVoices(kVietnameseVoices, "vi-VN", &result);
++  } else if (norm == "th-th") {
++    AppendMoltskinSpeechVoices(kThaiVoices, "th-TH", &result);
++  } else if (norm == "id-id") {
++    AppendMoltskinSpeechVoices(kIndonesianVoices, "id-ID", &result);
++  } else if (norm == "ar-sa" || norm.starts_with("ar-")) {
++    AppendMoltskinSpeechVoices(kArabicVoices, "ar-SA", &result);
++  } else {
++    // Always synthesize a safe Windows voice list rather than returning empty
++    // and leaking host OS voices on an unrecognized locale tag.
++    AppendMoltskinSpeechVoices(kEnglishUsVoices, "en-US", &result);
 +  }
 +  return result;
 +}
@@ -269,7 +345,7 @@ index 6c5b40a313..e446c7a2a4 100644
  const char SpeechSynthesis::kSupplementName[] = "SpeechSynthesis";
  
  
-@@ -82,8 +283,65 @@ SpeechSynthesis::SpeechSynthesis(LocalDOMWindow& window)
+@@ -82,8 +359,145 @@ SpeechSynthesis::SpeechSynthesis(LocalDOMWindow& window)
        receiver_(this, &window),
        mojom_synthesis_(&window) {}
  
@@ -286,32 +362,93 @@ index 6c5b40a313..e446c7a2a4 100644
 +      {"Google español", "es-ES"},
 +      {"Google français", "fr-FR"},
 +      {"Google Deutsch", "de-DE"},
++      {"Google italiano", "it-IT"},
 +      {"Google 日本語", "ja-JP"},
++      {"Google 한국의", "ko-KR"},
 +      {"Google 普通话（中国大陆）", "zh-CN"},
++      {"Google 國語（臺灣）", "zh-TW"},
 +      {"Google português do Brasil", "pt-BR"},
++      {"Google русский", "ru-RU"},
++      {"Google Nederlands", "nl-NL"},
++      {"Google polski", "pl-PL"},
++      {"Google Türkçe", "tr-TR"},
++      {"Google Tiếng Việt", "vi-VN"},
++      {"Google ไทย", "th-TH"},
++      {"Google Bahasa Indonesia", "id-ID"},
++      {"Google العربية", "ar-SA"},
 +  };
 +  const std::string target = NormalizeLangTag(locale);
 +  const std::string target_base = target.substr(0, target.find('-'));
 +  Vector<mojom::blink::SpeechSynthesisVoicePtr> out;
-+  bool matched_default = false;
++  std::optional<wtf_size_t> exact_idx;
++  std::optional<wtf_size_t> base_idx;
++  wtf_size_t i = 0;
 +  for (const auto& spec : kAndroidVoices) {
 +    auto v = mojom::blink::SpeechSynthesisVoice::New();
 +    v->name = String::FromUtf8(spec.name);
 +    v->lang = String::FromUtf8(spec.lang);
 +    v->voice_uri = v->name;
 +    v->is_local_service = true;
++    v->is_default = false;
 +    const std::string v_lang = NormalizeLangTag(spec.lang);
 +    const std::string v_base = v_lang.substr(0, v_lang.find('-'));
-+    if (!matched_default && (v_lang == target || v_base == target_base)) {
-+      v->is_default = true;
-+      matched_default = true;
-+    } else {
-+      v->is_default = false;
++    if (!exact_idx.has_value() && v_lang == target) {
++      exact_idx = i;
++    } else if (!base_idx.has_value() && v_base == target_base) {
++      base_idx = i;
 +    }
 +    out.push_back(std::move(v));
++    ++i;
 +  }
-+  if (!matched_default && !out.empty()) {
++  const wtf_size_t chosen = exact_idx.value_or(base_idx.value_or(0));
++  if (chosen < out.size()) {
++    out[chosen]->is_default = true;
++  }
++  return out;
++}
++
++Vector<mojom::blink::SpeechSynthesisVoicePtr> BuildAppleSpeechVoices(
++    const std::string& locale,
++    bool is_ios) {
++  struct VoiceSpec {
++    const char* name;
++    const char* lang;
++  };
++  static constexpr VoiceSpec kAppleVoices[] = {
++      {"Samantha", "en-US"},
++      {"Daniel", "en-GB"},
++      {"Karen", "en-AU"},
++      {"Kyoko", "ja-JP"},
++      {"Anna", "de-DE"},
++      {"Thomas", "fr-FR"},
++      {"Tingting", "zh-CN"},
++      {"Meijia", "zh-TW"},
++      {"Yuna", "ko-KR"},
++      {"Mónica", "es-ES"},
++      {"Luciana", "pt-BR"},
++      {"Alice", "it-IT"},
++      {"Milena", "ru-RU"},
++      {"Xander", "nl-NL"},
++      {"Zosia", "pl-PL"},
++      {"Yelda", "tr-TR"},
++      {"Linh", "vi-VN"},
++      {"Kanya", "th-TH"},
++      {"Damayanti", "id-ID"},
++      {"Majed", "ar-SA"},
++  };
++  Vector<mojom::blink::SpeechSynthesisVoicePtr> out;
++  for (const auto& spec : kAppleVoices) {
++    auto v = mojom::blink::SpeechSynthesisVoice::New();
++    v->name = String::FromUtf8(spec.name);
++    v->lang = String::FromUtf8(spec.lang);
++    v->voice_uri = is_ios ? v->name : String::FromUtf8(spec.name);
++    v->is_local_service = true;
++    v->is_default = false;
++    out.push_back(std::move(v));
++  }
++  if (!out.empty()) {
 +    out[0]->is_default = true;
++    AlignHostDefaultVoiceToLocale(locale, &out);
 +  }
 +  return out;
 +}
@@ -319,17 +456,36 @@ index 6c5b40a313..e446c7a2a4 100644
  void SpeechSynthesis::OnSetVoiceList(
      Vector<mojom::blink::SpeechSynthesisVoicePtr> mojom_voices) {
 +  const std::optional<MoltskinPlatform> platform = GetMoltskinPlatform();
++  const std::optional<std::string> locale = GetMoltskinLocaleLanguage();
++#if BUILDFLAG(IS_WIN)
++  constexpr std::string_view kHostOs = "windows";
++#elif BUILDFLAG(IS_MAC)
++  constexpr std::string_view kHostOs = "macos";
++#elif BUILDFLAG(IS_LINUX)
++  constexpr std::string_view kHostOs = "linux";
++#elif BUILDFLAG(IS_ANDROID)
++  constexpr std::string_view kHostOs = "android";
++#else
++  constexpr std::string_view kHostOs = "ios";
++#endif
++  const bool cross_os =
++      platform.has_value() && platform->platform != kHostOs;
++
 +  if (const std::optional<std::string> language = GetMoltskinSpeechLanguage()) {
-+    Vector<mojom::blink::SpeechSynthesisVoicePtr> replacement =
-+        BuildMoltskinSpeechVoices(*language);
-+    if (!replacement.empty()) {
-+      mojom_voices = std::move(replacement);
-+    }
++    mojom_voices = BuildMoltskinSpeechVoices(*language);
 +  } else if (platform && platform->platform == "android") {
-+    const std::optional<std::string> locale = GetMoltskinLocaleLanguage();
 +    mojom_voices = BuildAndroidGoogleVoices(locale.value_or("en-US"));
-+  } else if (const std::optional<std::string> locale =
-+                 GetMoltskinLocaleLanguage()) {
++  } else if (platform && platform->platform == "ios" && cross_os) {
++    mojom_voices = BuildAppleSpeechVoices(locale.value_or("en-US"), true);
++  } else if (platform && platform->platform == "macos" && cross_os) {
++    mojom_voices = BuildAppleSpeechVoices(locale.value_or("en-US"), false);
++  } else if (platform && platform->platform == "windows" && cross_os) {
++    mojom_voices = BuildMoltskinSpeechVoices(locale.value_or("en-US"));
++  } else if (platform && platform->platform == "linux" && cross_os) {
++    // Stock Linux Chrome without speech-dispatcher reports an empty voice list;
++    // never leak Windows Microsoft or macOS Apple voices onto a Linux profile.
++    mojom_voices.clear();
++  } else if (locale) {
 +    AlignHostDefaultVoiceToLocale(*locale, &mojom_voices);
 +  }
    voice_list_.clear();

@@ -49,7 +49,9 @@ STATUS_INFO_LENGTH_MISMATCH = 0xC0000004
 STATUS_BUFFER_TOO_SMALL = 0xC0000023
 PROCESS_COMMAND_LINE_INFORMATION = 60
 
-_USER_DATA_DIR = re.compile(r'--user-data-dir=(?:"([^"]*)"|(\S+))')
+_USER_DATA_DIR = re.compile(
+    r'(?:"--user-data-dir=([^"]+)"|--user-data-dir=(?:"([^"]*)"|(\S+)))'
+)
 _HELPER_SWITCH = " --type="
 
 if sys.platform == "win32":  # pragma: no cover - Windows-only ctypes plumbing
@@ -164,7 +166,7 @@ def user_data_dir_argument(command_line: str) -> str | None:
     match = _USER_DATA_DIR.search(command_line or "")
     if match is None:
         return None
-    value = match.group(1) if match.group(1) is not None else match.group(2)
+    value = next((g for g in match.groups() if g is not None), "")
     return value.strip().strip('"') or None
 
 

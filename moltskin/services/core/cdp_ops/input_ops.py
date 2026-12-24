@@ -535,11 +535,18 @@ def drag_op(
     use_human = decision.humanized
     vw, vh = 1280.0, 800.0
     if source_selector:
-        s_pos = yield eval_isolated(sid, _locate_selector_js(source_selector, jitter=use_human))
-        if s_pos is None:
-            raise CDPError("ELEMENT_NOT_FOUND", f"未找到拖拽起点元素：{source_selector}", 404)
-        if s_pos.get("hidden"):
-            raise CDPError("ELEMENT_HIDDEN", f"拖拽起点元素不可见：{source_selector}", 422)
+        s_pos = raise_if_locate_invalid(
+            (
+                yield from locate_control_op(
+                    sid,
+                    target["target_id"],
+                    source_selector,
+                    jitter=use_human,
+                )
+            ),
+            source_selector,
+            kind="拖拽起点元素",
+        )
         sx, sy = float(s_pos["x"]), float(s_pos["y"])
         vw = float(s_pos.get("viewport_w") or 1280.0)
         vh = float(s_pos.get("viewport_h") or 800.0)
@@ -549,11 +556,19 @@ def drag_op(
         raise CDPError("MISSING_SOURCE", "drag 需要提供 source_selector 或 (source_x, source_y)", 422)
 
     if target_selector:
-        t_pos = yield eval_isolated(sid, _locate_selector_js(target_selector, scroll_into_view=False, jitter=use_human))
-        if t_pos is None:
-            raise CDPError("ELEMENT_NOT_FOUND", f"未找到拖拽目标元素：{target_selector}", 404)
-        if t_pos.get("hidden"):
-            raise CDPError("ELEMENT_HIDDEN", f"拖拽目标元素不可见：{target_selector}", 422)
+        t_pos = raise_if_locate_invalid(
+            (
+                yield from locate_control_op(
+                    sid,
+                    target["target_id"],
+                    target_selector,
+                    jitter=use_human,
+                    check_disabled=False,
+                )
+            ),
+            target_selector,
+            kind="拖拽目标元素",
+        )
         tx, ty = float(t_pos["x"]), float(t_pos["y"])
     elif target_x is not None and target_y is not None:
         tx, ty = float(target_x), float(target_y)

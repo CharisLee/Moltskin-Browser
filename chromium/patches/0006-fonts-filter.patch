@@ -48,6 +48,99 @@ index 256d2221ba..68ef186d0c 100644
    if (skip_privacy_checks_for_testing_) {
      DidRequestPermission(
          std::move(callback),
+diff --git a/third_party/blink/renderer/core/css/css_font_selector.cc b/third_party/blink/renderer/core/css/css_font_selector.cc
+index d185bb02fe..200ecd65fc 100644
+--- a/third_party/blink/renderer/core/css/css_font_selector.cc
++++ b/third_party/blink/renderer/core/css/css_font_selector.cc
+@@ -41,6 +41,7 @@
+ #include "third_party/blink/renderer/core/frame/settings.h"
+ #include "third_party/blink/renderer/platform/fonts/font_cache.h"
+ #include "third_party/blink/renderer/platform/fonts/font_selector_client.h"
++#include "third_party/blink/renderer/platform/fonts/moltskin_font_filter.h"
+ #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+ 
+ namespace blink {
+@@ -252,8 +253,78 @@ const FontData* CSSFontSelector::GetFontData(
+     return nullptr;
+   }
+ 
+-  const SimpleFontData* font_data =
+-      FontCache::Get().GetFontData(request_description, settings_family_name);
++  const SimpleFontData* font_data = nullptr;
++  if (IsMoltskinFontFilterEnabled() &&
++      (font_family.FamilyIsGeneric() ||
++       family_name == font_family_names::kWebkitStandard)) {
++    // Map generic CSS families to target-profile allowed families so cross-OS
++    // hosts (e.g. macOS spoofing Windows where Helvetica/Menlo/Times are
++    // filtered) never collapse serif/sans-serif/monospace onto Times.
++    const MoltskinFontProfile profile = GetMoltskinFontProfile();
++    const char* primary = nullptr;
++    const char* secondary = nullptr;
++    if (family_name == font_family_names::kSansSerif) {
++      if (profile == MoltskinFontProfile::kMacos ||
++          profile == MoltskinFontProfile::kIos) {
++        primary = "Helvetica";
++        secondary = "Arial";
++      } else if (profile == MoltskinFontProfile::kAndroid) {
++        primary = "Roboto";
++        secondary = "Arial";
++      } else {
++        primary = "Arial";
++      }
++    } else if (family_name == font_family_names::kSerif ||
++               family_name == font_family_names::kWebkitStandard) {
++      if (profile == MoltskinFontProfile::kMacos ||
++          profile == MoltskinFontProfile::kIos) {
++        primary = "Times";
++        secondary = "Times New Roman";
++      } else {
++        primary = "Times New Roman";
++      }
++    } else if (family_name == font_family_names::kMonospace) {
++      if (profile == MoltskinFontProfile::kMacos ||
++          profile == MoltskinFontProfile::kIos) {
++        primary = "Menlo";
++        secondary = "Courier New";
++      } else {
++        primary = "Courier New";
++      }
++    } else if (family_name == font_family_names::kCursive) {
++      if (profile == MoltskinFontProfile::kMacos ||
++          profile == MoltskinFontProfile::kIos) {
++        primary = "Apple Chancery";
++        secondary = "Comic Sans MS";
++      } else {
++        primary = "Comic Sans MS";
++      }
++    } else if (family_name == font_family_names::kFantasy) {
++      if (profile == MoltskinFontProfile::kMacos ||
++          profile == MoltskinFontProfile::kIos) {
++        primary = "Papyrus";
++        secondary = "Impact";
++      } else {
++        primary = "Impact";
++      }
++    }
++    if (primary) {
++      font_data = FontCache::Get().GetFontData(request_description,
++                                               AtomicString(primary));
++      if (!font_data && secondary) {
++        font_data = FontCache::Get().GetFontData(request_description,
++                                                 AtomicString(secondary));
++      }
++    }
++    if (!font_data) {
++      font_data = FontCache::Get().GetFontData(request_description,
++                                               settings_family_name,
++                                               AlternateFontName::kLastResort);
++    }
++  } else {
++    font_data =
++        FontCache::Get().GetFontData(request_description, settings_family_name);
++  }
+   if (font_data && request_description.HasSizeAdjust()) {
+     DCHECK(RuntimeEnabledFeatures::CSSFontSizeAdjustEnabled());
+     if (auto adjusted_size =
 diff --git a/third_party/blink/renderer/core/css/font_face.cc b/third_party/blink/renderer/core/css/font_face.cc
 index 88ea9ba2af..ec7ec63ba5 100644
 --- a/third_party/blink/renderer/core/css/font_face.cc
@@ -60,40 +153,6 @@ index 88ea9ba2af..ec7ec63ba5 100644
  #include "third_party/blink/renderer/core/execution_context/execution_context.h"
  #include "third_party/blink/renderer/core/frame/local_dom_window.h"
  #include "third_party/blink/renderer/core/frame/local_frame.h"
-diff --git a/third_party/blink/renderer/core/css/font_face_set.cc b/third_party/blink/renderer/core/css/font_face_set.cc
-index 783e00a357..dd2f277065 100644
---- a/third_party/blink/renderer/core/css/font_face_set.cc
-+++ b/third_party/blink/renderer/core/css/font_face_set.cc
-@@ -3,6 +3,7 @@
- // found in the LICENSE file.
- 
- #include "third_party/blink/renderer/core/css/font_face_set.h"
-+#include "third_party/blink/renderer/platform/fonts/moltskin_font_filter.h"
- 
- #include "base/task/single_thread_task_runner.h"
- #include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
-@@ -235,7 +236,6 @@ bool FontFaceSet::check(const String& font_string,
-   if (!InActiveContext()) {
-     return false;
-   }
--
-   const Font* font = ResolveFontStyle(font_string);
-   if (!font) {
-     exception_state.ThrowDOMException(
-@@ -261,7 +261,12 @@ bool FontFaceSet::check(const String& font_string,
- 
-       CSSSegmentedFontFace* face =
-           font_face_cache->Get(font->GetFontDescription(), f->FamilyName());
--      if (face && !face->CheckFont(c)) {
-+      if (face) {
-+        if (!face->CheckFont(c)) {
-+          return false;
-+        }
-+      } else if (IsMoltskinFontFilterEnabled() &&
-+                 !IsMoltskinFontAllowed(f->FamilyName())) {
-         return false;
-       }
-     }
 diff --git a/third_party/blink/renderer/core/css/local_font_face_source.cc b/third_party/blink/renderer/core/css/local_font_face_source.cc
 index 5cb31e23f7..b08720c106 100644
 --- a/third_party/blink/renderer/core/css/local_font_face_source.cc
@@ -117,8 +176,34 @@ index 5cb31e23f7..b08720c106 100644
    // TODO(crbug.com/1025945): Properly handle Windows prior to 10 and Android.
    bool font_available = FontCache::Get().IsPlatformFontUniqueNameMatchAvailable(
        font_description, font_name_);
+diff --git a/third_party/blink/renderer/core/css/resolver/style_builder_converter.cc b/third_party/blink/renderer/core/css/resolver/style_builder_converter.cc
+index 27ea09f19a..1bdb65a82c 100644
+--- a/third_party/blink/renderer/core/css/resolver/style_builder_converter.cc
++++ b/third_party/blink/renderer/core/css/resolver/style_builder_converter.cc
+@@ -44,6 +44,7 @@
+ #include "third_party/blink/renderer/core/css/css_custom_ident_value.h"
+ #include "third_party/blink/renderer/core/css/css_dynamic_range_limit_mix_value.h"
+ #include "third_party/blink/renderer/core/css/css_font_family_value.h"
++#include "third_party/blink/renderer/platform/fonts/moltskin_font_filter.h"
+ #include "third_party/blink/renderer/core/css/css_font_feature_value.h"
+ #include "third_party/blink/renderer/core/css/css_font_style_range_value.h"
+ #include "third_party/blink/renderer/core/css/css_font_variation_value.h"
+@@ -555,7 +556,12 @@ FontDescription::FamilyDescription StyleBuilderConverterBase::ConvertFontFamily(
+ #if BUILDFLAG(IS_MAC)
+     // TODO(https://crbug.com/554590): Remove this counter when it's no longer
+     // necessary.
+-    if (IsA<CSSFontFamilyValue>(*family) &&
++    const MoltskinFontProfile moltskin_font_profile = GetMoltskinFontProfile();
++    const bool allow_mac_system_font =
++        moltskin_font_profile == MoltskinFontProfile::kDisabled ||
++        moltskin_font_profile == MoltskinFontProfile::kMacos ||
++        moltskin_font_profile == MoltskinFontProfile::kIos;
++    if (allow_mac_system_font && IsA<CSSFontFamilyValue>(*family) &&
+         family_name == FontCache::LegacySystemFontFamily()) {
+       count_blink_mac_system_font = true;
+       family_name = font_family_names::kSystemUi;
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index 36cc5f5ab5..d6e5612840 100644
+index 36cc5f5ab5..073a2827ff 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
 @@ -59,6 +59,7 @@
@@ -129,7 +214,20 @@ index 36cc5f5ab5..d6e5612840 100644
  #include "third_party/blink/renderer/platform/fonts/font_unique_name_lookup.h"
  #include "third_party/blink/renderer/platform/fonts/simple_font_data.h"
  #include "third_party/blink/renderer/platform/heap/thread_state.h"
-@@ -159,6 +160,13 @@ const FontPlatformData* FontCache::GetFontPlatformData(
+@@ -148,8 +149,10 @@ const FontPlatformData* FontCache::SystemFontPlatformData(
+ #else
+   DCHECK(!family.empty() && family != font_family_names::kSystemUi);
+ #endif
+-  return GetFontPlatformData(font_description, FontFaceCreationParams(family),
+-                             AlternateFontName::kNoAlternate);
++  return GetFontPlatformData(
++      font_description, FontFaceCreationParams(family),
++      IsMoltskinFontFilterEnabled() ? AlternateFontName::kLastResort
++                                    : AlternateFontName::kNoAlternate);
+ }
+ #endif
+ 
+@@ -159,6 +162,13 @@ const FontPlatformData* FontCache::GetFontPlatformData(
      AlternateFontName alternate_font_name) {
    TRACE_EVENT0("fonts", "FontCache::GetFontPlatformData");
  
@@ -143,7 +241,7 @@ index 36cc5f5ab5..d6e5612840 100644
  #if !BUILDFLAG(IS_MAC)
    if (creation_params.CreationType() == FontFaceCreationType::kFamily &&
        creation_params.Family() == font_family_names::kSystemUi) {
-@@ -199,6 +207,9 @@ const SimpleFontData* FontCache::FontDataFromFontPlatformData(
+@@ -199,6 +209,9 @@ const SimpleFontData* FontCache::FontDataFromFontPlatformData(
  bool FontCache::IsPlatformFamilyMatchAvailable(
      const FontDescription& font_description,
      const AtomicString& family) {
@@ -177,10 +275,10 @@ index bfeaad7530..e27b45ae7a 100644
  const FontPlatformData* FontCache::CreateFontPlatformData(
 diff --git a/third_party/blink/renderer/platform/fonts/moltskin_font_filter.h b/third_party/blink/renderer/platform/fonts/moltskin_font_filter.h
 new file mode 100644
-index 0000000000..b6e9ca11d8
+index 0000000000..82aee8e81d
 --- /dev/null
 +++ b/third_party/blink/renderer/platform/fonts/moltskin_font_filter.h
-@@ -0,0 +1,1473 @@
+@@ -0,0 +1,1479 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1598,14 +1696,20 @@ index 0000000000..b6e9ca11d8
 +      family == font_family_names::kCursive ||
 +      family == font_family_names::kFantasy ||
 +      family == font_family_names::kSystemUi ||
-+      family == font_family_names::kBlinkMacSystemFont ||
 +      family == font_family_names::kWebkitStandard) {
++    return true;
++  }
++  const bool is_apple_profile =
++      profile == MoltskinFontProfile::kMacos ||
++      profile == MoltskinFontProfile::kIos;
++  if (is_apple_profile &&
++      (family == font_family_names::kBlinkMacSystemFont ||
++       EqualIgnoringAsciiCase(family, "-apple-system"))) {
 +    return true;
 +  }
 +
 +  for (const char* generic_ui :
-+       {"emoji", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded",
-+        "-apple-system"}) {
++       {"emoji", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded"}) {
 +    if (EqualIgnoringAsciiCase(family, generic_ui)) {
 +      return true;
 +    }
@@ -1655,37 +1759,43 @@ index 0000000000..b6e9ca11d8
 +
 +#endif  // THIRD_PARTY_BLINK_RENDERER_PLATFORM_FONTS_MOLTSKIN_FONT_FILTER_H_
 diff --git a/third_party/blink/renderer/platform/fonts/win/font_cache_skia_win.cc b/third_party/blink/renderer/platform/fonts/win/font_cache_skia_win.cc
-index c1a11e47f3..70f322edf1 100644
+index c1a11e47f3..24cbf05873 100644
 --- a/third_party/blink/renderer/platform/fonts/win/font_cache_skia_win.cc
 +++ b/third_party/blink/renderer/platform/fonts/win/font_cache_skia_win.cc
-@@ -168,8 +168,14 @@ const SimpleFontData* FontCache::GetFallbackFamilyNameFromHardcodedChoices(
+@@ -168,8 +168,11 @@ const SimpleFontData* FontCache::GetFallbackFamilyNameFromHardcodedChoices(
                              *skia::DefaultFontMgr(), script)) {
      FontFaceCreationParams create_by_family =
          FontFaceCreationParams(fallback_family);
-+    // Allow system Emoji fallback (e.g. Segoe UI Emoji) even when the
-+    // cross-OS font filter hides Windows fonts from explicit CSS/JS queries.
-+    const AlternateFontName alternate_name =
-+        IsNonTextFallbackPriority(fallback_priority)
-+            ? AlternateFontName::kLastResort
-+            : AlternateFontName::kAllowAlternate;
-     const FontPlatformData* data =
+-    const FontPlatformData* data =
 -        GetFontPlatformData(font_description, create_by_family);
-+        GetFontPlatformData(font_description, create_by_family, alternate_name);
++    // Allow Windows system character fallback (Emoji, CJK, Arabic, Thai, etc.)
++    // when cross-OS font filtering is active; explicit CSS/JS font queries
++    // remain blocked in FontCache::GetFontPlatformData & IsPlatformFamilyMatchAvailable.
++    const FontPlatformData* data = GetFontPlatformData(
++        font_description, create_by_family, AlternateFontName::kLastResort);
      if (data && data->FontContainsCharacter(codepoint)) {
        return FontDataFromFontPlatformData(data);
      }
-@@ -248,8 +254,12 @@ const SimpleFontData* FontCache::GetDWriteFallbackFamily(
+@@ -214,8 +217,8 @@ const SimpleFontData* FontCache::GetFallbackFamilyNameFromHardcodedChoices(
+   // warrant an additional (real coverage) check with FontContainsCharacter().
+   for (const char* font : pan_uni_fonts) {
+     FontFaceCreationParams create_by_family{AtomicString(font)};
+-    const FontPlatformData* data =
+-        GetFontPlatformData(font_description, create_by_family);
++    const FontPlatformData* data = GetFontPlatformData(
++        font_description, create_by_family, AlternateFontName::kLastResort);
+     if (data && data->FontContainsCharacter(codepoint))
+       return FontDataFromFontPlatformData(data);
+   }
+@@ -248,8 +251,9 @@ const SimpleFontData* FontCache::GetDWriteFallbackFamily(
    fallback_updated_font_description.UpdateFromSkiaFontStyle(
        typeface->fontStyle());
    const FontFaceCreationParams create_by_family(ToAtomicString(skia_family));
 -  const FontPlatformData* data =
 -      GetFontPlatformData(fallback_updated_font_description, create_by_family);
-+  const AlternateFontName alternate_name =
-+      IsNonTextFallbackPriority(fallback_priority)
-+          ? AlternateFontName::kLastResort
-+          : AlternateFontName::kAllowAlternate;
 +  const FontPlatformData* data = GetFontPlatformData(
-+      fallback_updated_font_description, create_by_family, alternate_name);
++      fallback_updated_font_description, create_by_family,
++      AlternateFontName::kLastResort);
    if (!data || !data->FontContainsCharacter(codepoint)) {
      return nullptr;
    }

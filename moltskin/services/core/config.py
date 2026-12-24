@@ -52,7 +52,7 @@ CHROMIUM_BROWSER_LANGUAGES = (
     "nl-NL", "pl-PL", "tr-TR", "vi-VN", "th-TH", "id-ID", "ar-SA",
 )
 CHROMIUM_BROWSER_WINDOW_SIZES = (
-    "390x844", "393x852", "412x915", "430x932",
+    "360x780", "390x844", "393x852", "412x915", "430x932",
     "1024x768", "1152x720", "1200x760", "1240x780",
     "1280x720", "1280x760", "1280x800", "1320x820",
     "1360x840", "1400x860", "1440x840", "1440x900",
@@ -60,6 +60,7 @@ CHROMIUM_BROWSER_WINDOW_SIZES = (
     "1920x1080",
 )
 CHROMIUM_SCREEN_PRESETS = (
+    "360x780x24@3",
     "390x844x24@3",
     "393x852x24@3",
     "412x915x24@2.625",
@@ -165,6 +166,7 @@ _CHROMIUM_SCREEN_AVAIL_MACOS = {
     "3840x2160x24@1.5": "3840x2080",
 }
 _CHROMIUM_SCREEN_AVAIL_MOBILE = {
+    "360x780x24@3": "360x780",
     "390x844x24@3": "390x844",
     "393x852x24@3": "393x852",
     "412x915x24@2.625": "412x915",
@@ -207,7 +209,9 @@ CHROMIUM_PLATFORM_PRESETS = (
     "linux:6.8.0:x86_64",
     "linux:6.8.0:arm64",
     "android:14.0.0:arm64",
+    "android:14.0.0:arm64:SM-S921B",
     "android:15.0.0:arm64",
+    "android:15.0.0:arm64:Pixel 9",
     "ios:17.6:arm64",
     "ios:18.2:arm64",
 )

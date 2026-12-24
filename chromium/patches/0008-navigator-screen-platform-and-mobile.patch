@@ -6,7 +6,7 @@ Subject: [PATCH] Navigator, UA-CH, screen metrics, hardware reporting & mobile e
 Rebased to Chromium 159.0.8154.59 (feb46ee808abee961e9321277b70b55697d3f8ad).
 ---
 diff --git a/components/embedder_support/user_agent_utils.cc b/components/embedder_support/user_agent_utils.cc
-index 833293873f..495877acb4 100644
+index 833293873f..bb704bcc51 100644
 --- a/components/embedder_support/user_agent_utils.cc
 +++ b/components/embedder_support/user_agent_utils.cc
 @@ -29,6 +29,8 @@
@@ -33,23 +33,26 @@ index 833293873f..495877acb4 100644
      product.insert(0, "Headless");
    }
  
-@@ -456,6 +464,36 @@ std::string GetUserAgentInternal() {
+@@ -456,6 +464,42 @@ std::string GetUserAgentInternal() {
    }
  #endif
  
 +  if (const std::optional<blink::MoltskinPlatform> platform =
 +          blink::GetMoltskinPlatform()) {
 +    std::string os_info;
++    std::string effective_product = product;
 +    if (platform->platform == "windows") {
-+      // Chrome freezes desktop Windows UA at Windows NT 10.0 across Windows 10
-+      // and Windows 11; OS generation (10.0.0 vs 15.0.0 / 19.0.0) is reported
-+      // strictly through Sec-CH-UA-Platform-Version.
-+      os_info = std::string("Windows NT 10.0") +
-+                (platform->architecture == "arm64" ? "; ARM64" : "; Win64; x64");
++      // Chrome freezes desktop Windows UA to Windows NT 10.0; Win64; x64 across
++      // Windows 10/11 and x64/arm64 (GetUnifiedPlatform); OS generation & arch
++      // are reported strictly via Sec-CH-UA-Platform-Version / Sec-CH-UA-Arch.
++      os_info = "Windows NT 10.0; Win64; x64";
 +    } else if (platform->platform == "macos") {
 +      os_info = "Macintosh; Intel Mac OS X 10_15_7";
 +    } else if (platform->platform == "android") {
 +      os_info = "Linux; Android 10; K";
++      if (effective_product.find(" Mobile") == std::string::npos) {
++        effective_product += " Mobile";
++      }
 +    } else if (platform->platform == "ios") {
 +      std::string ios_ver = platform->platform_version.empty()
 +                                ? "18_2"
@@ -60,17 +63,20 @@ index 833293873f..495877acb4 100644
 +        }
 +      }
 +      os_info = "iPhone; CPU iPhone OS " + ios_ver + " like Mac OS X";
++      if (effective_product.find(" Mobile") == std::string::npos) {
++        effective_product += " Mobile";
++      }
 +    } else {
-+      os_info = platform->architecture == "arm64" ? "X11; Linux aarch64"
-+                                                  : "X11; Linux x86_64";
++      // Real Linux Chrome freezes UA OS token to X11; Linux x86_64 even on arm64.
++      os_info = "X11; Linux x86_64";
 +    }
-+    return BuildUserAgentFromOSAndProduct(os_info, product);
++    return BuildUserAgentFromOSAndProduct(os_info, effective_product);
 +  }
 +
    return ShouldSendUserAgentUnifiedPlatform()
               ? BuildUnifiedPlatformUserAgentFromProduct(product)
               : BuildUserAgentFromProduct(product);
-@@ -632,14 +670,45 @@ std::string GetPlatformForUAMetadata() {
+@@ -632,14 +676,45 @@ std::string GetPlatformForUAMetadata() {
  #endif
  }
  
@@ -118,7 +124,7 @@ index 833293873f..495877acb4 100644
  
    // For users providing a valid user-agent override via the command line:
    // If kUACHOverrideBlank is enabled, set user-agent metadata with the
-@@ -648,7 +717,7 @@ blink::UserAgentMetadata GetUserAgentMetadata(bool only_low_entropy_ch) {
+@@ -648,7 +723,7 @@ blink::UserAgentMetadata GetUserAgentMetadata(bool only_low_entropy_ch) {
    // Notes: Sending low entropy hints with empty values may cause requests being
    // blocked by web application firewall software, etc.
    std::optional<std::string> custom_ua = GetUserAgentFromCommandLine();
@@ -127,7 +133,7 @@ index 833293873f..495877acb4 100644
      return base::FeatureList::IsEnabled(blink::features::kUACHOverrideBlank)
                 ? blink::UserAgentMetadata()
                 : metadata;
-@@ -662,12 +731,30 @@ blink::UserAgentMetadata GetUserAgentMetadata(bool only_low_entropy_ch) {
+@@ -662,12 +737,33 @@ blink::UserAgentMetadata GetUserAgentMetadata(bool only_low_entropy_ch) {
    metadata.brand_full_version_list =
        GetUserAgentBrandFullVersionListInternal(std::nullopt);
    metadata.full_version = std::string(version_info::GetVersionNumber());
@@ -145,7 +151,10 @@ index 833293873f..495877acb4 100644
    metadata.wow64 = IsWoW64();
    metadata.platform_version = GetPlatformVersion();
 +  if (platform_override) {
-+    metadata.platform_version = platform_override->platform_version;
++    // Real Linux Chrome always reports empty Sec-CH-UA-Platform-Version ("").
++    metadata.platform_version = platform_override->platform == "linux"
++                                    ? ""
++                                    : platform_override->platform_version;
 +    metadata.architecture = platform_override->is_mobile()
 +                                ? ""
 +                                : (platform_override->architecture == "arm64"
@@ -251,7 +260,7 @@ index 8d4c98859d..bb0a848293 100644
        frame->GetPage()->GetChromeClient().GetScreenInfo(*frame);
    if (screen_info.is_monochrome) {
 diff --git a/third_party/blink/renderer/core/events/navigator_events.cc b/third_party/blink/renderer/core/events/navigator_events.cc
-index a57561775c..030ae16545 100644
+index a57561775c..7bb0bbae07 100644
 --- a/third_party/blink/renderer/core/events/navigator_events.cc
 +++ b/third_party/blink/renderer/core/events/navigator_events.cc
 @@ -30,6 +30,7 @@
@@ -262,13 +271,16 @@ index a57561775c..030ae16545 100644
  #include "third_party/blink/renderer/core/frame/local_dom_window.h"
  #include "third_party/blink/renderer/core/frame/local_frame.h"
  #include "third_party/blink/renderer/core/frame/navigator.h"
-@@ -38,6 +39,11 @@
+@@ -38,6 +39,14 @@
  namespace blink {
  
  int32_t NavigatorEvents::maxTouchPoints(Navigator& navigator) {
 +  if (const std::optional<MoltskinPlatform> platform = GetMoltskinPlatform()) {
 +    if (platform->is_mobile()) {
 +      return 5;
++    }
++    if (platform->platform == "macos") {
++      return 0;
 +    }
 +  }
    LocalDOMWindow* window = navigator.DomWindow();
@@ -657,7 +669,7 @@ index 787aa750ae..ceec4d9f44 100644
  
  }  // namespace blink
 diff --git a/third_party/blink/renderer/core/layout/layout_theme.cc b/third_party/blink/renderer/core/layout/layout_theme.cc
-index eba830ed03..93b22d8aac 100644
+index eba830ed03..ad43b10945 100644
 --- a/third_party/blink/renderer/core/layout/layout_theme.cc
 +++ b/third_party/blink/renderer/core/layout/layout_theme.cc
 @@ -23,6 +23,7 @@
@@ -668,7 +680,7 @@ index eba830ed03..93b22d8aac 100644
  #include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
  #include "third_party/blink/public/resources/grit/blink_resources.h"
  #include "third_party/blink/public/strings/grit/blink_strings.h"
-@@ -83,6 +84,135 @@ using mojom::blink::FormControlType;
+@@ -83,6 +84,145 @@ using mojom::blink::FormControlType;
  
  namespace {
  
@@ -686,7 +698,8 @@ index eba830ed03..93b22d8aac 100644
 +    if (platform->platform == "macos") {
 +      return MoltskinColorOs::kMacos;
 +    }
-+    if (platform->platform == "linux") {
++    if (platform->platform == "linux" || platform->platform == "android" ||
++        platform->platform == "ios") {
 +      return MoltskinColorOs::kLinux;
 +    }
 +    return MoltskinColorOs::kNone;
@@ -714,8 +727,10 @@ index eba830ed03..93b22d8aac 100644
 +        case CSSValueID::kVisitedtext:
 +          return Color::FromRGBA32(0xFF0066CC);
 +        case CSSValueID::kHighlight:
++        case CSSValueID::kSelecteditem:
 +          return Color::FromRGBA32(0xFF0078D7);
 +        case CSSValueID::kHighlighttext:
++        case CSSValueID::kSelecteditemtext:
 +          return Color::FromRGBA32(0xFFFFFFFF);
 +        case CSSValueID::kButtonface:
 +        case CSSValueID::kButtonhighlight:
@@ -730,8 +745,10 @@ index eba830ed03..93b22d8aac 100644
 +    } else {
 +      switch (css_value_id) {
 +        case CSSValueID::kHighlight:
++        case CSSValueID::kSelecteditem:
 +          return Color::FromRGBA32(0xFF1967D2);
 +        case CSSValueID::kHighlighttext:
++        case CSSValueID::kSelecteditemtext:
 +          return Color::FromRGBA32(0xFFFFFFFF);
 +        default:
 +          break;
@@ -742,10 +759,13 @@ index eba830ed03..93b22d8aac 100644
 +  if (os == MoltskinColorOs::kMacos) {
 +    // Match Chrome on macOS (ui/color/mac/css_system_color_mixer_mac.mm +
 +    // CompleteDefaultCssSystemColorDefinition).
-+    if (css_value_id == CSSValueID::kHighlight) {
-+      return Color::FromRGBA32(0xFFB3D7FF);
++    if (css_value_id == CSSValueID::kHighlight ||
++        css_value_id == CSSValueID::kSelecteditem) {
++      return is_dark ? Color(0xB3, 0xD7, 0xFF, 204)
++                     : Color::FromRGBA32(0xFFB3D7FF);
 +    }
-+    if (css_value_id == CSSValueID::kHighlighttext) {
++    if (css_value_id == CSSValueID::kHighlighttext ||
++        css_value_id == CSSValueID::kSelecteditemtext) {
 +      return Color::FromRGBA32(0xFF000000);
 +    }
 +    if (!is_dark) {
@@ -771,10 +791,12 @@ index eba830ed03..93b22d8aac 100644
 +  }
 +  if (os == MoltskinColorOs::kLinux) {
 +    // Match Chrome on Linux default CSS system color palette.
-+    if (css_value_id == CSSValueID::kHighlight) {
++    if (css_value_id == CSSValueID::kHighlight ||
++        css_value_id == CSSValueID::kSelecteditem) {
 +      return Color::FromRGBA32(0xFF1967D2);
 +    }
-+    if (css_value_id == CSSValueID::kHighlighttext) {
++    if (css_value_id == CSSValueID::kHighlighttext ||
++        css_value_id == CSSValueID::kSelecteditemtext) {
 +      return Color::FromRGBA32(0xFFFFFFFF);
 +    }
 +    if (!is_dark) {
@@ -804,7 +826,7 @@ index eba830ed03..93b22d8aac 100644
  // This function should match to the user-agent stylesheet.
  AppearanceValue AutoAppearanceFor(const Element& element) {
    if (IsA<HTMLButtonElement>(element)) {
-@@ -633,6 +763,12 @@ base::TimeDelta LayoutTheme::CaretBlinkInterval() const {
+@@ -633,6 +773,12 @@ base::TimeDelta LayoutTheme::CaretBlinkInterval() const {
  
  Color LayoutTheme::SystemColor(CSSValueID css_value_id,
                                 const ColorThemeInfo& theme_info) const {
@@ -818,7 +840,7 @@ index eba830ed03..93b22d8aac 100644
      return SystemColorFromColorProvider(css_value_id, theme_info);
    }
 diff --git a/third_party/blink/renderer/core/loader/base_fetch_context.cc b/third_party/blink/renderer/core/loader/base_fetch_context.cc
-index d76d4831dd..09000b1c13 100644
+index d76d4831dd..6457198534 100644
 --- a/third_party/blink/renderer/core/loader/base_fetch_context.cc
 +++ b/third_party/blink/renderer/core/loader/base_fetch_context.cc
 @@ -4,6 +4,8 @@
@@ -830,7 +852,7 @@ index d76d4831dd..09000b1c13 100644
  #include "base/command_line.h"
  #include "services/network/public/cpp/connection_allowlist.h"
  #include "services/network/public/cpp/features.h"
-@@ -234,6 +236,16 @@ BaseFetchContext::CanRequestInternal(
+@@ -234,6 +236,18 @@ BaseFetchContext::CanRequestInternal(
    // the request's origin may be nullptr.
    // TODO(yhirano): Figure out if it's actually fine.
    CHECK(request_mode == network::mojom::RequestMode::kNavigate || origin);
@@ -839,7 +861,9 @@ index d76d4831dd..09000b1c13 100644
 +    const std::string initiator_host =
 +        origin ? origin->Host().Utf8() : std::string();
 +    const std::string target_host = url.Host().Utf8();
-+    const int target_port = url.HasPort() ? static_cast<int>(url.Port()) : 0;
++    const int target_port =
++        url.HasPort() ? static_cast<int>(url.Port())
++                      : (url.ProtocolIs("https") ? 443 : 80);
 +    if (ShouldBlockMoltskinPortScan(initiator_host, target_host, target_port)) {
 +      return ResourceRequestBlockedReason::kOther;
 +    }

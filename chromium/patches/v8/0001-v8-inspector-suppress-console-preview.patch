@@ -24,10 +24,26 @@ index c2a2833f46e..6e261a3376b 100644
    virtual v8::Local<v8::Context> ensureDefaultContextInGroup(
        int contextGroupId) {
 diff --git a/src/inspector/v8-runtime-agent-impl.cc b/src/inspector/v8-runtime-agent-impl.cc
-index 7bc03f24bbb..19efe62fed5 100644
+index 7bc03f24bbb..19476817468 100644
 --- a/src/inspector/v8-runtime-agent-impl.cc
 +++ b/src/inspector/v8-runtime-agent-impl.cc
-@@ -1310,7 +1310,11 @@ void V8RuntimeAgentImpl::inspect(
+@@ -33,6 +33,7 @@
+ #include <inttypes.h>
+ 
+ #include <memory>
++#include <optional>
+ 
+ #include "../../third_party/inspector_protocol/crdtp/json.h"
+ #include "include/v8-container.h"
+@@ -47,6 +48,7 @@
+ #include "src/inspector/protocol/Protocol.h"
+ #include "src/inspector/protocol/Runtime.h"
+ #include "src/inspector/remote-object-id.h"
++#include "src/inspector/value-mirror.h"
+ #include "src/inspector/v8-console-message.h"
+ #include "src/inspector/v8-debugger-agent-impl.h"
+ #include "src/inspector/v8-debugger.h"
+@@ -1310,11 +1312,20 @@ void V8RuntimeAgentImpl::inspect(
  }
  
  void V8RuntimeAgentImpl::messageAdded(V8ConsoleMessage* message) {
@@ -40,3 +56,90 @@ index 7bc03f24bbb..19efe62fed5 100644
  }
  
  bool V8RuntimeAgentImpl::reportMessage(V8ConsoleMessage* message,
+                                        bool generatePreview) {
++  std::optional<MoltskinSuppressSideEffectsScope> suppress_scope;
++  if (m_inspector->client()->suppressConsolePreview()) {
++    suppress_scope.emplace();
++    generatePreview = false;
++  }
+   message->reportToFrontend(&m_frontend, m_session, generatePreview);
+   m_frontend.flush();
+   return m_inspector->hasConsoleMessageStorage(m_session->contextGroupId());
+diff --git a/src/inspector/value-mirror.cc b/src/inspector/value-mirror.cc
+index b9fcf2bc097..a13831f6401 100644
+--- a/src/inspector/value-mirror.cc
++++ b/src/inspector/value-mirror.cc
+@@ -26,6 +26,24 @@
+ 
+ namespace v8_inspector {
+ 
++namespace {
++thread_local int g_moltskin_suppress_side_effects_depth = 0;
++}  // namespace
++
++MoltskinSuppressSideEffectsScope::MoltskinSuppressSideEffectsScope() {
++  ++g_moltskin_suppress_side_effects_depth;
++}
++
++MoltskinSuppressSideEffectsScope::~MoltskinSuppressSideEffectsScope() {
++  if (g_moltskin_suppress_side_effects_depth > 0) {
++    --g_moltskin_suppress_side_effects_depth;
++  }
++}
++
++bool IsMoltskinSuppressingSideEffects() {
++  return g_moltskin_suppress_side_effects_depth > 0;
++}
++
+ using protocol::Response;
+ using protocol::Runtime::EntryPreview;
+ using protocol::Runtime::ObjectPreview;
+@@ -379,6 +397,13 @@ String16 descriptionForError(v8::Local<v8::Context> context,
+   v8::Isolate* isolate = v8::Isolate::GetCurrent();
+   v8::TryCatch tryCatch(isolate);
+ 
++  if (IsMoltskinSuppressingSideEffects()) {
++    // Side-effect-free description for Runtime.consoleAPICalled / exception
++    // reporting under --moltskin-hide-webdriver: never invoke custom getters
++    // or Error.prepareStackTrace (closes console.clear(Error) & refcount leak).
++    return constructorNameForObject(isolate, object);
++  }
++
+   String16 name = constructorNameForObject(isolate, object);
+   {
+     v8::Local<v8::Value> nameValue;
+@@ -1844,6 +1869,11 @@ std::unique_ptr<ValueMirror> clientMirror(v8::Local<v8::Context> context,
+   }
+   if (subtype == "array" && value->IsObject()) {
+     v8::Isolate* isolate = v8::Isolate::GetCurrent();
++    if (IsMoltskinSuppressingSideEffects()) {
++      return std::make_unique<ObjectMirror>(
++          value, RemoteObject::SubtypeEnum::Array,
++          descriptionForObject(isolate, value));
++    }
+     v8::TryCatch tryCatch(isolate);
+     v8::Local<v8::Value> lengthValue;
+     if (value->Get(context, toV8String(isolate, "length"))
+diff --git a/src/inspector/value-mirror.h b/src/inspector/value-mirror.h
+index 5dad7529aac..016e7dacce1 100644
+--- a/src/inspector/value-mirror.h
++++ b/src/inspector/value-mirror.h
+@@ -20,6 +20,18 @@ namespace v8_inspector {
+ 
+ class ValueMirror;
+ 
++class MoltskinSuppressSideEffectsScope {
++ public:
++  MoltskinSuppressSideEffectsScope();
++  ~MoltskinSuppressSideEffectsScope();
++  MoltskinSuppressSideEffectsScope(const MoltskinSuppressSideEffectsScope&) =
++      delete;
++  MoltskinSuppressSideEffectsScope& operator=(
++      const MoltskinSuppressSideEffectsScope&) = delete;
++};
++
++bool IsMoltskinSuppressingSideEffects();
++
+ struct PrivatePropertyMirror {
+   String16 name;
+   std::unique_ptr<ValueMirror> value;

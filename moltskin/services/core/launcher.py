@@ -837,8 +837,16 @@ def _launch_impl(
             proxy_exit_ip=str(proxy.get("exit_ip") or ""),
             allow_cached_direct_ip=False,
         )
-        needs_proxy_geo = (locale_auto_flag or not effective_language or not effective_timezone) and (
-            not px_lang or not px_tz
+        has_proxy_country = bool(str(proxy.get("country") or "").strip())
+        needs_proxy_geo = (
+            ((locale_auto_flag or not effective_language or not effective_timezone)
+             and ((not px_lang and not has_proxy_country) or not px_tz))
+            or (profile["webrtc_policy"] == "proxy" and not str(proxy.get("exit_ip") or "").strip())
+            or (
+                profile["geolocation"] == "auto"
+                and proxy.get("latitude") is None
+                and not str(proxy.get("exit_ip") or "").strip()
+            )
         )
         if needs_proxy_geo and not os.environ.get("PYTEST_CURRENT_TEST"):
             try:
@@ -917,6 +925,12 @@ def _launch_impl(
         geolocation_coords = (float(lat), float(lon), acc)
     elif profile["geolocation"] == "auto" and proxy:
         geolocation_coords = geoip.coordinates_for_profile_proxy(proxy, profile_id)
+    elif profile["geolocation"] == "auto" and not proxy:
+        from . import proxy_checker as _proxy_checker
+
+        cached_direct = _proxy_checker.cached_direct_ip(max_age=300.0)
+        if cached_direct:
+            geolocation_coords = geoip.coordinates_for_profile_proxy(cached_direct, profile_id)
 
     webrtc_policy = profile["webrtc_policy"] or "standard"
     webrtc_public_ip = ""
@@ -970,12 +984,21 @@ def _launch_impl(
         )
         workbench_button_url = chromium.workbench_url(session_id)
         eff_dock_badge, eff_toolbar_label, eff_badge_color = derive_profile_badges(profile, window_seq)
+        effective_chromium_ua = profile["chromium_user_agent"]
+        if not profile["chromium_version"] and effective_chromium_ua:
+            try:
+                _, resolved_ver, _ = chromium.resolve_build("")
+                effective_chromium_ua = chromium.sync_auto_kernel_user_agent(
+                    effective_chromium_ua, resolved_ver
+                )
+            except Exception:  # noqa: BLE001 - defer resolution error to prepare_launch
+                pass
         command, browser_version = chromium.prepare_launch(
             profile_dir,
             profile["local_fonts"],
             headless,
             chromium_version=profile["chromium_version"],
-            chromium_user_agent=profile["chromium_user_agent"],
+            chromium_user_agent=effective_chromium_ua,
             proxy_server=proxy_server,
             open_dashboard=config.OPEN_MANAGER and profile["startup_page"] == "dashboard",
             workbench_session=session_id if open_workbench else None,
@@ -1583,9 +1606,11 @@ def cleanup_browser_orphans() -> int:
         return 0
 
     root_prefix = str(config.PROFILES_DIR.resolve())
+    re_flags = re.IGNORECASE if host_platform.family == "windows" else 0
     owned_profile = re.compile(
-        r' --user-data-dir="?(' + re.escape(root_prefix) + r'[\\/][^\\/\s"]+)"? '
-        r"--no-first-run --no-default-browser-check(?: |$)"
+        r'(?:^| )"?--user-data-dir="?(?P<dir>' + re.escape(root_prefix) + r'[\\/][^\\/\s"]+)"? '
+        r"--no-first-run --no-default-browser-check(?: |$)",
+        re_flags,
     )
     cleaned = 0
     for pid, command_line in processes:
@@ -1594,7 +1619,7 @@ def cleanup_browser_orphans() -> int:
         match = owned_profile.search(command_line)
         if not match:
             continue
-        profile_dir = Path(match.group(1))
+        profile_dir = Path(match.group("dir"))
         profile_id = profile_dir.name
         with db.session() as conn:
             conn.execute("BEGIN IMMEDIATE")

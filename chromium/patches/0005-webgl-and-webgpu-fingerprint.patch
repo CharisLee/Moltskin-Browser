@@ -7,10 +7,10 @@ Rebased to Chromium 159.0.8154.59 (feb46ee808abee961e9321277b70b55697d3f8ad).
 ---
 diff --git a/third_party/blink/renderer/modules/webgl/moltskin_webgl_params.h b/third_party/blink/renderer/modules/webgl/moltskin_webgl_params.h
 new file mode 100644
-index 0000000000..89c18110b0
+index 0000000000..213944e857
 --- /dev/null
 +++ b/third_party/blink/renderer/modules/webgl/moltskin_webgl_params.h
-@@ -0,0 +1,462 @@
+@@ -0,0 +1,482 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -343,12 +343,18 @@ index 0000000000..89c18110b0
 +
 +inline std::optional<std::array<GLint, 3>> GetMoltskinShaderPrecision(
 +    GLenum precision_type) {
-+  if (!IsMoltskinWebglProfileEnabled()) {
++  const MoltskinWebglFamily family = GetMoltskinWebglFamily();
++  if (family == MoltskinWebglFamily::kDisabled) {
 +    return std::nullopt;
 +  }
++  const bool is_mobile = family == MoltskinWebglFamily::kAndroidAdreno ||
++                         family == MoltskinWebglFamily::kAndroidMali ||
++                         family == MoltskinWebglFamily::kIosApple;
 +  switch (precision_type) {
 +    case GL_LOW_FLOAT:
 +    case GL_MEDIUM_FLOAT:
++      return is_mobile ? std::array<GLint, 3>{15, 15, 10}
++                       : std::array<GLint, 3>{127, 127, 23};
 +    case GL_HIGH_FLOAT:
 +      return std::array<GLint, 3>{127, 127, 23};
 +    case GL_LOW_INT:
@@ -365,8 +371,11 @@ index 0000000000..89c18110b0
 +  if (family == MoltskinWebglFamily::kDisabled) {
 +    return true;
 +  }
-+  // Common cross-platform desktop WebGL1 + WebGL2 core extension set.
-+  static constexpr const char* kCommonDesktopExtensions[] = {
++  const bool is_mobile = family == MoltskinWebglFamily::kAndroidAdreno ||
++                         family == MoltskinWebglFamily::kAndroidMali ||
++                         family == MoltskinWebglFamily::kIosApple;
++  // Core WebGL1 + WebGL2 extensions shared across desktop and mobile GPUs.
++  static constexpr const char* kCommonCoreExtensions[] = {
 +      "ANGLE_instanced_arrays",
 +      "EXT_blend_minmax",
 +      "EXT_clip_control",
@@ -382,11 +391,8 @@ index 0000000000..89c18110b0
 +      "EXT_render_snorm",
 +      "EXT_shader_texture_lod",
 +      "EXT_sRGB",
-+      "EXT_texture_compression_bptc",
-+      "EXT_texture_compression_rgtc",
 +      "EXT_texture_filter_anisotropic",
 +      "EXT_texture_mirror_clamp_to_edge",
-+      "EXT_texture_norm16",
 +      "KHR_parallel_shader_compile",
 +      "NV_shader_noperspective_interpolation",
 +      "OES_draw_buffers_indexed",
@@ -403,21 +409,35 @@ index 0000000000..89c18110b0
 +      "WEBGL_blend_func_extended",
 +      "WEBGL_clip_cull_distance",
 +      "WEBGL_color_buffer_float",
-+      "WEBGL_compressed_texture_s3tc",
-+      "WEBGL_compressed_texture_s3tc_srgb",
 +      "WEBGL_debug_renderer_info",
 +      "WEBGL_debug_shaders",
 +      "WEBGL_depth_texture",
 +      "WEBGL_draw_buffers",
 +      "WEBGL_lose_context",
 +      "WEBGL_multi_draw",
-+      "WEBGL_polygon_mode",
 +      "WEBGL_provoking_vertex",
 +      "WEBGL_stencil_texturing",
 +  };
-+  for (const char* allowed : kCommonDesktopExtensions) {
-+    if (name == allowed) {
++  for (const char* allowed : kCommonCoreExtensions) {
++    if (EqualIgnoringAsciiCase(name, allowed)) {
 +      return true;
++    }
++  }
++  if (!is_mobile) {
++    // Desktop-only compressed texture & geometry extensions (never exposed on
++    // mobile Adreno/Mali/Apple iOS GPUs).
++    static constexpr const char* kDesktopOnlyExtensions[] = {
++        "EXT_texture_compression_bptc",
++        "EXT_texture_compression_rgtc",
++        "EXT_texture_norm16",
++        "WEBGL_compressed_texture_s3tc",
++        "WEBGL_compressed_texture_s3tc_srgb",
++        "WEBGL_polygon_mode",
++    };
++    for (const char* allowed : kDesktopOnlyExtensions) {
++      if (EqualIgnoringAsciiCase(name, allowed)) {
++        return true;
++      }
 +    }
 +  }
 +  if (family == MoltskinWebglFamily::kMacosApple ||
@@ -431,7 +451,7 @@ index 0000000000..89c18110b0
 +        "WEBGL_shader_pixel_local_storage",
 +    };
 +    for (const char* allowed : kMacosAppleExtras) {
-+      if (name == allowed) {
++      if (EqualIgnoringAsciiCase(name, allowed)) {
 +        return true;
 +      }
 +    }
@@ -447,7 +467,7 @@ index 0000000000..89c18110b0
 +        "WEBGL_render_shared_exponent",
 +    };
 +    for (const char* allowed : kAndroidMobileExtras) {
-+      if (name == allowed) {
++      if (EqualIgnoringAsciiCase(name, allowed)) {
 +        return true;
 +      }
 +    }
@@ -460,14 +480,14 @@ index 0000000000..89c18110b0
 +        "WEBGL_render_shared_exponent",
 +    };
 +    for (const char* allowed : kLinuxMesaExtras) {
-+      if (name == allowed) {
++      if (EqualIgnoringAsciiCase(name, allowed)) {
 +        return true;
 +      }
 +    }
 +    return false;
 +  }
 +  // Windows ANGLE/D3D11 extras (excludes Metal/mobile ASTC/ETC/PVRTC/PLS).
-+  return name == "OVR_multiview2";
++  return EqualIgnoringAsciiCase(name, "OVR_multiview2");
 +}
 +
 +}  // namespace blink
@@ -982,7 +1002,7 @@ index bcd1dae957..77c1d6555a 100644
      draw_func();
      if (!has_been_drawn_to_) {
 diff --git a/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc b/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
-index 5d35a355c7..de260842b5 100644
+index 5d35a355c7..f228e1adaa 100644
 --- a/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
 +++ b/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
 @@ -15,6 +15,7 @@
@@ -993,7 +1013,17 @@ index 5d35a355c7..de260842b5 100644
  #include "third_party/blink/renderer/modules/webgpu/gpu_device.h"
  #include "third_party/blink/renderer/modules/webgpu/gpu_device_lost_info.h"
  #include "third_party/blink/renderer/modules/webgpu/gpu_memory_heap_info.h"
-@@ -104,11 +105,35 @@ GPUAdapter::GPUAdapter(
+@@ -41,6 +42,9 @@ GPUSupportedFeatures* MakeFeatureNameSet(wgpu::Adapter adapter) {
+   const auto features_span = UNSAFE_BUFFERS(base::span<const wgpu::FeatureName>(
+       supported_features.features, supported_features.featureCount));
+   for (const auto& f : features_span) {
++    if (!IsMoltskinWebgpuFeatureAllowed(f)) {
++      continue;
++    }
+     auto feature_name_enum_optional =
+         GPUSupportedFeatures::ToV8FeatureNameEnum(f);
+     if (feature_name_enum_optional) {
+@@ -104,20 +108,46 @@ GPUAdapter::GPUAdapter(
    }
    description_ = String::FromUtf8(info.device);
    driver_ = String::FromUtf8(info.description);
@@ -1033,7 +1063,10 @@ index 5d35a355c7..de260842b5 100644
    }
    subgroup_min_size_ = info.subgroupMinSize;
    subgroup_max_size_ = info.subgroupMaxSize;
-@@ -118,6 +143,7 @@ GPUAdapter::GPUAdapter(
++  ApplyMoltskinWebgpuSubgroupSizes(&subgroup_min_size_, &subgroup_max_size_);
+   power_preference_ = powerProperties.powerPreference;
+ 
+   features_ = MakeFeatureNameSet(GetHandle());
  
    GPUSupportedLimits::ComboLimits limits;
    GetHandle().GetLimits(limits.GetLinked());
@@ -1041,12 +1074,50 @@ index 5d35a355c7..de260842b5 100644
    limits_ = MakeGarbageCollected<GPUSupportedLimits>(limits);
  
    info_ = CreateAdapterInfoForAdapter();
+@@ -260,6 +290,17 @@ ScriptPromise<GPUDevice> GPUAdapter::requestDevice(
+                                       descriptor->requiredLimits(), resolver)) {
+       return promise;
+     }
++    GPUSupportedLimits::ComboLimits capped_adapter_limits;
++    GetHandle().GetLimits(capped_adapter_limits.GetLinked());
++    ApplyMoltskinWebgpuLimits(&capped_adapter_limits);
++    std::string limit_error;
++    if (!ValidateMoltskinWebgpuRequiredLimits(
++            required_limits, capped_adapter_limits, &limit_error)) {
++      resolver->RejectWithDOMException(
++          DOMExceptionCode::kOperationError,
++          String::FromUtf8(std::string_view(limit_error)));
++      return promise;
++    }
+   }
+ 
+   // Use a set to prevent duplicate features.
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_device.cc b/third_party/blink/renderer/modules/webgpu/gpu_device.cc
+index 457ff47318..f9ebe0c91a 100644
+--- a/third_party/blink/renderer/modules/webgpu/gpu_device.cc
++++ b/third_party/blink/renderer/modules/webgpu/gpu_device.cc
+@@ -27,6 +27,7 @@
+ #include "third_party/blink/renderer/modules/webgpu/gpu.h"
+ #include "third_party/blink/renderer/modules/webgpu/gpu_adapter.h"
+ #include "third_party/blink/renderer/modules/webgpu/gpu_adapter_info.h"
++#include "third_party/blink/renderer/modules/webgpu/moltskin_webgpu.h"
+ #include "third_party/blink/renderer/modules/webgpu/gpu_bind_group.h"
+ #include "third_party/blink/renderer/modules/webgpu/gpu_bind_group_layout.h"
+ #include "third_party/blink/renderer/modules/webgpu/gpu_buffer.h"
+@@ -191,6 +192,7 @@ void GPUDevice::Initialize(wgpu::Device handle,
+ 
+   GPUSupportedLimits::ComboLimits limits;
+   GetHandle().GetLimits(limits.GetLinked());
++  ApplyMoltskinWebgpuLimits(&limits);
+   limits_ = MakeGarbageCollected<GPUSupportedLimits>(limits);
+ 
+   adapter_info_ = adapter_->CreateAdapterInfoForAdapter();
 diff --git a/third_party/blink/renderer/modules/webgpu/moltskin_webgpu.h b/third_party/blink/renderer/modules/webgpu/moltskin_webgpu.h
 new file mode 100644
-index 0000000000..d557360632
+index 0000000000..985f51add6
 --- /dev/null
 +++ b/third_party/blink/renderer/modules/webgpu/moltskin_webgpu.h
-@@ -0,0 +1,244 @@
+@@ -0,0 +1,436 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1286,6 +1357,198 @@ index 0000000000..d557360632
 +  cap_u32(limits->maxComputeWorkgroupSizeX, workgroup_xy_cap);
 +  cap_u32(limits->maxComputeWorkgroupSizeY, workgroup_xy_cap);
 +  cap_u32(limits->maxComputeWorkgroupSizeZ, workgroup_z_cap);
++}
++
++// Filter adapter.features consistently with 0005's WebGL extension table so
++// cross-OS profiles never expose impossible host compressed texture formats
++// (e.g. Apple Metal ASTC/ETC2 on a spoofed Windows D3D11 GPU, or desktop BC
++// on a spoofed Android/iOS mobile GPU).
++inline bool IsMoltskinWebgpuFeatureAllowed(wgpu::FeatureName feature) {
++  const base::CommandLine* cmd = base::CommandLine::ForCurrentProcess();
++  if (!cmd || !cmd->HasSwitch(switches::kMoltskinWebglProfile)) {
++    return true;
++  }
++  const std::string profile = base::ToLowerASCII(
++      cmd->GetSwitchValueASCII(switches::kMoltskinWebglProfile));
++  if (profile.starts_with("windows")) {
++    switch (feature) {
++      case wgpu::FeatureName::TextureCompressionASTC:
++      case wgpu::FeatureName::TextureCompressionASTCSliced3D:
++      case wgpu::FeatureName::TextureCompressionETC2:
++        return false;
++      default:
++        return true;
++    }
++  }
++  if (profile.starts_with("android") || profile.starts_with("ios")) {
++    switch (feature) {
++      case wgpu::FeatureName::TextureCompressionBC:
++      case wgpu::FeatureName::TextureCompressionBCSliced3D:
++        return false;
++      default:
++        return true;
++    }
++  }
++  return true;
++}
++
++// Align adapter.info.subgroupMinSize / subgroupMaxSize with the declared GPU
++// family so Apple Silicon (4, 64) never leaks on NVIDIA (32, 32) or Intel (8, 32).
++inline void ApplyMoltskinWebgpuSubgroupSizes(uint32_t* min_size,
++                                             uint32_t* max_size) {
++  if (!min_size || !max_size || !IsMoltskinWebgpuSpoofActive()) {
++    return;
++  }
++  const base::CommandLine* cmd = base::CommandLine::ForCurrentProcess();
++  const std::string profile =
++      cmd ? base::ToLowerASCII(
++                cmd->GetSwitchValueASCII(switches::kMoltskinWebglProfile))
++          : std::string();
++  const std::string vendor =
++      cmd ? base::ToLowerASCII(
++                cmd->GetSwitchValueASCII(switches::kMoltskinWebgpuVendor))
++          : std::string();
++  if (profile == "windows-nvidia" || vendor == "nvidia") {
++    *min_size = 32U;
++    *max_size = 32U;
++  } else if (profile == "windows-amd" || vendor == "amd") {
++    *min_size = 32U;
++    *max_size = 64U;
++  } else if (profile == "windows-intel" || profile == "linux-mesa" ||
++             vendor == "intel") {
++    *min_size = 8U;
++    *max_size = 32U;
++  } else if (profile == "macos-apple" || profile == "ios-apple" ||
++             vendor == "apple") {
++    *min_size = 4U;
++    *max_size = 64U;
++  } else if (profile == "android-adreno" || vendor == "qualcomm") {
++    *min_size = 64U;
++    *max_size = 64U;
++  } else if (profile == "android-mali" || vendor == "arm") {
++    *min_size = 16U;
++    *max_size = 16U;
++  }
++}
++
++// Validate descriptor.requiredLimits against the capped adapter limits so
++// sites cannot request limits above adapter.limits to probe real host VRAM.
++inline bool ValidateMoltskinWebgpuRequiredLimits(
++    const wgpu::Limits& req,
++    const wgpu::Limits& avail,
++    std::string* error_message) {
++  const base::CommandLine* cmd = base::CommandLine::ForCurrentProcess();
++  if (!cmd || !cmd->HasSwitch(switches::kMoltskinWebglProfile)) {
++    return true;
++  }
++  auto check_max_u32 = [&](const char* name, uint32_t r, uint32_t a) {
++    if (r != wgpu::kLimitU32Undefined && a != wgpu::kLimitU32Undefined &&
++        r > a) {
++      if (error_message) {
++        *error_message = std::string("Required ") + name + " (" +
++                         std::to_string(r) + ") exceeds adapter limit (" +
++                         std::to_string(a) + ").";
++      }
++      return false;
++    }
++    return true;
++  };
++  auto check_max_u64 = [&](const char* name, uint64_t r, uint64_t a) {
++    if (r != wgpu::kLimitU64Undefined && a != wgpu::kLimitU64Undefined &&
++        r > a) {
++      if (error_message) {
++        *error_message = std::string("Required ") + name + " (" +
++                         std::to_string(r) + ") exceeds adapter limit (" +
++                         std::to_string(a) + ").";
++      }
++      return false;
++    }
++    return true;
++  };
++  auto check_min_u32 = [&](const char* name, uint32_t r, uint32_t a) {
++    if (r != wgpu::kLimitU32Undefined && a != wgpu::kLimitU32Undefined &&
++        r < a) {
++      if (error_message) {
++        *error_message = std::string("Required ") + name + " (" +
++                         std::to_string(r) + ") is below adapter limit (" +
++                         std::to_string(a) + ").";
++      }
++      return false;
++    }
++    return true;
++  };
++
++  return check_max_u32("maxTextureDimension1D", req.maxTextureDimension1D,
++                       avail.maxTextureDimension1D) &&
++         check_max_u32("maxTextureDimension2D", req.maxTextureDimension2D,
++                       avail.maxTextureDimension2D) &&
++         check_max_u32("maxTextureDimension3D", req.maxTextureDimension3D,
++                       avail.maxTextureDimension3D) &&
++         check_max_u32("maxTextureArrayLayers", req.maxTextureArrayLayers,
++                       avail.maxTextureArrayLayers) &&
++         check_max_u32("maxBindGroups", req.maxBindGroups,
++                       avail.maxBindGroups) &&
++         check_max_u32("maxBindingsPerBindGroup", req.maxBindingsPerBindGroup,
++                       avail.maxBindingsPerBindGroup) &&
++         check_max_u32("maxDynamicUniformBuffersPerPipelineLayout",
++                       req.maxDynamicUniformBuffersPerPipelineLayout,
++                       avail.maxDynamicUniformBuffersPerPipelineLayout) &&
++         check_max_u32("maxDynamicStorageBuffersPerPipelineLayout",
++                       req.maxDynamicStorageBuffersPerPipelineLayout,
++                       avail.maxDynamicStorageBuffersPerPipelineLayout) &&
++         check_max_u32("maxSampledTexturesPerShaderStage",
++                       req.maxSampledTexturesPerShaderStage,
++                       avail.maxSampledTexturesPerShaderStage) &&
++         check_max_u32("maxSamplersPerShaderStage",
++                       req.maxSamplersPerShaderStage,
++                       avail.maxSamplersPerShaderStage) &&
++         check_max_u32("maxStorageBuffersPerShaderStage",
++                       req.maxStorageBuffersPerShaderStage,
++                       avail.maxStorageBuffersPerShaderStage) &&
++         check_max_u32("maxStorageTexturesPerShaderStage",
++                       req.maxStorageTexturesPerShaderStage,
++                       avail.maxStorageTexturesPerShaderStage) &&
++         check_max_u32("maxUniformBuffersPerShaderStage",
++                       req.maxUniformBuffersPerShaderStage,
++                       avail.maxUniformBuffersPerShaderStage) &&
++         check_max_u64("maxUniformBufferBindingSize",
++                       req.maxUniformBufferBindingSize,
++                       avail.maxUniformBufferBindingSize) &&
++         check_max_u64("maxStorageBufferBindingSize",
++                       req.maxStorageBufferBindingSize,
++                       avail.maxStorageBufferBindingSize) &&
++         check_min_u32("minUniformBufferOffsetAlignment",
++                       req.minUniformBufferOffsetAlignment,
++                       avail.minUniformBufferOffsetAlignment) &&
++         check_min_u32("minStorageBufferOffsetAlignment",
++                       req.minStorageBufferOffsetAlignment,
++                       avail.minStorageBufferOffsetAlignment) &&
++         check_max_u32("maxVertexBuffers", req.maxVertexBuffers,
++                       avail.maxVertexBuffers) &&
++         check_max_u64("maxBufferSize", req.maxBufferSize,
++                       avail.maxBufferSize) &&
++         check_max_u32("maxVertexAttributes", req.maxVertexAttributes,
++                       avail.maxVertexAttributes) &&
++         check_max_u32("maxColorAttachments", req.maxColorAttachments,
++                       avail.maxColorAttachments) &&
++         check_max_u32("maxColorAttachmentBytesPerSample",
++                       req.maxColorAttachmentBytesPerSample,
++                       avail.maxColorAttachmentBytesPerSample) &&
++         check_max_u32("maxComputeWorkgroupStorageSize",
++                       req.maxComputeWorkgroupStorageSize,
++                       avail.maxComputeWorkgroupStorageSize) &&
++         check_max_u32("maxComputeInvocationsPerWorkgroup",
++                       req.maxComputeInvocationsPerWorkgroup,
++                       avail.maxComputeInvocationsPerWorkgroup) &&
++         check_max_u32("maxComputeWorkgroupSizeX",
++                       req.maxComputeWorkgroupSizeX,
++                       avail.maxComputeWorkgroupSizeX) &&
++         check_max_u32("maxComputeWorkgroupSizeY",
++                       req.maxComputeWorkgroupSizeY,
++                       avail.maxComputeWorkgroupSizeY) &&
++         check_max_u32("maxComputeWorkgroupSizeZ",
++                       req.maxComputeWorkgroupSizeZ,
++                       avail.maxComputeWorkgroupSizeZ);
 +}
 +
 +}  // namespace blink

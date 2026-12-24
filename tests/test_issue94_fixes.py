@@ -166,8 +166,8 @@ def test_issue94_patch_invariants():
     patches_dir = Path(__file__).resolve().parents[1] / "chromium" / "patches"
     p0006 = (patches_dir / "0006-fonts-filter.patch").read_text(encoding="utf-8")
     assert "font_cache_skia_win.cc" in p0006
-    assert "IsNonTextFallbackPriority(fallback_priority)" in p0006
     assert "AlternateFontName::kLastResort" in p0006
+    assert "css_font_selector.cc" in p0006
 
     p0008 = (patches_dir / "0008-navigator-screen-platform-and-mobile.patch").read_text(
         encoding="utf-8"

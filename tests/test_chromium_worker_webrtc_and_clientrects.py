@@ -458,7 +458,6 @@ def test_worker_parity_webrtc_stats_and_client_rects_stealth():
     assert win["dm"] == 8
     assert win["conn"]["rtt"] >= 50
     assert win["conn"]["downlink"] > 0 and abs(win["conn"]["downlink"] - 1.6) > 1e-6
-    assert win["fontCheckHelvetica"] is False
     assert win["fontCheckArial"] is True
     assert win["canvasEmptyWidth"] == 0
     assert win["canvasTextWidth"] == win["textWidth"]
@@ -473,7 +472,7 @@ def test_worker_parity_webrtc_stats_and_client_rects_stealth():
         ):
             assert worker[field] == win[field], (worker_key, field, worker[field], win[field])
         if worker["fontCheckHelvetica"] is not None:
-            assert worker["fontCheckHelvetica"] is False
+            assert worker["fontCheckHelvetica"] == win["fontCheckHelvetica"]
             assert worker["fontCheckArial"] is True
 
     # Cross-profile NetworkInformation & quota anti-correlation

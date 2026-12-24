@@ -115,7 +115,7 @@ def _webgl_target_family(webgl: str) -> tuple[str, str]:
     if label in APPLE_SILICON_MIN_MACOS or "angle metal renderer: apple m" in lower:
         return "macos", "arm64"
     if "direct3d11" in lower or "d3d11" in lower:
-        return "windows", ""
+        return "windows", "x86_64"
     if "adreno" in lower or "mali-" in lower:
         return "android", "arm64"
     return "", ""
@@ -138,8 +138,10 @@ def compatibility_error(
     *,
     hardware_concurrency: int = 0,
     user_agent: str = "",
+    chromium_screen: str = "",
+    browser_window_size: str = "",
 ) -> str:
-    """Validate cross-field hardware/OS/GPU/UA coherence. Empty settings inherit the host."""
+    """Validate cross-field hardware/OS/GPU/UA/display coherence. Empty settings inherit the host."""
     plat_parts = platform.split(":") if platform else []
     plat_family = plat_parts[0] if plat_parts else ""
     plat_ver_str = plat_parts[1] if len(plat_parts) > 1 else ""
@@ -148,30 +150,37 @@ def compatibility_error(
     chip_label = webgl.partition("|")[0] if webgl else ""
 
     # 1. OS family & architecture vs GPU backend family.
-    if platform and webgl:
+    if webgl:
         req_os, req_arch = _webgl_target_family(webgl)
-        if req_os and plat_family and req_os != plat_family:
-            return (
-                f"显卡预设「{chip_label}」仅适用于 {req_os} 平台，不能搭配 {platform}。"
-                "请将运行平台或显卡型号调整为同一系统家族。"
-            )
-        if req_arch and plat_arch and req_arch != plat_arch:
-            return (
-                f"显卡预设「{chip_label}」仅支持 {req_arch} 架构，不能搭配 {platform}。"
-            )
-
-        # 2. Apple Silicon chip generation vs minimum shipping macOS version.
-        if plat_family == "macos" and chip_label in APPLE_SILICON_MIN_MACOS:
-            min_ver = APPLE_SILICON_MIN_MACOS[chip_label]
-            cur_ver = _parse_version_tuple(plat_ver_str)
-            if cur_ver and cur_ver < min_ver:
-                min_text = _format_min_version(min_ver)
+        if platform:
+            if req_os and plat_family and req_os != plat_family:
                 return (
-                    f"{chip_label} 机型最低需要 macOS {min_text}，不能搭配 macOS {plat_ver_str}。"
-                    f"请改选 macOS {min_text}+ 或将平台改为跟随系统。"
+                    f"显卡预设「{chip_label}」仅适用于 {req_os} 平台，不能搭配 {platform}。"
+                    "请将运行平台或显卡型号调整为同一系统家族。"
+                )
+            if req_arch and plat_arch and req_arch != plat_arch:
+                return (
+                    f"显卡预设「{chip_label}」仅支持 {req_arch} 架构，不能搭配 {platform}。"
                 )
 
-    # 3. Apple Silicon GPU vs explicit logical CPU core count.
+            # 2. Apple Silicon chip generation vs minimum shipping macOS version.
+            if plat_family == "macos" and chip_label in APPLE_SILICON_MIN_MACOS:
+                min_ver = APPLE_SILICON_MIN_MACOS[chip_label]
+                cur_ver = _parse_version_tuple(plat_ver_str)
+                if cur_ver and cur_ver < min_ver:
+                    min_text = _format_min_version(min_ver)
+                    return (
+                        f"{chip_label} 机型最低需要 macOS {min_text}，不能搭配 macOS {plat_ver_str}。"
+                        f"请改选 macOS {min_text}+ 或将平台改为跟随系统。"
+                    )
+        if user_agent and req_os:
+            ua_family = infer_os_family(user_agent)
+            if ua_family and ua_family != req_os:
+                return (
+                    f"显卡预设「{chip_label}」仅适用于 {req_os} 平台，与自定义 User-Agent（{ua_family}）冲突。"
+                )
+
+    # 3. CPU logical core count vs Apple Silicon / platform hardware bounds.
     if webgl and hardware_concurrency and chip_label in APPLE_SILICON_VALID_CORES:
         valid_cores = APPLE_SILICON_VALID_CORES[chip_label]
         if hardware_concurrency not in valid_cores:
@@ -179,6 +188,13 @@ def compatibility_error(
             return (
                 f"{chip_label} 机型规格为 {valid_text}，不能搭配 {hardware_concurrency} 核逻辑处理器。"
             )
+    if platform and hardware_concurrency:
+        if plat_family == "ios" and hardware_concurrency > 6:
+            return f"iOS 机型不支持 {hardware_concurrency} 核逻辑处理器（最高 6 核）。"
+        if plat_family == "android" and hardware_concurrency > 10:
+            return f"Android 机型不支持 {hardware_concurrency} 核逻辑处理器（最高 10 核）。"
+        if plat_family == "windows" and hardware_concurrency == 11:
+            return "Windows x86_64 机型不存在 11 核逻辑处理器，请改选偶数核心。"
 
     # 4. Explicit User-Agent OS family vs explicit platform family.
     if platform and user_agent:
@@ -187,6 +203,31 @@ def compatibility_error(
             return (
                 f"自定义 User-Agent 属于 {ua_family} 系统，与所选运行平台 {platform} 冲突。"
             )
+
+    # 5. Screen preset vs platform form-factor, and window size vs screen work area.
+    if chromium_screen:
+        is_mobile_screen = chromium_screen in config._CHROMIUM_SCREEN_AVAIL_MOBILE
+        if plat_family in ("android", "ios") and not is_mobile_screen:
+            return f"移动平台 {platform} 不能搭配桌面屏幕预设 {chromium_screen}。"
+        if plat_family in ("windows", "macos", "linux") and is_mobile_screen:
+            return f"桌面平台 {platform} 不能搭配手机屏幕预设 {chromium_screen}。"
+        if browser_window_size and "x" in browser_window_size:
+            avail_map = config.CHROMIUM_SCREEN_AVAIL.get(
+                plat_family or ("android" if is_mobile_screen else "windows"),
+                config._CHROMIUM_SCREEN_AVAIL_DESKTOP,
+            )
+            avail_str = avail_map.get(chromium_screen)
+            if avail_str and "x" in avail_str:
+                try:
+                    win_w, win_h = (int(x) for x in browser_window_size.split("x", 1))
+                    avail_w, avail_h = (int(x) for x in avail_str.split("x", 1))
+                except ValueError:
+                    win_w = win_h = avail_w = avail_h = 0
+                if win_w > avail_w or win_h > avail_h:
+                    return (
+                        f"启动窗口尺寸 {browser_window_size} 超过所选屏幕可用工作区 {avail_str}，"
+                        "请调小启动窗口尺寸或改选更大屏幕预设。"
+                    )
 
     return ""
 
@@ -685,26 +726,26 @@ _LINUX_TEMPLATES: tuple[dict[str, Any], ...] = (
 _ANDROID_TEMPLATES: tuple[dict[str, Any], ...] = (
     {
         "label": "Android 15 · Google Pixel 9",
-        "chromium_platform": "android:15.0.0:arm64",
-        "platform_choices": (("android:15.0.0:arm64", 1),),
+        "chromium_platform": "android:15.0.0:arm64:Pixel 9",
+        "platform_choices": (("android:15.0.0:arm64:Pixel 9", 1),),
         "chromium_webgl": "ARM Mali-G715|ARM|Mali-G715",
         "concurrency_choices": (8,),
         "memory_choices": (8,),
         "screen_window_pairs": (
             ("412x915x24@2.625", "412x915"),
-            ("393x852x24@3", "393x852"),
+            ("360x780x24@3", "360x780"),
         ),
     },
     {
         "label": "Android 14 · Galaxy S24",
-        "chromium_platform": "android:14.0.0:arm64",
-        "platform_choices": (("android:14.0.0:arm64", 1),),
+        "chromium_platform": "android:14.0.0:arm64:SM-S921B",
+        "platform_choices": (("android:14.0.0:arm64:SM-S921B", 1),),
         "chromium_webgl": "Qualcomm Adreno 740|Qualcomm|Adreno (TM) 740",
         "concurrency_choices": (8,),
         "memory_choices": (8,),
         "screen_window_pairs": (
+            ("360x780x24@3", "360x780"),
             ("412x915x24@2.625", "412x915"),
-            ("390x844x24@3", "390x844"),
         ),
     },
 )

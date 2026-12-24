@@ -152,6 +152,8 @@ def test_auto_ip_language_resolves_proxy_country_exit_ip_and_cached_direct_ip(da
 
         # Case C: Direct network (no proxy) with cached host direct IP -> auto-matches cached exit IP language
         with proxy_checker._direct_cache_lock:
+            saved_direct_cache = dict(proxy_checker._direct_cache)
+            proxy_checker._direct_cache.clear()
             proxy_checker._direct_cache["test|direct"] = (
                 time.monotonic(),
                 {"ok": True, "exit_ip": "198.51.100.99", "country": "US", "timezone": "America/Los_Angeles"},
@@ -160,10 +162,13 @@ def test_auto_ip_language_resolves_proxy_country_exit_ip_and_cached_direct_ip(da
             p_us = client.post("/api/v1/profiles", json={"name": "Direct-US"}, headers=hdr).json()["data"]
             assert p_us["browser_language"] == "en-US"
             assert p_us["browser_timezone"] == "America/Los_Angeles"
+            with proxy_checker._direct_cache_lock:
+                proxy_checker._direct_cache.clear()
+            assert profile_defaults.resolve_ip_locale(allow_cached_direct_ip=True) == ("", "")
         finally:
             with proxy_checker._direct_cache_lock:
-                proxy_checker._direct_cache.pop("test|direct", None)
-            assert profile_defaults.resolve_ip_locale(allow_cached_direct_ip=True) == ("", "")
+                proxy_checker._direct_cache.clear()
+                proxy_checker._direct_cache.update(saved_direct_cache)
 
 
 def test_direct_ip_cache_accepts_status_ok_and_country_timezone_fallback(data_dir: Path):

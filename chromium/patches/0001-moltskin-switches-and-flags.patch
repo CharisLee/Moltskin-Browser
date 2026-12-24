@@ -69,7 +69,7 @@ index 2a95c14be1..654d1e31cf 100644
    fflush(stdout);
    return true;
 diff --git a/chrome/common/media/cdm_registration.cc b/chrome/common/media/cdm_registration.cc
-index 60a79ace428..dd9ad0d25fa 100644
+index 60a79ace42..610a284ca8 100644
 --- a/chrome/common/media/cdm_registration.cc
 +++ b/chrome/common/media/cdm_registration.cc
 @@ -19,6 +19,7 @@
@@ -111,17 +111,7 @@ index 60a79ace428..dd9ad0d25fa 100644
  // Create a CdmInfo for a Widevine CDM, using |version|, |cdm_library_path|, and
  // |capability|.
  std::unique_ptr<content::CdmInfo> CreateWidevineCdmInfo(
-@@ -83,7 +88,8 @@ std::unique_ptr<content::CdmInfo> CreateCdmInfoFromWidevineDirectory(
-   // Library should be inside a platform specific directory.
-   auto cdm_library_path =
-       media::GetPlatformSpecificDirectory(cdm_base_path)
--          .Append(base::GetNativeLibraryName(kWidevineCdmLibraryName));
-+          .Append(base::FilePath::FromUTF8Unsafe(
-+              base::GetNativeLibraryName(kWidevineCdmLibraryName)));
-   if (!base::PathExists(cdm_library_path)) {
-     DLOG(ERROR) << __func__ << " no directory: " << cdm_library_path;
-     return nullptr;
-@@ -99,9 +105,7 @@ std::unique_ptr<content::CdmInfo> CreateCdmInfoFromWidevineDirectory(
+@@ -99,9 +104,7 @@ std::unique_ptr<content::CdmInfo> CreateCdmInfoFromWidevineDirectory(
  
    return CreateWidevineCdmInfo(cdm_library_path, std::move(capability));
  }
@@ -132,7 +122,7 @@ index 60a79ace428..dd9ad0d25fa 100644
  
  #if BUILDFLAG(BUNDLE_WIDEVINE_CDM) && \
      (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS))
-@@ -161,6 +165,29 @@ std::unique_ptr<content::CdmInfo> GetHintedWidevine() {
+@@ -161,6 +164,29 @@ std::unique_ptr<content::CdmInfo> GetHintedWidevine() {
  void AddSoftwareSecureWidevine(std::vector<content::CdmInfo>* cdms) {
    DVLOG(1) << __func__;
  
@@ -162,7 +152,7 @@ index 60a79ace428..dd9ad0d25fa 100644
  #if BUILDFLAG(IS_ANDROID)
    // On Android Widevine is done by MediaDrm, and should be supported on all
    // devices. Register Widevine without any capabilities so that it will be
-@@ -433,6 +460,15 @@ void RegisterCdmInfo(std::vector<content::CdmInfo>* cdms) {
+@@ -433,6 +459,15 @@ void RegisterCdmInfo(std::vector<content::CdmInfo>* cdms) {
    DVLOG(3) << __func__ << " done with " << cdms->size() << " cdms";
  }
  
@@ -192,6 +182,28 @@ index 56891face9..b05435f0d6 100644
  #if BUILDFLAG(ENABLE_WIDEVINE) && \
      (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS))
  // Returns the software secure Widevine CDM, if one exists.
+diff --git a/content/app/content_main_runner_impl.cc b/content/app/content_main_runner_impl.cc
+index 4b2211e518..fd616c4158 100644
+--- a/content/app/content_main_runner_impl.cc
++++ b/content/app/content_main_runner_impl.cc
+@@ -63,6 +63,8 @@
+ #include "components/download/public/common/download_task_runner.h"
+ #include "components/power_monitor/make_power_monitor_device_source.h"
+ #include "components/tracing/common/tracing_switches.h"
++#include "content/public/common/moltskin_switches.h"
++#include "third_party/blink/public/common/moltskin_switches.h"
+ #include "components/variations/net/variations_command_line.h"
+ #include "components/variations/variations_ids_provider.h"
+ #include "content/app/mojo_ipc_support.h"
+@@ -319,6 +321,8 @@ ZygoteLaunchCompletionCallback LaunchZygoteHelper(base::CommandLine* cmd_line,
+   static const char* const kForwardSwitches[] = {
+       switches::kAllowCommandLinePlugins,
+       switches::kClearKeyCdmPathForTesting,
++      switches::kMoltskinWidevineCdmPath,
++      blink::switches::kMoltskinLocale,
+       switches::kEnableLogging,  // Support, e.g., --enable-logging=stderr.
+       // Need to tell the zygote that it is headless so that we don't try to use
+       // the wrong type of main delegate.
 diff --git a/content/browser/renderer_host/render_process_host_impl.cc b/content/browser/renderer_host/render_process_host_impl.cc
 index 03bdfa57e2..d91ef41da7 100644
 --- a/content/browser/renderer_host/render_process_host_impl.cc
@@ -312,14 +324,20 @@ index 3066ee6c66..2fd8973e7b 100644
    base::apple::ScopedNSAutoreleasePool* pool = parameters.autorelease_pool;
  #endif  // BUILDFLAG(IS_MAC)
 diff --git a/third_party/blink/public/common/BUILD.gn b/third_party/blink/public/common/BUILD.gn
-index 5fa29cbf5c..f787b1dee1 100644
+index 5fa29cbf5c..2fb6a4cbd3 100644
 --- a/third_party/blink/public/common/BUILD.gn
 +++ b/third_party/blink/public/common/BUILD.gn
-@@ -230,6 +230,7 @@ source_set("headers") {
+@@ -230,6 +230,13 @@ source_set("headers") {
      "metrics/accept_language_and_content_language_usage.h",
      "metrics/document_update_reason.h",
      "mime_util/mime_util.h",
++    "moltskin_brand.h",
++    "moltskin_client_rects.h",
++    "moltskin_hardware.h",
++    "moltskin_platform.h",
++    "moltskin_port_scan.h",
 +    "moltskin_switches.h",
++    "moltskin_webgl_info.h",
      "navigation/navigation_params.h",
      "navigation/navigation_params_mojom_traits.h",
      "navigation/navigation_policy.h",
@@ -670,10 +688,10 @@ index 0000000000..4009505633
 +#endif  // THIRD_PARTY_BLINK_PUBLIC_COMMON_MOLTSKIN_HARDWARE_H_
 diff --git a/third_party/blink/public/common/moltskin_platform.h b/third_party/blink/public/common/moltskin_platform.h
 new file mode 100644
-index 0000000000..2631b02801
+index 0000000000..5b7392fc86
 --- /dev/null
 +++ b/third_party/blink/public/common/moltskin_platform.h
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,97 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -763,7 +781,9 @@ index 0000000000..2631b02801
 +  if (platform.platform == "ios") {
 +    return "iPhone";
 +  }
-+  return platform.architecture == "arm64" ? "Linux armv8l" : "Linux x86_64";
++  // Chrome freezes navigator.platform to "Linux x86_64" on desktop Linux
++  // (including Linux arm64) under Reduced User-Agent / GetReducedNavigatorPlatform.
++  return "Linux x86_64";
 +}
 +
 +}  // namespace blink
@@ -771,10 +791,10 @@ index 0000000000..2631b02801
 +#endif  // THIRD_PARTY_BLINK_PUBLIC_COMMON_MOLTSKIN_PLATFORM_H_
 diff --git a/third_party/blink/public/common/moltskin_port_scan.h b/third_party/blink/public/common/moltskin_port_scan.h
 new file mode 100644
-index 0000000000..d4676adbab
+index 0000000000..6bd060a011
 --- /dev/null
 +++ b/third_party/blink/public/common/moltskin_port_scan.h
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,79 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -805,7 +825,10 @@ index 0000000000..d4676adbab
 +    return false;
 +  }
 +  if (host == "localhost" || host == "0.0.0.0" || host == "::1" ||
-+      host == "::" || host == "0:0:0:0:0:0:0:1" || host == "0:0:0:0:0:0:0:0") {
++      host == "::" || host == "0:0:0:0:0:0:0:1" || host == "0:0:0:0:0:0:0:0" ||
++      host == "::ffff:0.0.0.0" || host == "::ffff:0:0" ||
++      host == "::ffff:0000:0000" || host == "0:0:0:0:0:ffff:0:0" ||
++      host == "0:0:0:0:0:ffff:0.0.0.0") {
 +    return true;
 +  }
 +  if (host.size() > 10 &&

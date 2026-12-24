@@ -23,6 +23,15 @@ _COUNTRY_LANGUAGES = {
     "VN": "vi-VN", "TH": "th-TH", "ID": "id-ID",
     "AE": "ar-SA", "SA": "ar-SA", "QA": "ar-SA", "KW": "ar-SA", "EG": "ar-SA",
     "SE": "en-GB", "NO": "en-GB", "DK": "en-GB", "FI": "en-GB", "IL": "en-US",
+    "CZ": "en-GB", "SK": "en-GB", "HU": "en-GB", "RO": "en-GB", "BG": "en-GB",
+    "GR": "en-GB", "HR": "en-GB", "SI": "en-GB", "RS": "en-GB", "IS": "en-GB",
+    "LT": "en-GB", "LV": "en-GB", "EE": "en-GB", "CY": "en-GB", "MT": "en-GB",
+    "NG": "en-GB", "KE": "en-GB", "PK": "en-GB", "BD": "en-GB", "LK": "en-GB",
+    "EC": "es-ES", "UY": "es-ES", "PY": "es-ES", "BO": "es-ES", "VE": "es-ES",
+    "CR": "es-ES", "PA": "es-ES", "DO": "es-ES", "GT": "es-ES",
+    "MA": "fr-FR", "DZ": "fr-FR", "TN": "fr-FR",
+    "JO": "ar-SA", "LB": "ar-SA", "OM": "ar-SA", "BH": "ar-SA",
+    "GE": "ru-RU", "AM": "ru-RU", "AZ": "ru-RU", "UZ": "ru-RU",
 }
 
 _LANGUAGE_FALLBACKS = {
@@ -66,6 +75,19 @@ _COUNTRY_TIMEZONES = {
     "KW": "Asia/Kuwait", "IL": "Asia/Jerusalem", "EG": "Africa/Cairo",
     "ZA": "Africa/Johannesburg", "AU": "Australia/Sydney", "NZ": "Pacific/Auckland",
     "PR": "America/Puerto_Rico",
+    "CZ": "Europe/Prague", "SK": "Europe/Bratislava", "HU": "Europe/Budapest",
+    "RO": "Europe/Bucharest", "BG": "Europe/Sofia", "GR": "Europe/Athens",
+    "HR": "Europe/Zagreb", "SI": "Europe/Ljubljana", "RS": "Europe/Belgrade",
+    "IS": "Atlantic/Reykjavik", "LT": "Europe/Vilnius", "LV": "Europe/Riga",
+    "EE": "Europe/Tallinn", "CY": "Asia/Nicosia", "MT": "Europe/Malta",
+    "NG": "Africa/Lagos", "KE": "Africa/Nairobi", "PK": "Asia/Karachi",
+    "BD": "Asia/Dhaka", "LK": "Asia/Colombo",
+    "EC": "America/Guayaquil", "UY": "America/Montevideo", "PY": "America/Asuncion",
+    "BO": "America/La_Paz", "VE": "America/Caracas", "CR": "America/Costa_Rica",
+    "PA": "America/Panama", "DO": "America/Santo_Domingo", "GT": "America/Guatemala",
+    "MA": "Africa/Casablanca", "DZ": "Africa/Algiers", "TN": "Africa/Tunis",
+    "JO": "Asia/Amman", "LB": "Asia/Beirut", "OM": "Asia/Muscat", "BH": "Asia/Bahrain",
+    "GE": "Asia/Tbilisi", "AM": "Asia/Yerevan", "AZ": "Asia/Baku", "UZ": "Asia/Tashkent",
 }
 
 

@@ -413,11 +413,15 @@ def _check_engine_options(
         window.chromium_webgl,
         window.chromium_hardware_concurrency,
         window.chromium_user_agent,
+        window.chromium_screen,
+        window.browser_window_size,
     ) != (
         previous["chromium_platform"],
         previous["chromium_webgl"],
         int(previous["chromium_hardware_concurrency"] or 0),
         previous["chromium_user_agent"] or "",
+        previous["chromium_screen"] or "",
+        previous["browser_window_size"] or "",
     )
     if coherence_fields_changed:
         if error := chromium_presets.compatibility_error(
@@ -425,6 +429,8 @@ def _check_engine_options(
             window.chromium_webgl,
             hardware_concurrency=window.chromium_hardware_concurrency,
             user_agent=window.chromium_user_agent,
+            chromium_screen=window.chromium_screen,
+            browser_window_size=window.browser_window_size,
         ):
             raise HTTPException(422, detail={"code": "INCOMPATIBLE_PRESET", "message": error})
     if engine != "chromium" or local_fonts not in ("standard", "restricted"):

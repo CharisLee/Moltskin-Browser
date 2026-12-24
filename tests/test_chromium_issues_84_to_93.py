@@ -428,10 +428,22 @@ def test_issue93_font_filter_locale_linkage_and_mobile_isolation():
     assert FONT_FILTER_PROFILES_CAPABILITY in caps
     assert LOCALE_CAPABILITY in caps
 
-    probe_js = """(families) => {
+    probe_js = """async (families) => {
+      const ctx = document.createElement('canvas').getContext('2d');
+      const w = fam => {
+        ctx.font = '24px ' + JSON.stringify(fam) + ', monospace';
+        return ctx.measureText('mmmmmmmmmmlli中文').width;
+      };
+      const mono = w('monospace');
       const out = {};
       for (const f of families) {
-        out[f] = document.fonts.check('16px ' + JSON.stringify(f));
+        let localOk = false;
+        try {
+          const face = new FontFace(f, `local("${f}")`);
+          await face.load();
+          localOk = face.status === 'loaded';
+        } catch (_) {}
+        out[f] = localOk || (w(f) !== mono);
       }
       return out;
     }"""
