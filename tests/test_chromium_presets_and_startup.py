@@ -354,7 +354,7 @@ def test_stealth_kernel_patch_invariants():
         "MoltskinIsSuppressingInspectorSideEffects",
         "MoltskinStackSuppressionScope",
         "MoltskinBeginConsoleApiStackSuppression",
-        "MoltskinEndOneConsoleApiNotification",
+        "MoltskinEndConsoleApiNotifications",
         "suppressConsolePreview",
         "devtools_session.cc",
     ):

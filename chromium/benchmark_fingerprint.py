@@ -183,6 +183,9 @@ PROBE_HTML = r"""<!doctype html>
               g.addColorStop(1, "#f59e0b");
               ctx.fillStyle = g;
               ctx.fillRect(0, 0, 260, 80);
+              ctx.fillStyle = "#ffffff";
+              ctx.font = "18px sans-serif";
+              ctx.fillText("Moltskin Worker 159", 14, 48);
               const img = ctx.getImageData(0, 0, 260, 80);
               const digest = await crypto.subtle.digest("SHA-256", img.data.buffer);
               offHash = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, "0")).join("").slice(0, 16);

@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -158,10 +159,13 @@ def main() -> int:
     print(f"[ci_fetch_kernel] Verified binary: {binary}")
     print(f"[ci_fetch_kernel] Version: {lines[0]} ({len(lines) - 1} native C++ capabilities)")
 
+    rev_match = re.search(r"-v(\d+)\.", archive_name)
+    kernel_rev = rev_match.group(1) if rev_match else "0"
     gh_env = os.environ.get("GITHUB_ENV")
     if gh_env:
         with open(gh_env, "a", encoding="utf-8") as fh:
             fh.write(f"MOLTSKIN_CHROMIUM_BINARY={binary}\n")
+            fh.write(f"MOLTSKIN_CI_KERNEL_REV={kernel_rev}\n")
     return 0
 
 

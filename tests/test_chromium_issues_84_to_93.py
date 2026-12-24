@@ -96,10 +96,16 @@ def test_issue92_93_mobile_profiles_emit_webgl_profile_and_font_filter_and_pf_se
 # Native Chromium C++ tests (#84, #85, #86, #90, #91, #92, #93)
 # ---------------------------------------------------------------------------
 
+_CI_KERNEL_REV = int(os.getenv("MOLTSKIN_CI_KERNEL_REV") or "0")
+_SKIP_PRE_V117 = (
+    os.getenv("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1"
+    or (0 < _CI_KERNEL_REV < 117)
+)
+
 
 @pytest.mark.skipif(
-    os.getenv("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1",
-    reason="needs the compiled native Chromium binary",
+    _SKIP_PRE_V117,
+    reason="needs a locally compiled or v117+ native Chromium binary",
 )
 def test_issue84_webgl2_readpixels_custom_pack_params_no_oob_and_context_loss_safe():
     binary, _, caps = probe_capabilities(default_binary())
@@ -183,8 +189,8 @@ def test_issue84_webgl2_readpixels_custom_pack_params_no_oob_and_context_loss_sa
 
 
 @pytest.mark.skipif(
-    os.getenv("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1",
-    reason="needs the compiled native Chromium binary",
+    _SKIP_PRE_V117,
+    reason="needs a locally compiled or v117+ native Chromium binary",
 )
 def test_issue86_cdp_stealth_multiple_console_logs_preserve_err_stack():
     binary, _, caps = probe_capabilities(default_binary())
@@ -255,8 +261,8 @@ def test_issue86_cdp_stealth_multiple_console_logs_preserve_err_stack():
 
 
 @pytest.mark.skipif(
-    os.getenv("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1",
-    reason="needs the compiled native Chromium binary",
+    _SKIP_PRE_V117,
+    reason="needs a locally compiled or v117+ native Chromium binary",
 )
 def test_issue90_webrtc_mdns_hostname_unique_per_peer_connection():
     binary, _, caps = probe_capabilities(default_binary())
@@ -310,8 +316,8 @@ def test_issue90_webrtc_mdns_hostname_unique_per_peer_connection():
 
 
 @pytest.mark.skipif(
-    os.getenv("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1",
-    reason="needs the compiled native Chromium binary",
+    _SKIP_PRE_V117,
+    reason="needs a locally compiled or v117+ native Chromium binary",
 )
 def test_issue91_audio_latency_and_channels_vary_deterministically_across_seeds():
     binary, _, caps = probe_capabilities(default_binary())
@@ -365,8 +371,8 @@ def test_issue91_audio_latency_and_channels_vary_deterministically_across_seeds(
 
 
 @pytest.mark.skipif(
-    os.getenv("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1",
-    reason="needs the compiled native Chromium binary",
+    _SKIP_PRE_V117,
+    reason="needs a locally compiled or v117+ native Chromium binary",
 )
 def test_issue92_webgpu_limits_capped_across_desktop_and_mobile_profiles():
     binary, _, caps = probe_capabilities(default_binary())
@@ -414,8 +420,8 @@ def test_issue92_webgpu_limits_capped_across_desktop_and_mobile_profiles():
 
 
 @pytest.mark.skipif(
-    os.getenv("MOLTSKIN_TEST_NATIVE_BROWSERS") != "1" or sys.platform != "darwin",
-    reason="needs the installed macOS Chromium and local fonts",
+    _SKIP_PRE_V117 or sys.platform != "darwin",
+    reason="needs a locally compiled or v117+ macOS Chromium binary and local fonts",
 )
 def test_issue93_font_filter_locale_linkage_and_mobile_isolation():
     binary, _, caps = probe_capabilities(default_binary())

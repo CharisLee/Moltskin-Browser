@@ -1654,3 +1654,38 @@ index 0000000000..b6e9ca11d8
 +}  // namespace blink
 +
 +#endif  // THIRD_PARTY_BLINK_RENDERER_PLATFORM_FONTS_MOLTSKIN_FONT_FILTER_H_
+diff --git a/third_party/blink/renderer/platform/fonts/win/font_cache_skia_win.cc b/third_party/blink/renderer/platform/fonts/win/font_cache_skia_win.cc
+index c1a11e47f3..70f322edf1 100644
+--- a/third_party/blink/renderer/platform/fonts/win/font_cache_skia_win.cc
++++ b/third_party/blink/renderer/platform/fonts/win/font_cache_skia_win.cc
+@@ -168,8 +168,14 @@ const SimpleFontData* FontCache::GetFallbackFamilyNameFromHardcodedChoices(
+                             *skia::DefaultFontMgr(), script)) {
+     FontFaceCreationParams create_by_family =
+         FontFaceCreationParams(fallback_family);
++    // Allow system Emoji fallback (e.g. Segoe UI Emoji) even when the
++    // cross-OS font filter hides Windows fonts from explicit CSS/JS queries.
++    const AlternateFontName alternate_name =
++        IsNonTextFallbackPriority(fallback_priority)
++            ? AlternateFontName::kLastResort
++            : AlternateFontName::kAllowAlternate;
+     const FontPlatformData* data =
+-        GetFontPlatformData(font_description, create_by_family);
++        GetFontPlatformData(font_description, create_by_family, alternate_name);
+     if (data && data->FontContainsCharacter(codepoint)) {
+       return FontDataFromFontPlatformData(data);
+     }
+@@ -248,8 +254,12 @@ const SimpleFontData* FontCache::GetDWriteFallbackFamily(
+   fallback_updated_font_description.UpdateFromSkiaFontStyle(
+       typeface->fontStyle());
+   const FontFaceCreationParams create_by_family(ToAtomicString(skia_family));
+-  const FontPlatformData* data =
+-      GetFontPlatformData(fallback_updated_font_description, create_by_family);
++  const AlternateFontName alternate_name =
++      IsNonTextFallbackPriority(fallback_priority)
++          ? AlternateFontName::kLastResort
++          : AlternateFontName::kAllowAlternate;
++  const FontPlatformData* data = GetFontPlatformData(
++      fallback_updated_font_description, create_by_family, alternate_name);
+   if (!data || !data->FontContainsCharacter(codepoint)) {
+     return nullptr;
+   }

@@ -340,9 +340,17 @@ def _assert_one_channel_deltas(baseline, noisy):
             continue
         changed += 1
         assert noisy[index + 3] == baseline[index + 3]
+        base_rgb = baseline[index:index + 3]
         deltas = [noisy[index + channel] - baseline[index + channel] for channel in range(3)]
-        assert sum(delta != 0 for delta in deltas) == 1
-        assert abs(next(delta for delta in deltas if delta)) == 1
+        is_uniform_neutral = (
+            max(base_rgb) - min(base_rgb) <= 2
+            and deltas in ([1, 1, 1], [-1, -1, -1])
+        )
+        is_single_channel = (
+            sum(delta != 0 for delta in deltas) == 1
+            and abs(next(delta for delta in deltas if delta)) == 1
+        )
+        assert is_uniform_neutral or is_single_channel, (base_rgb, deltas)
     assert changed > 0
 
 

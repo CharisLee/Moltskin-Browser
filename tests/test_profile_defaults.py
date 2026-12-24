@@ -244,6 +244,8 @@ def test_direct_ip_cache_max_age_and_check_and_save_exclude_and_no_fail_overwrit
 
     # 1. Direct IP cache respects custom max_age (e.g. 15s on launch vs 90s default)
     with proxy_checker._direct_cache_lock:
+        saved_direct_cache = dict(proxy_checker._direct_cache)
+        proxy_checker._direct_cache.clear()
         proxy_checker._direct_cache["ipinfo|age_test"] = (
             time.monotonic() - 30.0,
             {"status": "ok", "exit_ip": "198.51.100.44", "country": "JP", "timezone": "Asia/Tokyo"},
@@ -253,7 +255,8 @@ def test_direct_ip_cache_max_age_and_check_and_save_exclude_and_no_fail_overwrit
         assert proxy_checker.cached_direct_ip(max_age=15.0) is None
     finally:
         with proxy_checker._direct_cache_lock:
-            proxy_checker._direct_cache.pop("ipinfo|age_test", None)
+            proxy_checker._direct_cache.clear()
+            proxy_checker._direct_cache.update(saved_direct_cache)
 
     with TestClient(app) as client:
         px_id = client.post(

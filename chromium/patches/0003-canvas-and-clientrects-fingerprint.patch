@@ -812,10 +812,10 @@ index 8bcc28380b..536727dd77 100644
    ImageDataBuffer(scoped_refptr<StaticBitmapImage>);
 diff --git a/third_party/blink/renderer/platform/graphics/moltskin_canvas_noise.h b/third_party/blink/renderer/platform/graphics/moltskin_canvas_noise.h
 new file mode 100644
-index 0000000000..faf002ee92
+index 0000000000..cf6750ed49
 --- /dev/null
 +++ b/third_party/blink/renderer/platform/graphics/moltskin_canvas_noise.h
-@@ -0,0 +1,234 @@
+@@ -0,0 +1,366 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -824,8 +824,10 @@ index 0000000000..faf002ee92
 +#define THIRD_PARTY_BLINK_RENDERER_PLATFORM_GRAPHICS_MOLTSKIN_CANVAS_NOISE_H_
 +
 +#include <algorithm>
++#include <array>
 +#include <cmath>
 +#include <cstdint>
++#include <cstdlib>
 +#include <vector>
 +
 +#include "base/command_line.h"
@@ -992,25 +994,105 @@ index 0000000000..faf002ee92
 +        continue;
 +      }
 +
-+      bool is_edge = false;
 +      const int reference_x = options.ref_offset_x + x;
-+      constexpr int kNeighbourOffsets[4][2] = {
-+          {-1, 0}, {1, 0}, {0, -1}, {0, 1}};
-+      for (const auto& offset : kNeighbourOffsets) {
-+        const int nx = reference_x + offset[0];
-+        const int ny = reference_y + offset[1];
-+        if (nx < 0 || nx >= reference_width || ny < 0 ||
-+            ny >= reference_height) {
-+          continue;
-+        }
-+        if (!SamePixel(pixel, ReadPixel(*reference, nx, ny))) {
-+          is_edge = true;
-+          break;
-+        }
++      // Inspect 4-connected neighbours in the unnoised reference surface.
++      // Only perturb genuine anti-aliased transition pixels whose channel
++      // values lie strictly inside their local neighbour range:
++      //  - flat regions, integer fillRect borders, and crisp 2-colour step
++      //    edges stay byte-exact;
++      //  - unused or saturated channels (e.g. R=0 in a green-blue gradient or
++      //    R=255 on a red-on-white stroke) are never mutated;
++      //  - smooth low-contrast linear gradient interiors remain monotonic;
++      //  - neutral/grayscale anti-aliased pixels shift luminance uniformly
++      //    across R=G=B so chromatic tint is never injected into grayscale AA.
++      uint8_t min_r = pixel.r;
++      uint8_t max_r = pixel.r;
++      uint8_t min_g = pixel.g;
++      uint8_t max_g = pixel.g;
++      uint8_t min_b = pixel.b;
++      uint8_t max_b = pixel.b;
++      bool has_left = false;
++      bool has_right = false;
++      bool has_up = false;
++      bool has_down = false;
++      MoltskinPixel left_px;
++      MoltskinPixel right_px;
++      MoltskinPixel up_px;
++      MoltskinPixel down_px;
++
++      if (reference_x > 0) {
++        has_left = true;
++        left_px = ReadPixel(*reference, reference_x - 1, reference_y);
++        min_r = std::min(min_r, left_px.r);
++        max_r = std::max(max_r, left_px.r);
++        min_g = std::min(min_g, left_px.g);
++        max_g = std::max(max_g, left_px.g);
++        min_b = std::min(min_b, left_px.b);
++        max_b = std::max(max_b, left_px.b);
 +      }
-+      // Flat colour probes stay untouched. This also keeps solid rectangles
-+      // and gl.clear() readbacks byte-identical to an unpatched renderer.
-+      if (!is_edge) {
++      if (reference_x + 1 < reference_width) {
++        has_right = true;
++        right_px = ReadPixel(*reference, reference_x + 1, reference_y);
++        min_r = std::min(min_r, right_px.r);
++        max_r = std::max(max_r, right_px.r);
++        min_g = std::min(min_g, right_px.g);
++        max_g = std::max(max_g, right_px.g);
++        min_b = std::min(min_b, right_px.b);
++        max_b = std::max(max_b, right_px.b);
++      }
++      if (reference_y > 0) {
++        has_up = true;
++        up_px = ReadPixel(*reference, reference_x, reference_y - 1);
++        min_r = std::min(min_r, up_px.r);
++        max_r = std::max(max_r, up_px.r);
++        min_g = std::min(min_g, up_px.g);
++        max_g = std::max(max_g, up_px.g);
++        min_b = std::min(min_b, up_px.b);
++        max_b = std::max(max_b, up_px.b);
++      }
++      if (reference_y + 1 < reference_height) {
++        has_down = true;
++        down_px = ReadPixel(*reference, reference_x, reference_y + 1);
++        min_r = std::min(min_r, down_px.r);
++        max_r = std::max(max_r, down_px.r);
++        min_g = std::min(min_g, down_px.g);
++        max_g = std::max(max_g, down_px.g);
++        min_b = std::min(min_b, down_px.b);
++        max_b = std::max(max_b, down_px.b);
++      }
++
++      // Check each axis (horizontal and vertical) independently: a channel is
++      // a genuine anti-aliased transition only if it lies strictly between its
++      // opposite neighbours along the same axis AND is not a smooth
++      // low-contrast linear ramp (span <= 10 and |2*c - (a+b)| <= 2).
++      auto is_aa_channel = [](int c, bool has_a, int a, bool has_b, int b) {
++        if (!has_a || !has_b) {
++          return false;
++        }
++        const int lo = std::min(a, b);
++        const int hi = std::max(a, b);
++        // Require a genuine interior step (at least 3 levels away from both
++        // opposite neighbours) so 1-2 level Skia gradient dithering next to a
++        // sharp boundary is never mistaken for an anti-aliased transition.
++        if (c - lo < 3 || hi - c < 3) {
++          return false;
++        }
++        const int span = hi - lo;
++        const bool is_smooth_ramp =
++            span <= 10 && std::abs(2 * c - (a + b)) <= 2;
++        return !is_smooth_ramp;
++      };
++
++      const bool r_interior =
++          is_aa_channel(pixel.r, has_left, left_px.r, has_right, right_px.r) ||
++          is_aa_channel(pixel.r, has_up, up_px.r, has_down, down_px.r);
++      const bool g_interior =
++          is_aa_channel(pixel.g, has_left, left_px.g, has_right, right_px.g) ||
++          is_aa_channel(pixel.g, has_up, up_px.g, has_down, down_px.g);
++      const bool b_interior =
++          is_aa_channel(pixel.b, has_left, left_px.b, has_right, right_px.b) ||
++          is_aa_channel(pixel.b, has_up, up_px.b, has_down, down_px.b);
++      if (!r_interior && !g_interior && !b_interior) {
 +        continue;
 +      }
 +
@@ -1024,21 +1106,71 @@ index 0000000000..faf002ee92
 +          (static_cast<uint32_t>(canvas_y) * 0x85ebca77U) ^
 +          (rgba * 0xc2b2ae35U));
 +
-+      // Perturb about one quarter of the edge pixels, one channel at a time.
++      // Perturb about one quarter of eligible anti-aliased edge pixels.
 +      if ((hash & 3U) != 0U) {
 +        continue;
 +      }
-+      const uint32_t channel = (hash >> 2) % 3U;
-+      int delta = ((hash >> 4) & 1U) ? 1 : -1;
++
 +      const int max_value = premultiplied ? pixel.a : 255;
++      int delta = ((hash >> 4) & 1U) ? 1 : -1;
++
++      const bool is_neutral =
++          std::abs(static_cast<int>(pixel.r) - static_cast<int>(pixel.g)) <= 2 &&
++          std::abs(static_cast<int>(pixel.g) - static_cast<int>(pixel.b)) <= 2 &&
++          std::abs(static_cast<int>(pixel.r) - static_cast<int>(pixel.b)) <= 2;
++      if (is_neutral) {
++        if (!r_interior || !g_interior || !b_interior) {
++          continue;
++        }
++        auto in_bounds = [&](int d) {
++          const int nr = static_cast<int>(pixel.r) + d;
++          const int ng = static_cast<int>(pixel.g) + d;
++          const int nb = static_cast<int>(pixel.b) + d;
++          return nr >= min_r && nr <= max_r && nr <= max_value &&
++                 ng >= min_g && ng <= max_g && ng <= max_value &&
++                 nb >= min_b && nb <= max_b && nb <= max_value;
++        };
++        if (!in_bounds(delta)) {
++          delta = -delta;
++          if (!in_bounds(delta)) {
++            continue;
++          }
++        }
++        pixel.r = static_cast<uint8_t>(static_cast<int>(pixel.r) + delta);
++        pixel.g = static_cast<uint8_t>(static_cast<int>(pixel.g) + delta);
++        pixel.b = static_cast<uint8_t>(static_cast<int>(pixel.b) + delta);
++        WritePixel(*pixmap, x, y, pixel);
++        continue;
++      }
++
++      std::array<uint8_t, 3> eligible = {};
++      size_t eligible_count = 0;
++      if (r_interior) {
++        eligible[eligible_count++] = 0;
++      }
++      if (g_interior) {
++        eligible[eligible_count++] = 1;
++      }
++      if (b_interior) {
++        eligible[eligible_count++] = 2;
++      }
++      if (eligible_count == 0) {
++        continue;
++      }
++      const uint8_t channel =
++          eligible[(hash >> 2) % static_cast<uint32_t>(eligible_count)];
 +      uint8_t* value = channel == 0 ? &pixel.r : channel == 1 ? &pixel.g
 +                                                              : &pixel.b;
++      const int ch_min = channel == 0 ? min_r : channel == 1 ? min_g : min_b;
++      const int ch_max = std::min(
++          max_value,
++          static_cast<int>(channel == 0 ? max_r : channel == 1 ? max_g : max_b));
 +      int candidate = static_cast<int>(*value) + delta;
-+      if (candidate < 0 || candidate > max_value) {
++      if (candidate < ch_min || candidate > ch_max) {
 +        delta = -delta;
 +        candidate = static_cast<int>(*value) + delta;
 +      }
-+      if (candidate < 0 || candidate > max_value) {
++      if (candidate < ch_min || candidate > ch_max) {
 +        continue;
 +      }
 +      *value = static_cast<uint8_t>(candidate);

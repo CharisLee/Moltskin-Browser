@@ -995,7 +995,7 @@ def _launch_impl(
             chromium_platform=profile["chromium_platform"],
             chromium_webgl=profile["chromium_webgl"],
             canvas_noise_seed=chromium.canvas_noise_seed(profile["id"]) if profile["chromium_canvas_noise"] else 0,
-            client_rects_noise_seed=chromium.client_rects_noise_seed(profile["id"]) if profile["chromium_canvas_noise"] else 0,
+            client_rects_noise_seed=chromium.client_rects_noise_seed(profile["id"]),
             audio_noise_seed=chromium.audio_noise_seed(profile["id"]) if profile["chromium_audio_noise"] else 0,
             hardware_concurrency=profile["chromium_hardware_concurrency"],
             device_memory=profile["chromium_device_memory"],

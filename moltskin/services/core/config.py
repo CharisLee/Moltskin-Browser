@@ -237,6 +237,7 @@ CHROMIUM_WEBGL_PRESETS = (
     "NVIDIA GeForce RTX 4070|Google Inc. (NVIDIA)|ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 (0x00002786) Direct3D11 vs_5_0 ps_5_0, D3D11)",
     "AMD Radeon RX 6600|Google Inc. (AMD)|ANGLE (AMD, AMD Radeon RX 6600 (0x00000073) Direct3D11 vs_5_0 ps_5_0, D3D11)",
     "AMD Radeon 780M|Google Inc. (AMD)|ANGLE (AMD, AMD Radeon 780M Graphics (0x000015BF) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "AMD Radeon 780M (1900)|Google Inc. (AMD)|ANGLE (AMD, AMD Radeon 780M Graphics (0x00001900) Direct3D11 vs_5_0 ps_5_0, D3D11)",
     "AMD Radeon RX 7600|Google Inc. (AMD)|ANGLE (AMD, AMD Radeon RX 7600 (0x00007480) Direct3D11 vs_5_0 ps_5_0, D3D11)",
     "Qualcomm Adreno 740|Qualcomm|Adreno (TM) 740",
     "ARM Mali-G715|ARM|Mali-G715",

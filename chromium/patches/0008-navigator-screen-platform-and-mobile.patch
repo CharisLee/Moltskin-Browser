@@ -656,6 +656,167 @@ index 787aa750ae..ceec4d9f44 100644
  };
  
  }  // namespace blink
+diff --git a/third_party/blink/renderer/core/layout/layout_theme.cc b/third_party/blink/renderer/core/layout/layout_theme.cc
+index eba830ed03..93b22d8aac 100644
+--- a/third_party/blink/renderer/core/layout/layout_theme.cc
++++ b/third_party/blink/renderer/core/layout/layout_theme.cc
+@@ -23,6 +23,7 @@
+ 
+ #include "base/no_destructor.h"
+ #include "build/build_config.h"
++#include "third_party/blink/public/common/moltskin_platform.h"
+ #include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
+ #include "third_party/blink/public/resources/grit/blink_resources.h"
+ #include "third_party/blink/public/strings/grit/blink_strings.h"
+@@ -83,6 +84,135 @@ using mojom::blink::FormControlType;
+ 
+ namespace {
+ 
++enum class MoltskinColorOs { kNone, kWindows, kMacos, kLinux };
++
++MoltskinColorOs GetMoltskinColorOs() {
++  static const MoltskinColorOs os = []() {
++    std::optional<MoltskinPlatform> platform = GetMoltskinPlatform();
++    if (!platform.has_value()) {
++      return MoltskinColorOs::kNone;
++    }
++    if (platform->platform == "windows") {
++      return MoltskinColorOs::kWindows;
++    }
++    if (platform->platform == "macos") {
++      return MoltskinColorOs::kMacos;
++    }
++    if (platform->platform == "linux") {
++      return MoltskinColorOs::kLinux;
++    }
++    return MoltskinColorOs::kNone;
++  }();
++  return os;
++}
++
++std::optional<Color> MoltskinSystemColorOverride(
++    CSSValueID css_value_id,
++    mojom::blink::ColorScheme color_scheme) {
++  const MoltskinColorOs os = GetMoltskinColorOs();
++  if (os == MoltskinColorOs::kNone) {
++    return std::nullopt;
++  }
++  const bool is_dark = color_scheme == mojom::blink::ColorScheme::kDark;
++  if (os == MoltskinColorOs::kWindows) {
++    // Match Chrome on Windows 10/11 default CSS system colors
++    // (ui/color/win/css_system_color_mixer_win.cc): in light mode
++    // ActiveText/LinkText/VisitedText map to COLOR_HOTLIGHT (#0066CC) instead
++    // of Blink's default pure red (#FF0000) used on Linux/macOS.
++    if (!is_dark) {
++      switch (css_value_id) {
++        case CSSValueID::kActivetext:
++        case CSSValueID::kLinktext:
++        case CSSValueID::kVisitedtext:
++          return Color::FromRGBA32(0xFF0066CC);
++        case CSSValueID::kHighlight:
++          return Color::FromRGBA32(0xFF0078D7);
++        case CSSValueID::kHighlighttext:
++          return Color::FromRGBA32(0xFFFFFFFF);
++        case CSSValueID::kButtonface:
++        case CSSValueID::kButtonhighlight:
++        case CSSValueID::kButtonshadow:
++        case CSSValueID::kThreedface:
++          return Color::FromRGBA32(0xFFF0F0F0);
++        case CSSValueID::kGraytext:
++          return Color::FromRGBA32(0xFF6D6D6D);
++        default:
++          break;
++      }
++    } else {
++      switch (css_value_id) {
++        case CSSValueID::kHighlight:
++          return Color::FromRGBA32(0xFF1967D2);
++        case CSSValueID::kHighlighttext:
++          return Color::FromRGBA32(0xFFFFFFFF);
++        default:
++          break;
++      }
++    }
++    return std::nullopt;
++  }
++  if (os == MoltskinColorOs::kMacos) {
++    // Match Chrome on macOS (ui/color/mac/css_system_color_mixer_mac.mm +
++    // CompleteDefaultCssSystemColorDefinition).
++    if (css_value_id == CSSValueID::kHighlight) {
++      return Color::FromRGBA32(0xFFB3D7FF);
++    }
++    if (css_value_id == CSSValueID::kHighlighttext) {
++      return Color::FromRGBA32(0xFF000000);
++    }
++    if (!is_dark) {
++      switch (css_value_id) {
++        case CSSValueID::kActivetext:
++          return Color::FromRGBA32(0xFFFF0000);
++        case CSSValueID::kLinktext:
++          return Color::FromRGBA32(0xFF0000EE);
++        case CSSValueID::kVisitedtext:
++          return Color::FromRGBA32(0xFF551A8B);
++        case CSSValueID::kButtonface:
++        case CSSValueID::kButtonhighlight:
++        case CSSValueID::kButtonshadow:
++        case CSSValueID::kThreedface:
++          return Color::FromRGBA32(0xFFEFEFEF);
++        case CSSValueID::kGraytext:
++          return Color::FromRGBA32(0xFF808080);
++        default:
++          break;
++      }
++    }
++    return std::nullopt;
++  }
++  if (os == MoltskinColorOs::kLinux) {
++    // Match Chrome on Linux default CSS system color palette.
++    if (css_value_id == CSSValueID::kHighlight) {
++      return Color::FromRGBA32(0xFF1967D2);
++    }
++    if (css_value_id == CSSValueID::kHighlighttext) {
++      return Color::FromRGBA32(0xFFFFFFFF);
++    }
++    if (!is_dark) {
++      switch (css_value_id) {
++        case CSSValueID::kActivetext:
++          return Color::FromRGBA32(0xFFFF0000);
++        case CSSValueID::kLinktext:
++          return Color::FromRGBA32(0xFF0000EE);
++        case CSSValueID::kVisitedtext:
++          return Color::FromRGBA32(0xFF551A8B);
++        case CSSValueID::kButtonface:
++        case CSSValueID::kButtonhighlight:
++        case CSSValueID::kButtonshadow:
++        case CSSValueID::kThreedface:
++          return Color::FromRGBA32(0xFFEFEFEF);
++        case CSSValueID::kGraytext:
++          return Color::FromRGBA32(0xFF808080);
++        default:
++          break;
++      }
++    }
++    return std::nullopt;
++  }
++  return std::nullopt;
++}
++
+ // This function should match to the user-agent stylesheet.
+ AppearanceValue AutoAppearanceFor(const Element& element) {
+   if (IsA<HTMLButtonElement>(element)) {
+@@ -633,6 +763,12 @@ base::TimeDelta LayoutTheme::CaretBlinkInterval() const {
+ 
+ Color LayoutTheme::SystemColor(CSSValueID css_value_id,
+                                const ColorThemeInfo& theme_info) const {
++  if (!WebTestSupport::IsRunningWebTest()) {
++    if (auto override_color =
++            MoltskinSystemColorOverride(css_value_id, theme_info.color_scheme)) {
++      return *override_color;
++    }
++  }
+   if (theme_info.color_provider && !WebTestSupport::IsRunningWebTest()) {
+     return SystemColorFromColorProvider(css_value_id, theme_info);
+   }
 diff --git a/third_party/blink/renderer/core/loader/base_fetch_context.cc b/third_party/blink/renderer/core/loader/base_fetch_context.cc
 index d76d4831dd..09000b1c13 100644
 --- a/third_party/blink/renderer/core/loader/base_fetch_context.cc
@@ -818,164 +979,3 @@ index fce1a975e3..0f02f5f0b0 100644
    return V8OrientationType(OrientationTypeToV8Enum(type_));
  }
  
-diff --git a/third_party/blink/renderer/core/layout/layout_theme.cc b/third_party/blink/renderer/core/layout/layout_theme.cc
-index eba830ed03..14acd47310 100644
---- a/third_party/blink/renderer/core/layout/layout_theme.cc
-+++ b/third_party/blink/renderer/core/layout/layout_theme.cc
-@@ -23,6 +23,7 @@
- 
- #include "base/no_destructor.h"
- #include "build/build_config.h"
-+#include "third_party/blink/public/common/moltskin_platform.h"
- #include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
- #include "third_party/blink/public/resources/grit/blink_resources.h"
- #include "third_party/blink/public/strings/grit/blink_strings.h"
-@@ -83,6 +84,135 @@ using mojom::blink::FormControlType;
- 
- namespace {
- 
-+enum class MoltskinColorOs { kNone, kWindows, kMacos, kLinux };
-+
-+MoltskinColorOs GetMoltskinColorOs() {
-+  static const MoltskinColorOs os = []() {
-+    std::optional<MoltskinPlatform> platform = GetMoltskinPlatform();
-+    if (!platform.has_value()) {
-+      return MoltskinColorOs::kNone;
-+    }
-+    if (platform->platform == "windows") {
-+      return MoltskinColorOs::kWindows;
-+    }
-+    if (os == MoltskinColorOs::kMacos) {
-+      return MoltskinColorOs::kMacos;
-+    }
-+    if (os == MoltskinColorOs::kLinux) {
-+      return MoltskinColorOs::kLinux;
-+    }
-+    return MoltskinColorOs::kNone;
-+  }();
-+  return os;
-+}
-+
-+std::optional<Color> MoltskinSystemColorOverride(
-+    CSSValueID css_value_id,
-+    mojom::blink::ColorScheme color_scheme) {
-+  const MoltskinColorOs os = GetMoltskinColorOs();
-+  if (os == MoltskinColorOs::kNone) {
-+    return std::nullopt;
-+  }
-+  const bool is_dark = color_scheme == mojom::blink::ColorScheme::kDark;
-+  if (os == MoltskinColorOs::kWindows) {
-+    // Match Chrome on Windows 10/11 default CSS system colors
-+    // (ui/color/win/css_system_color_mixer_win.cc): in light mode
-+    // ActiveText/LinkText/VisitedText map to COLOR_HOTLIGHT (#0066CC) instead
-+    // of Blink's default pure red (#FF0000) used on Linux/macOS.
-+    if (!is_dark) {
-+      switch (css_value_id) {
-+        case CSSValueID::kActivetext:
-+        case CSSValueID::kLinktext:
-+        case CSSValueID::kVisitedtext:
-+          return Color::FromRGBA32(0xFF0066CC);
-+        case CSSValueID::kHighlight:
-+          return Color::FromRGBA32(0xFF0078D7);
-+        case CSSValueID::kHighlighttext:
-+          return Color::FromRGBA32(0xFFFFFFFF);
-+        case CSSValueID::kButtonface:
-+        case CSSValueID::kButtonhighlight:
-+        case CSSValueID::kButtonshadow:
-+        case CSSValueID::kThreedface:
-+          return Color::FromRGBA32(0xFFF0F0F0);
-+        case CSSValueID::kGraytext:
-+          return Color::FromRGBA32(0xFF6D6D6D);
-+        default:
-+          break;
-+      }
-+    } else {
-+      switch (css_value_id) {
-+        case CSSValueID::kHighlight:
-+          return Color::FromRGBA32(0xFF1967D2);
-+        case CSSValueID::kHighlighttext:
-+          return Color::FromRGBA32(0xFFFFFFFF);
-+        default:
-+          break;
-+      }
-+    }
-+    return std::nullopt;
-+  }
-+  if (os == MoltskinColorOs::kMacos) {
-+    // Match Chrome on macOS (ui/color/mac/css_system_color_mixer_mac.mm +
-+    // CompleteDefaultCssSystemColorDefinition).
-+    if (css_value_id == CSSValueID::kHighlight) {
-+      return Color::FromRGBA32(0xFFB3D7FF);
-+    }
-+    if (css_value_id == CSSValueID::kHighlighttext) {
-+      return Color::FromRGBA32(0xFF000000);
-+    }
-+    if (!is_dark) {
-+      switch (css_value_id) {
-+        case CSSValueID::kActivetext:
-+          return Color::FromRGBA32(0xFFFF0000);
-+        case CSSValueID::kLinktext:
-+          return Color::FromRGBA32(0xFF0000EE);
-+        case CSSValueID::kVisitedtext:
-+          return Color::FromRGBA32(0xFF551A8B);
-+        case CSSValueID::kButtonface:
-+        case CSSValueID::kButtonhighlight:
-+        case CSSValueID::kButtonshadow:
-+        case CSSValueID::kThreedface:
-+          return Color::FromRGBA32(0xFFEFEFEF);
-+        case CSSValueID::kGraytext:
-+          return Color::FromRGBA32(0xFF808080);
-+        default:
-+          break;
-+      }
-+    }
-+    return std::nullopt;
-+  }
-+  if (os == MoltskinColorOs::kLinux) {
-+    // Match Chrome on Linux default CSS system color palette.
-+    if (css_value_id == CSSValueID::kHighlight) {
-+      return Color::FromRGBA32(0xFF1967D2);
-+    }
-+    if (css_value_id == CSSValueID::kHighlighttext) {
-+      return Color::FromRGBA32(0xFFFFFFFF);
-+    }
-+    if (!is_dark) {
-+      switch (css_value_id) {
-+        case CSSValueID::kActivetext:
-+          return Color::FromRGBA32(0xFFFF0000);
-+        case CSSValueID::kLinktext:
-+          return Color::FromRGBA32(0xFF0000EE);
-+        case CSSValueID::kVisitedtext:
-+          return Color::FromRGBA32(0xFF551A8B);
-+        case CSSValueID::kButtonface:
-+        case CSSValueID::kButtonhighlight:
-+        case CSSValueID::kButtonshadow:
-+        case CSSValueID::kThreedface:
-+          return Color::FromRGBA32(0xFFEFEFEF);
-+        case CSSValueID::kGraytext:
-+          return Color::FromRGBA32(0xFF808080);
-+        default:
-+          break;
-+      }
-+    }
-+    return std::nullopt;
-+  }
-+  return std::nullopt;
-+}
-+
- // This function should match to the user-agent stylesheet.
- AppearanceValue AutoAppearanceFor(const Element& element) {
-   if (IsA<HTMLButtonElement>(element)) {
-@@ -633,6 +763,12 @@ base::TimeDelta LayoutTheme::CaretBlinkInterval() const {
- 
- Color LayoutTheme::SystemColor(CSSValueID css_value_id,
-                                const ColorThemeInfo& theme_info) const {
-+  if (!WebTestSupport::IsRunningWebTest()) {
-+    if (auto override_color =
-+            MoltskinSystemColorOverride(css_value_id, theme_info.color_scheme)) {
-+      return *override_color;
-+    }
-+  }
-   if (theme_info.color_provider && !WebTestSupport::IsRunningWebTest()) {
-     return SystemColorFromColorProvider(css_value_id, theme_info);
-   }

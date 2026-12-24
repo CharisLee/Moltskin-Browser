@@ -329,10 +329,12 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
         args.append(f"--accept-lang={accept_lang}")
         if LOCALE_CAPABILITY in capabilities:
             args.append(f"--{LOCALE_CAPABILITY}={browser_language}")
-    if (cross_os and target_family == "windows" and
+    if (target_family == "windows" and (cross_os or browser_language) and
             SPEECH_VOICES_CAPABILITY in capabilities):
-        # Always synthesize Windows speech voices on cross-OS profiles even when
-        # browser_language is unset, so macOS/Linux host voices never leak.
+        # Synthesize Windows speech voices on cross-OS profiles (defaulting to
+        # en-US so macOS/Linux host voices never leak) and on same-OS Windows
+        # profiles with an explicit browser_language (preventing e.g. a zh-CN
+        # host from leaking Microsoft Huihui/Kangkang on an en-US profile).
         args.append(f"--{SPEECH_VOICES_CAPABILITY}={browser_language or 'en-US'}")
     skip_redundant_ua = bool(
         chromium_user_agent
@@ -384,9 +386,21 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
                     args.append("--moltskin-webgl-profile=" + webgl_profile)
                 elif cross_os and target_family == "windows":
                     args.append("--moltskin-webgl-profile=windows")
-    elif (cross_os and target_family == "linux" and
-            WEBGL_GPU_FAMILIES_CAPABILITY in capabilities):
-        args.append("--moltskin-webgl-profile=linux-mesa")
+    elif cross_os and target_family == "linux":
+        # Cross-OS Linux profiles default chromium_webgl="" — emit coherent
+        # Linux Mesa WebGL/WebGPU identity so the host GPU (Windows D3D11 or
+        # macOS Metal) never leaks alongside a Linux platform preset.
+        if WEBGL_INFO_CAPABILITY in capabilities:
+            args.append("--moltskin-webgl-vendor=Google Inc. (Intel)")
+            args.append(
+                "--moltskin-webgl-renderer="
+                "ANGLE (Intel, Mesa Intel(R) UHD Graphics 630 (CFL GT2), OpenGL 4.6)"
+            )
+        if WEBGPU_CAPABILITY in capabilities:
+            args.append("--moltskin-webgpu-vendor=intel")
+            args.append("--moltskin-webgpu-architecture=gen-9")
+        if WEBGL_GPU_FAMILIES_CAPABILITY in capabilities:
+            args.append("--moltskin-webgl-profile=linux-mesa")
     if canvas_noise_seed:
         args.append(f"--{CANVAS_NOISE_CAPABILITY}={canvas_noise_seed}")
     effective_rects_seed = client_rects_noise_seed or canvas_noise_seed
