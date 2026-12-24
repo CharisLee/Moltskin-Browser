@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import os
 import re
 import shutil
+import socket
 import tarfile
 import tempfile
 import threading
@@ -14,9 +16,9 @@ import time
 import zipfile
 from pathlib import Path
 from typing import Any
-from urllib.error import URLError
-from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.parse import urljoin, urlparse
+
+import httpx
 
 from moltskin._chromium import native as chromium_native
 from moltskin._platforms import current as host_platform
@@ -29,6 +31,38 @@ BUNDLED_CATALOG_PATH = _PACKAGED_CATALOG if _PACKAGED_CATALOG.is_file() else (RE
 VERSION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+){3}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 MAX_EXTRACTED_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB safety ceiling
+MAX_DOWNLOAD_BYTES = 1 * 1024 * 1024 * 1024   # 1 GiB download ceiling
+MAX_DOWNLOAD_REDIRECTS = 5
+
+_OFFICIAL_KERNEL_EXACT_HOSTS = frozenset({
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "github-releases.githubusercontent.com",
+})
+_OFFICIAL_KERNEL_HOST_SUFFIXES = (
+    ".githubusercontent.com",
+)
+_BLOCKED_HOSTNAMES = frozenset({
+    "localhost",
+    "localhost.localdomain",
+    "ip6-localhost",
+    "ip6-loopback",
+    "metadata.google.internal",
+})
+_BLOCKED_HOST_SUFFIXES = (
+    ".localhost",
+    ".local",
+    ".internal",
+    ".home.arpa",
+)
+_PRIVATE_DNS_NETS = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("100.64.0.0/10"),
+    ipaddress.ip_network("fc00::/7"),
+)
 
 
 class KernelError(ValueError):
@@ -287,17 +321,142 @@ def _find_extracted_binary(stage_dir: Path) -> Path | None:
     return None
 
 
+def _is_official_kernel_host(host: str) -> bool:
+    h = (host or "").strip().lower().rstrip(".")
+    if h in _OFFICIAL_KERNEL_EXACT_HOSTS:
+        return True
+    return any(h.endswith(suffix) for suffix in _OFFICIAL_KERNEL_HOST_SUFFIXES)
+
+
+def _unwrap_ip(raw: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        ip = ipaddress.ip_address(raw)
+    except ValueError:
+        return None
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    return ip
+
+
+def _is_blocked_resolved_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast or ip.is_reserved:
+        return True
+    return any(ip in net for net in _PRIVATE_DNS_NETS)
+
+
+def validate_download_url(url: str, *, official_only: bool = False) -> str:
+    """Validate that a kernel download URL is strict HTTPS and SSRF-safe."""
+    clean = (url or "").strip()
+    if not clean:
+        raise KernelError("Kernel download URL cannot be empty")
+    parsed = urlparse(clean)
+    scheme = (parsed.scheme or "").lower()
+    if scheme != "https":
+        raise KernelError(f"Unsupported kernel download scheme: {scheme or '<empty>'} (only https:// is allowed)")
+    if parsed.username or parsed.password:
+        raise KernelError("Kernel download URL must not embed credentials")
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host:
+        raise KernelError("Kernel download URL is missing a valid host")
+    if host in _BLOCKED_HOSTNAMES or any(host.endswith(sfx) for sfx in _BLOCKED_HOST_SUFFIXES):
+        raise KernelError(f"Kernel download host is not allowed: {host}")
+
+    if official_only:
+        if not _is_official_kernel_host(host):
+            raise KernelError(f"Official kernel download host is not allowed: {host}")
+        return clean
+
+    literal_ip = _unwrap_ip(host)
+    if literal_ip is not None:
+        if not literal_ip.is_global:
+            raise KernelError(f"Kernel download target IP must be publicly routable: {host}")
+        return clean
+
+    port = parsed.port or 443
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror:
+        # Leave DNS resolution errors to the HTTP client (e.g. when routing through an upstream proxy).
+        return clean
+    for info in infos:
+        addr = info[4][0]
+        resolved_ip = _unwrap_ip(addr)
+        if resolved_ip is not None and _is_blocked_resolved_ip(resolved_ip):
+            raise KernelError(f"Kernel download host {host} resolved to a blocked non-public IP ({addr})")
+    return clean
+
+
+def _download_kernel_archive(
+    version: str,
+    url: str,
+    archive_path: Path,
+    *,
+    official_only: bool = False,
+    on_progress: Any = None,
+) -> str:
+    """Stream-download a kernel archive over HTTPS with per-hop redirect validation. Returns SHA-256 hex."""
+    current_url = validate_download_url(url, official_only=official_only)
+    h = hashlib.sha256()
+    headers = {"User-Agent": "Moltskin-Kernel-Manager/1.0"}
+
+    with httpx.Client(follow_redirects=False, timeout=httpx.Timeout(60.0, connect=30.0)) as client:
+        for _hop in range(MAX_DOWNLOAD_REDIRECTS + 1):
+            with client.stream("GET", current_url, headers=headers) as resp:
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    location = (resp.headers.get("Location") or "").strip()
+                    if not location:
+                        raise KernelError("Kernel download redirect missing Location header")
+                    next_url = urljoin(current_url, location)
+                    current_url = validate_download_url(next_url, official_only=official_only)
+                    continue
+                if resp.status_code >= 400:
+                    raise KernelError(f"Kernel download failed with HTTP {resp.status_code}")
+
+                total = int(resp.headers.get("Content-Length") or 0)
+                if total > MAX_DOWNLOAD_BYTES:
+                    raise KernelError("Kernel archive exceeds maximum allowed download size")
+                downloaded = 0
+                with archive_path.open("wb") as out:
+                    for chunk in resp.iter_bytes(chunk_size=512 * 1024):
+                        if not chunk:
+                            continue
+                        downloaded += len(chunk)
+                        if downloaded > MAX_DOWNLOAD_BYTES:
+                            raise KernelError("Kernel archive exceeds maximum allowed download size")
+                        out.write(chunk)
+                        h.update(chunk)
+                        pct = round((downloaded / total) * 100, 1) if total > 0 else 0.0
+                        _set_task(
+                            version,
+                            state="downloading",
+                            progress_pct=min(pct, 99.0),
+                            downloaded_bytes=downloaded,
+                            total_bytes=total,
+                        )
+                        if on_progress is not None:
+                            try:
+                                on_progress("downloading", downloaded, total, min(pct, 99.0))
+                            except Exception:  # noqa: BLE001
+                                pass
+                return h.hexdigest().lower()
+    raise KernelError(f"Kernel download exceeded maximum redirects ({MAX_DOWNLOAD_REDIRECTS})")
+
+
 def _run_install_worker(
     version: str,
     url: str,
     expected_sha256: str,
     on_progress: Any = None,
+    *,
+    official_only: bool = False,
 ) -> None:
-    parsed = urlparse(url)
-    if parsed.scheme not in ("https", "http", "file"):
-        _set_task(version, state="failed", error=f"Unsupported download scheme: {parsed.scheme}")
+    try:
+        validated_url = validate_download_url(url, official_only=official_only)
+    except KernelError as exc:
+        _set_task(version, state="failed", error=str(exc))
         return
 
+    parsed = urlparse(validated_url)
     filename = Path(parsed.path).name or f"moltskin-kernel-{version}.tar.gz"
     try:
         with tempfile.TemporaryDirectory(prefix=f"moltskin-kernel-{version}-") as tmp:
@@ -307,39 +466,21 @@ def _run_install_worker(
             stage_dir.mkdir(parents=True, exist_ok=True)
 
             _set_task(version, state="downloading", progress_pct=0, downloaded_bytes=0, total_bytes=0, error="")
-            h = hashlib.sha256()
-            req = Request(url, headers={"User-Agent": "Moltskin-Kernel-Manager/1.0"})
-            with urlopen(req, timeout=60) as resp, archive_path.open("wb") as out:
-                total = int(resp.headers.get("Content-Length") or 0)
-                downloaded = 0
-                while True:
-                    chunk = resp.read(512 * 1024)
-                    if not chunk:
-                        break
-                    out.write(chunk)
-                    h.update(chunk)
-                    downloaded += len(chunk)
-                    pct = round((downloaded / total) * 100, 1) if total > 0 else 0.0
-                    _set_task(
-                        version,
-                        state="downloading",
-                        progress_pct=min(pct, 99.0),
-                        downloaded_bytes=downloaded,
-                        total_bytes=total,
-                    )
-                    if on_progress is not None:
-                        try:
-                            on_progress("downloading", downloaded, total, min(pct, 99.0))
-                        except Exception:  # noqa: BLE001
-                            pass
+            actual_sha = _download_kernel_archive(
+                version,
+                validated_url,
+                archive_path,
+                official_only=official_only,
+                on_progress=on_progress,
+            )
 
             _set_task(version, state="verifying", progress_pct=99.0)
             if on_progress is not None:
                 try:
-                    on_progress("verifying", downloaded, total, 99.0)
+                    total_bytes = archive_path.stat().st_size if archive_path.is_file() else 0
+                    on_progress("verifying", total_bytes, total_bytes, 99.0)
                 except Exception:  # noqa: BLE001
                     pass
-            actual_sha = h.hexdigest().lower()
             if actual_sha != expected_sha256.lower():
                 raise KernelError(
                     f"SHA-256 mismatch for {version}: expected {expected_sha256[:12]}..., got {actual_sha[:12]}..."
@@ -348,7 +489,8 @@ def _run_install_worker(
             _set_task(version, state="extracting", progress_pct=99.5)
             if on_progress is not None:
                 try:
-                    on_progress("extracting", downloaded, total, 99.5)
+                    total_bytes = archive_path.stat().st_size if archive_path.is_file() else 0
+                    on_progress("extracting", total_bytes, total_bytes, 99.5)
                 except Exception:  # noqa: BLE001
                     pass
             extract_kernel_archive(archive_path, stage_dir)
@@ -376,10 +518,11 @@ def _run_install_worker(
             _set_task(version, state="installed", progress_pct=100.0, error="")
             if on_progress is not None:
                 try:
-                    on_progress("installed", downloaded, total, 100.0)
+                    total_bytes = archive_path.stat().st_size if archive_path.is_file() else 0
+                    on_progress("installed", total_bytes, total_bytes, 100.0)
                 except Exception:  # noqa: BLE001
                     pass
-    except (KernelError, URLError, OSError, ValueError, tarfile.TarError, zipfile.BadZipFile) as exc:
+    except (KernelError, httpx.HTTPError, OSError, ValueError, tarfile.TarError, zipfile.BadZipFile) as exc:
         _set_task(version, state="failed", error=str(exc))
 
 
@@ -388,6 +531,7 @@ def start_install(
     *,
     download_url: str = "",
     sha256: str = "",
+    allow_custom_source: bool = False,
     sync: bool = False,
     on_progress: Any = None,
 ) -> dict[str, Any]:
@@ -400,29 +544,46 @@ def start_install(
         if existing and existing.get("state") in ("downloading", "verifying", "extracting"):
             return dict(existing)
 
-    url = download_url.strip()
-    expected_sha = sha256.strip().lower()
-    if not url or not expected_sha:
+    raw_url = download_url.strip()
+    raw_sha = sha256.strip().lower()
+    has_custom = bool(raw_url or raw_sha)
+    if has_custom and not allow_custom_source:
+        raise KernelError("Custom kernel download_url/sha256 overrides require admin authorization")
+
+    official_only = False
+    if has_custom:
+        if not raw_url or not raw_sha:
+            raise KernelError("Custom kernel installs must supply both download_url and a 64-char sha256 digest")
+        url = raw_url
+        expected_sha = raw_sha
+    else:
         pkey = platform_key()
         match = next((it for it in load_catalog() if it.get("version") == ver), None)
         if match is None:
             raise KernelError(f"Chromium {ver} is not in the kernel catalog")
         dl_meta = (match.get("downloads") or {}).get(pkey) or {}
-        url = url or str(dl_meta.get("url") or "").strip()
-        expected_sha = expected_sha or str(dl_meta.get("sha256") or "").strip().lower()
+        url = str(dl_meta.get("url") or "").strip()
+        expected_sha = str(dl_meta.get("sha256") or "").strip().lower()
+        official_only = not bool(os.environ.get("MOLTSKIN_KERNELS_CATALOG_PATH", "").strip())
 
     if not url:
         raise KernelError(f"No prebuilt kernel download URL is published yet for {ver} on {platform_key()}")
     if not SHA256_RE.fullmatch(expected_sha):
         raise KernelError("A valid 64-char SHA-256 digest is required to install a kernel package")
+    url = validate_download_url(url, official_only=official_only)
 
     task = _set_task(ver, state="downloading", progress_pct=0.0, downloaded_bytes=0, total_bytes=0, error="")
     if sync:
-        _run_install_worker(ver, url, expected_sha, on_progress=on_progress)
+        _run_install_worker(ver, url, expected_sha, on_progress=on_progress, official_only=official_only)
         with _LOCK:
             return dict(_INSTALL_TASKS[ver])
 
-    t = threading.Thread(target=_run_install_worker, args=(ver, url, expected_sha, on_progress), daemon=True)
+    t = threading.Thread(
+        target=_run_install_worker,
+        args=(ver, url, expected_sha, on_progress),
+        kwargs={"official_only": official_only},
+        daemon=True,
+    )
     t.start()
     return task
 

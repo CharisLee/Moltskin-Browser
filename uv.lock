@@ -624,7 +624,7 @@ requires-dist = [
     { name = "pillow", specifier = ">=10.4" },
     { name = "platformdirs", specifier = ">=4.0,<5" },
     { name = "psutil", specifier = ">=6.1,<8" },
-    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
+    { name = "pytest", marker = "extra == 'dev'", specifier = ">=9.0.3" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },
     { name = "tzdata", marker = "sys_platform == 'win32'", specifier = ">=2024.1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30,<1" },

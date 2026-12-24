@@ -8,10 +8,11 @@ import tarfile
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+import httpx
 import pytest
 
 from chromium import native as chromium_native
-from moltskin.services.core import db, kernel_manager, main
+from moltskin.services.core import db, kernel_manager, main, security
 from moltskin.services.core.security import get_token
 from platforms import current as host_platform
 
@@ -106,16 +107,41 @@ def test_extract_kernel_archive_blocks_path_traversal_and_symlink_escape(tmp_pat
         kernel_manager.extract_kernel_archive(sym_tar, tmp_path / "out2")
 
 
+_ORIG_HTTPX_CLIENT = httpx.Client
+
+
+def _patch_https_download(monkeypatch: pytest.MonkeyPatch, handler) -> None:
+    """Route kernel_manager httpx downloads through an in-memory MockTransport (no real network)."""
+    transport = httpx.MockTransport(handler)
+
+    def _mock_client(*args, **kwargs):
+        kwargs["transport"] = transport
+        return _ORIG_HTTPX_CLIENT(*args, **kwargs)
+
+    monkeypatch.setattr(kernel_manager.httpx, "Client", _mock_client)
+    monkeypatch.setattr(
+        kernel_manager.socket,
+        "getaddrinfo",
+        lambda host, port, **_kw: [(2, 1, 6, "", ("93.184.216.34", port))],
+    )
+
+
 def test_install_verifies_sha256_installs_and_uninstalls_cleanly(tmp_path: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch):
     db.init_db()
     archive, good_sha = _make_fake_kernel_tar(tmp_path)
-    file_url = archive.resolve().as_uri()
+    archive_bytes = archive.read_bytes()
+    https_url = "https://releases.example.com/moltskin-kernel-156.0.8078.129.tar.gz"
+    _patch_https_download(
+        monkeypatch,
+        lambda req: httpx.Response(200, content=archive_bytes, headers={"Content-Length": str(len(archive_bytes))}),
+    )
 
     # 1) Wrong SHA-256 must fail cleanly without touching data/kernels/
     bad_res = kernel_manager.start_install(
         "156.0.8078.129",
-        download_url=file_url,
+        download_url=https_url,
         sha256="0" * 64,
+        allow_custom_source=True,
         sync=True,
     )
     assert bad_res["state"] == "failed"
@@ -139,8 +165,9 @@ def test_install_verifies_sha256_installs_and_uninstalls_cleanly(tmp_path: Path,
 
     ok_res = kernel_manager.start_install(
         "156.0.8078.129",
-        download_url=file_url,
+        download_url=https_url,
         sha256=good_sha,
+        allow_custom_source=True,
         sync=True,
     )
     assert ok_res["state"] == "installed", ok_res
@@ -157,3 +184,127 @@ def test_install_verifies_sha256_installs_and_uninstalls_cleanly(tmp_path: Path,
     unres = kernel_manager.uninstall_kernel("156.0.8078.129")
     assert unres["uninstalled"] is True
     assert not (data_dir / "kernels" / "156.0.8078.129").exists()
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "file:///etc/passwd",
+        "http://releases.example.com/kernel.tar.gz",
+        "ftp://releases.example.com/kernel.tar.gz",
+        "https://user:pass@releases.example.com/kernel.tar.gz",
+        "https://localhost/kernel.tar.gz",
+        "https://sub.localhost/kernel.tar.gz",
+        "https://127.0.0.1/kernel.tar.gz",
+        "https://169.254.169.254/latest/meta-data/",
+        "https://10.0.0.5/kernel.tar.gz",
+        "https://192.168.1.2/kernel.tar.gz",
+        "https://[::1]/kernel.tar.gz",
+        "https://metadata.google.internal/computeMetadata/v1/",
+    ],
+)
+def test_issue87_validate_download_url_blocks_file_http_and_ssrf_targets(bad_url: str):
+    with pytest.raises(kernel_manager.KernelError):
+        kernel_manager.validate_download_url(bad_url)
+
+
+def test_issue87_blocks_dns_ssrf_and_unsafe_redirects(tmp_path: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch):
+    db.init_db()
+    # DNS resolving to loopback/metadata IP must be rejected
+    monkeypatch.setattr(
+        kernel_manager.socket,
+        "getaddrinfo",
+        lambda host, port, **_kw: [(2, 1, 6, "", ("169.254.169.254", port))],
+    )
+    with pytest.raises(kernel_manager.KernelError, match="blocked non-public IP"):
+        kernel_manager.validate_download_url("https://rebind.example.com/kernel.tar.gz")
+
+    # Redirect from public HTTPS to file://, http://, or 127.0.0.1 must be blocked before following
+    for redirect_target in (
+        "file:///etc/passwd",
+        "http://releases.example.com/kernel.tar.gz",
+        "https://127.0.0.1:8443/kernel.tar.gz",
+    ):
+        visited: list[str] = []
+
+        def _redirect_handler(req: httpx.Request, target: str = redirect_target) -> httpx.Response:
+            visited.append(str(req.url))
+            return httpx.Response(302, headers={"Location": target})
+
+        _patch_https_download(monkeypatch, _redirect_handler)
+        res = kernel_manager.start_install(
+            "156.0.8078.129",
+            download_url="https://releases.example.com/start.tar.gz",
+            sha256="a" * 64,
+            allow_custom_source=True,
+            sync=True,
+        )
+        assert res["state"] == "failed"
+        assert len(visited) == 1, f"Redirect target {redirect_target} must never be requested"
+
+    # Official catalog redirect to a non-GitHub domain must be blocked
+    _patch_https_download(
+        monkeypatch,
+        lambda req: httpx.Response(302, headers={"Location": "https://evil.example.com/fake.tar.gz"}),
+    )
+    with pytest.raises(kernel_manager.KernelError, match="Official kernel download host is not allowed"):
+        kernel_manager._download_kernel_archive(
+            "156.0.8078.129",
+            "https://github.com/yushui2022/Moltskin-Browser/releases/download/k/k.tar.gz",
+            tmp_path / "out.tar.gz",
+            official_only=True,
+        )
+
+
+def test_issue87_update_scope_restricted_to_official_catalog_and_admin_enforces_https(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
+    db.init_db()
+    update_tok = security.create_scoped_token("updater-only", ["update"])["token"]
+    admin_headers = {"Authorization": f"Bearer {get_token()}"}
+    update_headers = {"Authorization": f"Bearer {update_tok}"}
+
+    # 1) update-only token CANNOT pass custom download_url or sha256 (403 SCOPE_DENIED)
+    with TestClient(main.app, headers=update_headers) as upd_client:
+        r1 = upd_client.post(
+            "/api/v1/kernels/install",
+            json={
+                "version": "156.0.8078.129",
+                "download_url": "https://evil.example.com/kernel.tar.gz",
+                "sha256": "a" * 64,
+            },
+        )
+        assert r1.status_code == 403
+        assert r1.json()["error"]["code"] == "SCOPE_DENIED"
+
+        r2 = upd_client.post(
+            "/api/v1/kernels/install",
+            json={"version": "156.0.8078.129", "sha256": "b" * 64},
+        )
+        assert r2.status_code == 403
+        assert r2.json()["error"]["code"] == "SCOPE_DENIED"
+
+        # Official catalog install (no custom URL/sha256) IS allowed for update scope
+        captured: dict[str, object] = {}
+        with monkeypatch.context() as scoped_mp:
+            scoped_mp.setattr(
+                kernel_manager,
+                "start_install",
+                lambda ver, **kw: captured.update(version=ver, **kw) or {"version": ver, "state": "downloading"},
+            )
+            r3 = upd_client.post("/api/v1/kernels/install", json={"version": "156.0.8078.129"})
+            assert r3.status_code == 200
+            assert captured["version"] == "156.0.8078.129"
+            assert captured["download_url"] == ""
+            assert captured["sha256"] == ""
+            assert captured["allow_custom_source"] is False
+
+    # 2) Even admin cannot install file://, http://, or partial custom params (422)
+    with TestClient(main.app, headers=admin_headers) as adm_client:
+        for bad_payload in (
+            {"version": "156.0.8078.129", "download_url": "file:///etc/passwd", "sha256": "a" * 64},
+            {"version": "156.0.8078.129", "download_url": "http://example.com/k.tar.gz", "sha256": "a" * 64},
+            {"version": "156.0.8078.129", "download_url": "https://example.com/k.tar.gz"},
+        ):
+            r = adm_client.post("/api/v1/kernels/install", json=bad_payload)
+            assert r.status_code == 422, f"Expected 422 for {bad_payload}, got {r.status_code}: {r.text}"
