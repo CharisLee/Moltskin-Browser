@@ -447,7 +447,7 @@ index 5f1c6f5ed3..502143a8d1 100644
      return resolver->Promise();
    }
 diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
-index 95fa446219..f9a2a1e388 100644
+index 95fa446219..2413b7abda 100644
 --- a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
 +++ b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
 @@ -118,6 +118,7 @@
@@ -474,7 +474,7 @@ index 95fa446219..f9a2a1e388 100644
    clear_frame_ = true;
    if (!OriginClean()) {
      // Flush the clear canvas immediately if canvas is tainted to
-@@ -1516,6 +1519,47 @@ ImageData* BaseRenderingContext2D::getImageDataInternal(
+@@ -1516,6 +1519,60 @@ ImageData* BaseRenderingContext2D::getImageDataInternal(
        SkIRect bounds =
            snapshot->PaintImageForCurrentFrame().GetSkImageInfo().bounds();
        DCHECK(!bounds.intersect(SkIRect::MakeXYWH(sx, sy, sw, sh)));
@@ -488,33 +488,46 @@ index 95fa446219..f9a2a1e388 100644
 +      // Include a one-pixel halo so edge detection on a cropped readback
 +      // matches the same pixels in a full-canvas readback.
 +      const gfx::Size snapshot_size = snapshot->Size();
-+      const int halo_x = std::max(0, sx - 1);
-+      const int halo_y = std::max(0, sy - 1);
-+      const int halo_right =
-+          std::min(snapshot_size.width(), sx + sw + 1);
-+      const int halo_bottom =
-+          std::min(snapshot_size.height(), sy + sh + 1);
-+      if (halo_x != sx || halo_y != sy ||
-+          halo_right != sx + sw || halo_bottom != sy + sh) {
++      const int64_t sx64 = static_cast<int64_t>(sx);
++      const int64_t sy64 = static_cast<int64_t>(sy);
++      const int64_t sw64 = static_cast<int64_t>(sw);
++      const int64_t sh64 = static_cast<int64_t>(sh);
++      const int64_t halo_x = std::max<int64_t>(0, sx64 - 1);
++      const int64_t halo_y = std::max<int64_t>(0, sy64 - 1);
++      const int64_t halo_right =
++          std::min<int64_t>(snapshot_size.width(), sx64 + sw64 + 1);
++      const int64_t halo_bottom =
++          std::min<int64_t>(snapshot_size.height(), sy64 + sh64 + 1);
++      const int64_t halo_w = halo_right - halo_x;
++      const int64_t halo_h = halo_bottom - halo_y;
++      if ((halo_x != sx64 || halo_y != sy64 ||
++           halo_right != sx64 + sw64 || halo_bottom != sy64 + sh64) &&
++          halo_w > 0 && halo_h > 0 &&
++          halo_w <= std::numeric_limits<int>::max() &&
++          halo_h <= std::numeric_limits<int>::max()) {
 +        const SkImageInfo reference_info = image_data_pixmap.info().makeWH(
-+            halo_right - halo_x, halo_bottom - halo_y);
++            static_cast<int>(halo_w), static_cast<int>(halo_h));
 +        const size_t reference_row_bytes = reference_info.minRowBytes();
 +        const size_t reference_size =
 +            reference_info.computeByteSize(reference_row_bytes);
-+        sk_sp<SkData> reference_data =
-+            SkData::MakeUninitialized(reference_size);
-+        if (reference_data) {
-+          SkPixmap reference_pixmap(reference_info,
-+                                    reference_data->writable_data(),
-+                                    reference_row_bytes);
-+          if (snapshot->PaintImageForCurrentFrame().readPixels(
-+                  reference_info, reference_pixmap.writable_addr(),
-+                  reference_row_bytes, halo_x, halo_y)) {
-+            options.reference = &reference_pixmap;
-+            options.ref_offset_x = sx - halo_x;
-+            options.ref_offset_y = sy - halo_y;
-+            ApplyMoltskinCanvasNoise(&image_data_pixmap, options);
-+            return image_data;
++        if (reference_row_bytes > 0 && reference_size > 0 &&
++            !SkImageInfo::ByteSizeOverflowed(reference_size)) {
++          sk_sp<SkData> reference_data =
++              SkData::MakeUninitialized(reference_size);
++          if (reference_data) {
++            SkPixmap reference_pixmap(reference_info,
++                                      reference_data->writable_data(),
++                                      reference_row_bytes);
++            if (snapshot->PaintImageForCurrentFrame().readPixels(
++                    reference_info, reference_pixmap.writable_addr(),
++                    reference_row_bytes, static_cast<int>(halo_x),
++                    static_cast<int>(halo_y))) {
++              options.reference = &reference_pixmap;
++              options.ref_offset_x = static_cast<int>(sx64 - halo_x);
++              options.ref_offset_y = static_cast<int>(sy64 - halo_y);
++              ApplyMoltskinCanvasNoise(&image_data_pixmap, options);
++              return image_data;
++            }
 +          }
 +        }
 +      }
@@ -704,7 +717,7 @@ index 574e2864c8..455162785f 100644
    if (auto* window = DynamicTo<LocalDOMWindow>(execution_context)) {
      if (window->GetFrame() && window->GetFrame()->GetSettings() &&
 diff --git a/third_party/blink/renderer/platform/graphics/image_data_buffer.cc b/third_party/blink/renderer/platform/graphics/image_data_buffer.cc
-index 8f1c0282af..eeb97330c0 100644
+index 8f1c0282af..dec121e92f 100644
 --- a/third_party/blink/renderer/platform/graphics/image_data_buffer.cc
 +++ b/third_party/blink/renderer/platform/graphics/image_data_buffer.cc
 @@ -36,6 +36,7 @@
@@ -736,7 +749,7 @@ index 8f1c0282af..eeb97330c0 100644
 +  const SkImageInfo noise_info = info.makeAlphaType(kUnpremul_SkAlphaType);
 +  const size_t row_bytes = noise_info.minRowBytes();
 +  const size_t size = noise_info.computeByteSize(row_bytes);
-+  if (size == 0) {
++  if (row_bytes == 0 || size == 0 || SkImageInfo::ByteSizeOverflowed(size)) {
 +    return;
 +  }
 +  sk_sp<SkData> data = SkData::MakeUninitialized(size);

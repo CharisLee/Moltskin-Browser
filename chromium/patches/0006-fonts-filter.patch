@@ -177,10 +177,10 @@ index bfeaad7530..e27b45ae7a 100644
  const FontPlatformData* FontCache::CreateFontPlatformData(
 diff --git a/third_party/blink/renderer/platform/fonts/moltskin_font_filter.h b/third_party/blink/renderer/platform/fonts/moltskin_font_filter.h
 new file mode 100644
-index 0000000000..cbbf485dda
+index 0000000000..b6e9ca11d8
 --- /dev/null
 +++ b/third_party/blink/renderer/platform/fonts/moltskin_font_filter.h
-@@ -0,0 +1,1169 @@
+@@ -0,0 +1,1473 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -210,6 +210,8 @@ index 0000000000..cbbf485dda
 +  kWindows,
 +  kMacos,
 +  kLinux,
++  kAndroid,
++  kIos,
 +};
 +
 +struct MoltskinOptionalFont {
@@ -252,6 +254,12 @@ index 0000000000..cbbf485dda
 +  if (raw == "linux") {
 +    return MoltskinFontProfile::kLinux;
 +  }
++  if (raw == "android") {
++    return MoltskinFontProfile::kAndroid;
++  }
++  if (raw == "ios") {
++    return MoltskinFontProfile::kIos;
++  }
 +  // Empty or "windows" defaults to the Windows desktop allowlist for backward compatibility.
 +  return MoltskinFontProfile::kWindows;
 +}
@@ -282,25 +290,216 @@ index 0000000000..cbbf485dda
 +  return 0;
 +}
 +
-+// Deterministic per-profile package gate:
++enum class MoltskinFontLocale {
++  kUnset,
++  kWestern,
++  kZh,
++  kJa,
++  kKo,
++  kAr,
++  kHe,
++  kTh,
++  kIndic,
++};
++
++inline MoltskinFontLocale GetMoltskinFontLocale() {
++  const base::CommandLine* cmd = base::CommandLine::ForCurrentProcess();
++  if (!cmd) {
++    return MoltskinFontLocale::kUnset;
++  }
++  std::string raw;
++  for (const char* sw : {switches::kMoltskinLocale, "accept-lang", "lang"}) {
++    if (cmd->HasSwitch(sw)) {
++      raw = base::ToLowerASCII(cmd->GetSwitchValueASCII(sw));
++      if (!raw.empty()) {
++        break;
++      }
++    }
++  }
++  if (raw.empty()) {
++    return MoltskinFontLocale::kUnset;
++  }
++  const size_t sep = raw.find_first_of(",; ");
++  const std::string primary =
++      sep == std::string::npos ? raw : raw.substr(0, sep);
++  if (primary == "zh" || primary.starts_with("zh-") ||
++      primary.starts_with("zh_")) {
++    return MoltskinFontLocale::kZh;
++  }
++  if (primary == "ja" || primary.starts_with("ja-") ||
++      primary.starts_with("ja_")) {
++    return MoltskinFontLocale::kJa;
++  }
++  if (primary == "ko" || primary.starts_with("ko-") ||
++      primary.starts_with("ko_")) {
++    return MoltskinFontLocale::kKo;
++  }
++  if (primary == "ar" || primary.starts_with("ar-") || primary == "fa" ||
++      primary.starts_with("fa-") || primary == "ur" ||
++      primary.starts_with("ur-")) {
++    return MoltskinFontLocale::kAr;
++  }
++  if (primary == "he" || primary.starts_with("he-") || primary == "iw") {
++    return MoltskinFontLocale::kHe;
++  }
++  if (primary == "th" || primary.starts_with("th-")) {
++    return MoltskinFontLocale::kTh;
++  }
++  if (primary == "hi" || primary.starts_with("hi-") || primary == "ta" ||
++      primary.starts_with("ta-") || primary == "te" || primary == "bn" ||
++      primary == "mr" || primary == "gu" || primary == "kn" ||
++      primary == "ml" || primary == "pa") {
++    return MoltskinFontLocale::kIndic;
++  }
++  return MoltskinFontLocale::kWestern;
++}
++
++enum class MoltskinFontPkgKind {
++  kOffice,
++  kDesignDev,
++  kScriptZh,
++  kScriptJa,
++  kScriptKo,
++  kScriptAr,
++  kScriptHe,
++  kScriptTh,
++  kScriptIndic,
++  kScriptOther,
++};
++
++inline MoltskinFontPkgKind ClassifyMoltskinFontPackage(uint16_t pkg) {
++  // macOS optional packages (1..85)
++  if ((pkg >= 1U && pkg <= 16U) || pkg == 19U || pkg == 20U ||
++      (pkg >= 53U && pkg <= 55U) || pkg == 79U || pkg == 80U) {
++    return MoltskinFontPkgKind::kScriptZh;
++  }
++  if (pkg == 17U || (pkg >= 21U && pkg <= 27U) || pkg == 56U) {
++    return MoltskinFontPkgKind::kScriptJa;
++  }
++  if (pkg == 28U || pkg == 29U) {
++    return MoltskinFontPkgKind::kScriptKo;
++  }
++  if (pkg >= 41U && pkg <= 52U) {
++    return MoltskinFontPkgKind::kOffice;
++  }
++  if (pkg == 18U || (pkg >= 30U && pkg <= 36U) ||
++      (pkg >= 70U && pkg <= 85U)) {
++    return MoltskinFontPkgKind::kDesignDev;
++  }
++  // Windows optional packages (101..210)
++  if ((pkg >= 101U && pkg <= 107U) || pkg == 169U || pkg == 207U) {
++    return MoltskinFontPkgKind::kScriptZh;
++  }
++  if (pkg >= 108U && pkg <= 112U) {
++    return MoltskinFontPkgKind::kScriptJa;
++  }
++  if (pkg >= 113U && pkg <= 116U) {
++    return MoltskinFontPkgKind::kScriptKo;
++  }
++  if (pkg == 117U) {
++    return MoltskinFontPkgKind::kScriptAr;
++  }
++  if (pkg == 118U) {
++    return MoltskinFontPkgKind::kScriptHe;
++  }
++  if (pkg == 119U) {
++    return MoltskinFontPkgKind::kScriptTh;
++  }
++  if (pkg == 120U) {
++    return MoltskinFontPkgKind::kScriptIndic;
++  }
++  if (pkg == 121U) {
++    return MoltskinFontPkgKind::kScriptOther;
++  }
++  if (pkg >= 150U && pkg <= 160U) {
++    return MoltskinFontPkgKind::kOffice;
++  }
++  if ((pkg >= 161U && pkg <= 168U) || (pkg >= 200U && pkg <= 210U)) {
++    return MoltskinFontPkgKind::kDesignDev;
++  }
++  // Linux optional packages (301..308)
++  if (pkg == 304U || pkg == 308U) {
++    return MoltskinFontPkgKind::kScriptZh;
++  }
++  if (pkg >= 301U && pkg <= 303U) {
++    return MoltskinFontPkgKind::kOffice;
++  }
++  return MoltskinFontPkgKind::kDesignDev;
++}
++
++// Deterministic persona-weighted & locale-linked optional package gate:
 +// - Unseeded (seed == 0): 0% optional (pure stock factory core).
-+// - ~15% of seeded profiles: 0% optional (authentic stock-fresh machine).
-+// - ~85% of seeded profiles: 20%..75% of optional OS/common packages enabled,
-+//   grouped by real OS .ttc/package ID so paired families toggle together.
++// - Persona buckets derived from seed:
++//     * 18% Pure Factory (0% non-locale optional packages)
++//     * 47% Office / Everyday (Office packs strongly favored; niche/dev rare)
++//     * 35% Design / Developer (Modern web/code/editorial packs favored)
++// - Locale linkage: CJK / RTL / regional script packs are strongly boosted when
++//   matching the profile's --moltskin-locale / --accept-lang and heavily
++//   suppressed when contradicting it.
 +inline bool IsMoltskinOptionalPackageEnabled(uint32_t seed, uint16_t pkg) {
 +  if (seed == 0) {
 +    return false;
 +  }
 +  const uint32_t tier = MoltskinHardwareMix(seed ^ 0x464E5431U) % 100U;
-+  if (tier < 15U) {
++  // 0 = pure factory (18%), 1 = office (47%), 2 = design/dev (35%)
++  const int persona = (tier < 18U) ? 0 : ((tier < 65U) ? 1 : 2);
++  const MoltskinFontLocale locale = GetMoltskinFontLocale();
++  const MoltskinFontPkgKind kind = ClassifyMoltskinFontPackage(pkg);
++
++  uint32_t pct = 0U;
++  auto script_prob = [&](MoltskinFontLocale expected) -> uint32_t {
++    if (locale == expected) {
++      return persona == 0 ? 55U : (persona == 1 ? 82U : 76U);
++    }
++    if (locale == MoltskinFontLocale::kUnset) {
++      return persona == 0 ? 0U : (persona == 1 ? 26U : 42U);
++    }
++    // Contradicting explicit locale: suppress random foreign script clutter.
++    return persona == 0 ? 0U : (persona == 1 ? 4U : 8U);
++  };
++
++  switch (kind) {
++    case MoltskinFontPkgKind::kOffice:
++      pct = persona == 0 ? 0U : (persona == 1 ? 76U : 46U);
++      break;
++    case MoltskinFontPkgKind::kDesignDev:
++      pct = persona == 0 ? 0U : (persona == 1 ? 10U : 72U);
++      break;
++    case MoltskinFontPkgKind::kScriptZh:
++      pct = script_prob(MoltskinFontLocale::kZh);
++      break;
++    case MoltskinFontPkgKind::kScriptJa:
++      pct = script_prob(MoltskinFontLocale::kJa);
++      break;
++    case MoltskinFontPkgKind::kScriptKo:
++      pct = script_prob(MoltskinFontLocale::kKo);
++      break;
++    case MoltskinFontPkgKind::kScriptAr:
++      pct = script_prob(MoltskinFontLocale::kAr);
++      break;
++    case MoltskinFontPkgKind::kScriptHe:
++      pct = script_prob(MoltskinFontLocale::kHe);
++      break;
++    case MoltskinFontPkgKind::kScriptTh:
++      pct = script_prob(MoltskinFontLocale::kTh);
++      break;
++    case MoltskinFontPkgKind::kScriptIndic:
++      pct = script_prob(MoltskinFontLocale::kIndic);
++      break;
++    case MoltskinFontPkgKind::kScriptOther:
++      pct = (locale == MoltskinFontLocale::kUnset)
++                ? (persona == 0 ? 0U : 12U)
++                : (persona == 2 ? 5U : 0U);
++      break;
++  }
++  if (pct == 0U) {
 +    return false;
 +  }
-+  const uint32_t ratio = 20U + (MoltskinHardwareMix(seed ^ 0x464E5432U) % 56U);
 +  const uint32_t pick =
 +      MoltskinHardwareMix(seed ^ (static_cast<uint32_t>(pkg) * 0x9E3779B1U) ^
 +                          0x464E5433U) %
 +      100U;
-+  return pick < ratio;
++  return pick < pct;
 +}
 +
 +// Full authentic stock macOS factory font baseline (/System/Library/Fonts +
@@ -1156,6 +1355,18 @@ index 0000000000..cbbf485dda
 +inline bool IsMoltskinLocalizedAllowed(MoltskinFontProfile profile,
 +                                       std::string_view utf8,
 +                                       uint32_t seed) {
++  if (profile == MoltskinFontProfile::kIos) {
++    for (std::string_view fam : {
++             std::string_view("苹方-简"),
++             std::string_view("苹方-繁"),
++             std::string_view("苹方-港"),
++         }) {
++      if (utf8 == fam) {
++        return true;
++      }
++    }
++    return false;
++  }
 +  if (profile == MoltskinFontProfile::kMacos) {
 +    for (std::string_view fam : {
 +             std::string_view("苹方-简"),
@@ -1265,6 +1476,93 @@ index 0000000000..cbbf485dda
 +  return std::string_view();
 +}
 +
++// Authentic stock Android mobile core allowlist (prevents macOS/Windows desktop
++// fonts like Chalkduster/PingFang/Segoe UI from leaking into Android profiles).
++inline constexpr std::array<std::string_view, 28> kAndroidCoreAllowed = {{
++    "arial",
++    "coming soon",
++    "courier new",
++    "cutive mono",
++    "dancing script",
++    "droid sans",
++    "droid sans fallback",
++    "droid sans mono",
++    "droid serif",
++    "georgia",
++    "helvetica",
++    "noto color emoji",
++    "noto naskh arabic",
++    "noto sans",
++    "noto sans cjk jp",
++    "noto sans cjk kr",
++    "noto sans cjk sc",
++    "noto sans cjk tc",
++    "noto sans devanagari",
++    "noto sans hebrew",
++    "noto sans thai",
++    "noto serif",
++    "roboto",
++    "roboto condensed",
++    "roboto mono",
++    "roboto slab",
++    "times new roman",
++    "verdana",
++}};
++static_assert(IsMoltskinSortedNames(kAndroidCoreAllowed));
++
++// Authentic stock iOS mobile core allowlist (prevents macOS-only desktop fonts
++// such as Chalkduster/Luminari/Lucida Grande and Windows fonts from leaking).
++inline constexpr std::array<std::string_view, 47> kIosCoreAllowed = {{
++    "american typewriter",
++    "apple color emoji",
++    "apple sd gothic neo",
++    "arial",
++    "arial hebrew",
++    "arial rounded mt bold",
++    "avenir",
++    "avenir next",
++    "avenir next condensed",
++    "baskerville",
++    "bodoni 72",
++    "bradley hand",
++    "chalkboard se",
++    "cochin",
++    "copperplate",
++    "courier",
++    "courier new",
++    "futura",
++    "geeza pro",
++    "georgia",
++    "gill sans",
++    "helvetica",
++    "helvetica neue",
++    "hiragino maru gothic pron",
++    "hiragino mincho pron",
++    "hiragino sans",
++    "hoefler text",
++    "marker felt",
++    "menlo",
++    "noteworthy",
++    "optima",
++    "palatino",
++    "papyrus",
++    "pingfang hk",
++    "pingfang sc",
++    "pingfang tc",
++    "san francisco",
++    "savoye let",
++    "sf mono",
++    "sf pro",
++    "sf pro display",
++    "sf pro rounded",
++    "sf pro text",
++    "snell roundhand",
++    "times new roman",
++    "trebuchet ms",
++    "verdana",
++}};
++static_assert(IsMoltskinSortedNames(kIosCoreAllowed));
++
 +inline bool MatchMoltskinAsciiKey(MoltskinFontProfile profile,
 +                                  std::string_view key,
 +                                  uint32_t seed) {
@@ -1275,6 +1573,12 @@ index 0000000000..cbbf485dda
 +  if (profile == MoltskinFontProfile::kLinux) {
 +    return ContainsMoltskinName(kLinuxCoreAllowed, key) ||
 +           AllowsMoltskinOptional(kLinuxOptionalPool, key, seed);
++  }
++  if (profile == MoltskinFontProfile::kAndroid) {
++    return ContainsMoltskinName(kAndroidCoreAllowed, key);
++  }
++  if (profile == MoltskinFontProfile::kIos) {
++    return ContainsMoltskinName(kIosCoreAllowed, key);
 +  }
 +  return ContainsMoltskinName(kWindowsCoreAllowed, key) ||
 +         AllowsMoltskinOptional(kWindowsOptionalPool, key, seed);

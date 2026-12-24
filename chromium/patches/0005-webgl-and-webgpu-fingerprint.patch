@@ -7,10 +7,10 @@ Rebased to Chromium 159.0.8154.59 (feb46ee808abee961e9321277b70b55697d3f8ad).
 ---
 diff --git a/third_party/blink/renderer/modules/webgl/moltskin_webgl_params.h b/third_party/blink/renderer/modules/webgl/moltskin_webgl_params.h
 new file mode 100644
-index 0000000000..2daead431c
+index 0000000000..89c18110b0
 --- /dev/null
 +++ b/third_party/blink/renderer/modules/webgl/moltskin_webgl_params.h
-@@ -0,0 +1,406 @@
+@@ -0,0 +1,462 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -40,6 +40,9 @@ index 0000000000..2daead431c
 +  kWindowsAmd,
 +  kMacosApple,
 +  kLinuxMesa,
++  kAndroidAdreno,
++  kAndroidMali,
++  kIosApple,
 +};
 +
 +struct MoltskinWebglHardwareProfile {
@@ -94,6 +97,15 @@ index 0000000000..2daead431c
 +  }
 +  if (raw == "linux-mesa" || raw == "linux" || raw == "mesa") {
 +    return MoltskinWebglFamily::kLinuxMesa;
++  }
++  if (raw == "android-adreno" || raw == "android") {
++    return MoltskinWebglFamily::kAndroidAdreno;
++  }
++  if (raw == "android-mali") {
++    return MoltskinWebglFamily::kAndroidMali;
++  }
++  if (raw == "ios-apple" || raw == "ios") {
++    return MoltskinWebglFamily::kIosApple;
 +  }
 +  // Legacy "windows", "windows-intel", or empty switch value defaults to
 +  // Windows ANGLE/D3D11 Intel baseline for full backward compatibility.
@@ -152,6 +164,27 @@ index 0000000000..2daead431c
 +      256,   16384, 4096,  128,  128,   128,   65536, 245760, 233472, 16384,
 +      2047.0f,
 +  };
++  // Android OpenGL ES 3.2 · Qualcomm Adreno 7xx mobile GPUs.
++  static constexpr MoltskinWebglHardwareProfile kAndroidAdrenoProfile = {
++      16384, 16384, 16384, 16,   256,   31,    32,    16,    16,     256,
++      16,    2048,  2048,  8,    8,     4,     24,    14,    14,     28,
++      256,   1024,  1024,  124,  128,   128,   65536, 230400, 230400, 16384,
++      1023.5f,
++  };
++  // Android OpenGL ES 3.2 · ARM Mali Valhall mobile GPUs.
++  static constexpr MoltskinWebglHardwareProfile kAndroidMaliProfile = {
++      8192,  8192,  8192,  16,   1024,  15,    32,    16,    16,     1024,
++      16,    2048,  2048,  8,    8,     4,     24,    12,    12,     24,
++      256,   4096,  4096,  60,   64,    64,    65536, 200704, 200704, 8192,
++      1024.0f,
++  };
++  // iOS Metal · Apple A-series mobile GPUs.
++  static constexpr MoltskinWebglHardwareProfile kIosAppleProfile = {
++      16384, 16384, 16384, 16,   1024,  30,    32,    16,    16,     1024,
++      16,    2048,  2048,  8,    8,     4,     32,    14,    14,     28,
++      16,    4096,  4096,  120,  120,   120,   16384, 61440,  61440,  16384,
++      511.0f,
++  };
 +
 +  switch (family) {
 +    case MoltskinWebglFamily::kWindowsNvidia:
@@ -162,6 +195,12 @@ index 0000000000..2daead431c
 +      return kMacosAppleProfile;
 +    case MoltskinWebglFamily::kLinuxMesa:
 +      return kLinuxMesaProfile;
++    case MoltskinWebglFamily::kAndroidAdreno:
++      return kAndroidAdrenoProfile;
++    case MoltskinWebglFamily::kAndroidMali:
++      return kAndroidMaliProfile;
++    case MoltskinWebglFamily::kIosApple:
++      return kIosAppleProfile;
 +    case MoltskinWebglFamily::kWindowsIntel:
 +    case MoltskinWebglFamily::kDisabled:
 +    default:
@@ -381,7 +420,8 @@ index 0000000000..2daead431c
 +      return true;
 +    }
 +  }
-+  if (family == MoltskinWebglFamily::kMacosApple) {
++  if (family == MoltskinWebglFamily::kMacosApple ||
++      family == MoltskinWebglFamily::kIosApple) {
 +    static constexpr const char* kMacosAppleExtras[] = {
 +        "WEBGL_compressed_texture_astc",
 +        "WEBGL_compressed_texture_etc",
@@ -391,6 +431,22 @@ index 0000000000..2daead431c
 +        "WEBGL_shader_pixel_local_storage",
 +    };
 +    for (const char* allowed : kMacosAppleExtras) {
++      if (name == allowed) {
++        return true;
++      }
++    }
++    return false;
++  }
++  if (family == MoltskinWebglFamily::kAndroidAdreno ||
++      family == MoltskinWebglFamily::kAndroidMali) {
++    static constexpr const char* kAndroidMobileExtras[] = {
++        "OVR_multiview2",
++        "WEBGL_compressed_texture_astc",
++        "WEBGL_compressed_texture_etc",
++        "WEBGL_compressed_texture_etc1",
++        "WEBGL_render_shared_exponent",
++    };
++    for (const char* allowed : kAndroidMobileExtras) {
 +      if (name == allowed) {
 +        return true;
 +      }
@@ -734,7 +790,7 @@ index 0bd94e997d..976f1d2d37 100644
  
  bool WebGLDebugShaders::Supported(WebGLRenderingContextBase* context) {
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
-index 44aa417551..e50da76999 100644
+index 44aa417551..a74f4ecc35 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 @@ -64,7 +64,10 @@
@@ -858,7 +914,7 @@ index 44aa417551..e50da76999 100644
        result.push_back(tracker->ExtensionName());
      }
    }
-@@ -5516,6 +5560,26 @@ void WebGLRenderingContextBase::ReadPixelsHelper(GLint x,
+@@ -5516,6 +5560,52 @@ void WebGLRenderingContextBase::ReadPixelsHelper(GLint x,
      }
      ContextGL()->ReadPixels(x, y, width, height, format, type, data);
    }
@@ -866,21 +922,47 @@ index 44aa417551..e50da76999 100644
 +  if (data && ShouldApplyMoltskinCanvasNoise() &&
 +      GetMoltskinCanvasNoiseSeed() != 0 && format == GL_RGBA &&
 +      type == GL_UNSIGNED_BYTE && width > 0 && height > 0) {
-+    SkPixmap pixmap(
-+        SkImageInfo::Make(width, height, kRGBA_8888_SkColorType,
-+                          kUnpremul_SkAlphaType),
-+        data, static_cast<size_t>(width) * 4);
-+    MoltskinCanvasNoiseOptions options;
-+    options.origin_x = x;
-+    options.origin_y = y;
-+    options.flip_y = true;
-+    // readPixels is bottom-up while toDataURL is top-down. Align the hash
-+    // coordinates with the canvas surface so both exports perturb the same
-+    // pixel.
-+    options.surface_height = framebuffer_binding_
-+                                 ? height
-+                                 : GetDrawingBuffer()->Size().height();
-+    ApplyMoltskinCanvasNoise(&pixmap, options);
++    DrawingBuffer* drawing_buffer = GetDrawingBuffer();
++    if (!framebuffer && !drawing_buffer) {
++      return;
++    }
++    const WebGLImageConversion::PixelStoreParams pack =
++        GetPackPixelStoreParams();
++    const GLint row_pixels = pack.row_length > 0 ? pack.row_length : width;
++    const size_t align = static_cast<size_t>(std::max<GLint>(1, pack.alignment));
++    constexpr size_t kPixelBytes = 4;
++    if (row_pixels >= width && pack.skip_pixels >= 0 && pack.skip_rows >= 0) {
++      base::CheckedNumeric<size_t> raw_row_bytes =
++          base::CheckedNumeric<size_t>(row_pixels) * kPixelBytes;
++      base::CheckedNumeric<size_t> row_bytes =
++          ((raw_row_bytes + (align - 1)) / align) * align;
++      base::CheckedNumeric<size_t> skip_bytes =
++          base::CheckedNumeric<size_t>(pack.skip_rows) * row_bytes +
++          base::CheckedNumeric<size_t>(pack.skip_pixels) * kPixelBytes;
++      base::CheckedNumeric<size_t> end_bytes =
++          skip_bytes +
++          base::CheckedNumeric<size_t>(height - 1) * row_bytes +
++          base::CheckedNumeric<size_t>(width) * kPixelBytes;
++      if (row_bytes.IsValid() && skip_bytes.IsValid() && end_bytes.IsValid() &&
++          end_bytes.ValueOrDie() <=
++              static_cast<size_t>(buffer_size.ValueOrDie())) {
++        SkPixmap pixmap(
++            SkImageInfo::Make(width, height, kRGBA_8888_SkColorType,
++                              kUnpremul_SkAlphaType),
++            UNSAFE_TODO(data + skip_bytes.ValueOrDie()),
++            row_bytes.ValueOrDie());
++        MoltskinCanvasNoiseOptions options;
++        options.origin_x = x;
++        options.origin_y = y;
++        options.flip_y = true;
++        // readPixels is bottom-up while toDataURL is top-down. Align the hash
++        // coordinates with the canvas surface so both exports perturb the same
++        // pixel.
++        options.surface_height =
++            framebuffer ? height : drawing_buffer->Size().height();
++        ApplyMoltskinCanvasNoise(&pixmap, options);
++      }
++    }
 +  }
  }
  
@@ -900,7 +982,7 @@ index bcd1dae957..77c1d6555a 100644
      draw_func();
      if (!has_been_drawn_to_) {
 diff --git a/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc b/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
-index 5d35a355c7..8a42a13f5e 100644
+index 5d35a355c7..de260842b5 100644
 --- a/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
 +++ b/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
 @@ -15,6 +15,7 @@
@@ -911,13 +993,17 @@ index 5d35a355c7..8a42a13f5e 100644
  #include "third_party/blink/renderer/modules/webgpu/gpu_device.h"
  #include "third_party/blink/renderer/modules/webgpu/gpu_device_lost_info.h"
  #include "third_party/blink/renderer/modules/webgpu/gpu_memory_heap_info.h"
-@@ -104,6 +105,22 @@ GPUAdapter::GPUAdapter(
+@@ -104,11 +105,35 @@ GPUAdapter::GPUAdapter(
    }
    description_ = String::FromUtf8(info.device);
    driver_ = String::FromUtf8(info.description);
+-  if (supportsPropertiesD3D) {
+-    d3d_shader_model_ = d3dProperties.shaderModel;
 +  if (const std::optional<String> vendor = GetMoltskinWebgpuVendor()) {
 +    vendor_ = *vendor;
-+  }
+   }
+-  if (supportsPropertiesVk) {
+-    vk_driver_version_ = vkProperties.driverVersion;
 +  if (const std::optional<String> architecture =
 +          GetMoltskinWebgpuArchitecture()) {
 +    architecture_ = *architecture;
@@ -926,15 +1012,28 @@ index 5d35a355c7..8a42a13f5e 100644
 +    device_ = *device;
 +    description_ = *device;
 +  }
-+  if (GetMoltskinWebgpuVendor() || GetMoltskinWebgpuArchitecture() ||
-+      GetMoltskinWebgpuDevice()) {
-+    // Do not leak the host Metal/D3D driver description.
++  if (IsMoltskinWebgpuSpoofActive()) {
++    // Do not leak the host Metal/D3D/Vulkan driver metadata across spoofed
++    // platforms; align D3D shader model to the declared Windows GPU tier only.
 +    driver_ = String();
-+  }
-   if (supportsPropertiesD3D) {
-     d3d_shader_model_ = d3dProperties.shaderModel;
++    d3d_shader_model_ = GetMoltskinWebgpuD3dShaderModel();
++    const std::string target_family = GetMoltskinWebgpuTargetFamily();
++    if (target_family != "linux" && target_family != "android") {
++      vk_driver_version_ = std::nullopt;
++    } else if (supportsPropertiesVk) {
++      vk_driver_version_ = vkProperties.driverVersion;
++    }
++  } else {
++    if (supportsPropertiesD3D) {
++      d3d_shader_model_ = d3dProperties.shaderModel;
++    }
++    if (supportsPropertiesVk) {
++      vk_driver_version_ = vkProperties.driverVersion;
++    }
    }
-@@ -118,6 +135,7 @@ GPUAdapter::GPUAdapter(
+   subgroup_min_size_ = info.subgroupMinSize;
+   subgroup_max_size_ = info.subgroupMaxSize;
+@@ -118,6 +143,7 @@ GPUAdapter::GPUAdapter(
  
    GPUSupportedLimits::ComboLimits limits;
    GetHandle().GetLimits(limits.GetLinked());
@@ -944,10 +1043,10 @@ index 5d35a355c7..8a42a13f5e 100644
    info_ = CreateAdapterInfoForAdapter();
 diff --git a/third_party/blink/renderer/modules/webgpu/moltskin_webgpu.h b/third_party/blink/renderer/modules/webgpu/moltskin_webgpu.h
 new file mode 100644
-index 0000000000..c722efd534
+index 0000000000..d557360632
 --- /dev/null
 +++ b/third_party/blink/renderer/modules/webgpu/moltskin_webgpu.h
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,244 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -992,11 +1091,91 @@ index 0000000000..c722efd534
 +  return GetMoltskinWebgpuValue(switches::kMoltskinWebgpuDevice);
 +}
 +
-+// Cap high-end host WebGPU memory/attachment limits down to the declared GPU
-+// profile tier so high-memory hosts (e.g. 64-128GB Apple Silicon Max) spoofing
-+// base consumer chips (e.g. Apple M1/M2/M3 or Intel iGPU) do not leak host RAM
-+// capacity via adapter.limits. Only ever caps downward via std::min so runtime
-+// allocations remain strictly within real GPU capabilities.
++inline bool IsMoltskinWebgpuSpoofActive() {
++  const base::CommandLine* cmd = base::CommandLine::ForCurrentProcess();
++  if (!cmd) {
++    return false;
++  }
++  return cmd->HasSwitch(switches::kMoltskinWebgpuVendor) ||
++         cmd->HasSwitch(switches::kMoltskinWebgpuArchitecture) ||
++         cmd->HasSwitch(switches::kMoltskinWebgpuDevice) ||
++         cmd->HasSwitch(switches::kMoltskinWebglProfile);
++}
++
++inline std::string GetMoltskinWebgpuTargetFamily() {
++  const base::CommandLine* cmd = base::CommandLine::ForCurrentProcess();
++  if (!cmd) {
++    return std::string();
++  }
++  if (cmd->HasSwitch(switches::kMoltskinWebglProfile)) {
++    const std::string profile = base::ToLowerASCII(
++        cmd->GetSwitchValueASCII(switches::kMoltskinWebglProfile));
++    if (profile.starts_with("windows") || profile == "nvidia" ||
++        profile == "amd") {
++      return "windows";
++    }
++    if (profile.starts_with("macos") || profile == "apple") {
++      return "macos";
++    }
++    if (profile.starts_with("linux") || profile == "mesa") {
++      return "linux";
++    }
++    if (profile.starts_with("android")) {
++      return "android";
++    }
++    if (profile.starts_with("ios")) {
++      return "ios";
++    }
++  }
++  if (cmd->HasSwitch(switches::kMoltskinPlatform)) {
++    const std::string plat = base::ToLowerASCII(
++        cmd->GetSwitchValueASCII(switches::kMoltskinPlatform));
++    const size_t colon = plat.find(':');
++    return colon == std::string::npos ? plat : plat.substr(0, colon);
++  }
++  return std::string();
++}
++
++// Align adapterInfo.d3dShaderModel with the spoofed OS/GPU family:
++// - Non-Windows targets (macOS Metal, Linux Vulkan, Android/iOS) must never
++//   leak a host D3D shader model.
++// - Windows targets map deterministically to realistic SM 6.5 / 6.6 / 6.7 tiers
++//   matching the declared GPU architecture.
++inline std::optional<uint32_t> GetMoltskinWebgpuD3dShaderModel() {
++  const std::string family = GetMoltskinWebgpuTargetFamily();
++  if (family != "windows") {
++    return std::nullopt;
++  }
++  const base::CommandLine* cmd = base::CommandLine::ForCurrentProcess();
++  const std::string arch =
++      cmd ? base::ToLowerASCII(
++                cmd->GetSwitchValueASCII(switches::kMoltskinWebgpuArchitecture))
++          : std::string();
++  const std::string renderer =
++      cmd ? base::ToLowerASCII(
++                cmd->GetSwitchValueASCII(switches::kMoltskinWebglRenderer))
++          : std::string();
++  if (arch == "blackwell" || arch == "ada-lovelace" || arch == "rdna-3" ||
++      arch == "xe-lpg" || renderer.find("rtx 50") != std::string::npos ||
++      renderer.find("rtx 40") != std::string::npos ||
++      renderer.find("rx 7") != std::string::npos ||
++      renderer.find("arc") != std::string::npos) {
++    return 67U;
++  }
++  if (arch == "ampere" || arch == "turing" || arch == "rdna-2" ||
++      arch == "gen-12lp" || renderer.find("rtx 30") != std::string::npos ||
++      renderer.find("rtx 20") != std::string::npos ||
++      renderer.find("rx 6") != std::string::npos ||
++      renderer.find("iris") != std::string::npos) {
++    return 66U;
++  }
++  return 65U;
++}
++
++// Cap high-end host WebGPU limits strictly downward (via std::min) to match the
++// declared GPU profile tier so high-memory / workstation hosts spoofing
++// mainstream consumer or mobile GPUs do not leak hardware capacity via
++// adapter.limits while keeping every runtime allocation strictly valid.
 +inline void ApplyMoltskinWebgpuLimits(wgpu::Limits* limits) {
 +  if (!limits) {
 +    return;
@@ -1010,19 +1189,47 @@ index 0000000000..c722efd534
 +  const std::string renderer = base::ToLowerASCII(
 +      cmd->GetSwitchValueASCII(switches::kMoltskinWebglRenderer));
 +
-+  uint64_t buffer_cap = 1073741824ULL;  // 1 GiB consumer baseline
++  auto cap_u32 = [](uint32_t& field, uint32_t cap) {
++    if (field != wgpu::kLimitU32Undefined) {
++      field = std::min<uint32_t>(field, cap);
++    }
++  };
++  auto cap_u64 = [](uint64_t& field, uint64_t cap) {
++    if (field != wgpu::kLimitU64Undefined) {
++      field = std::min<uint64_t>(field, cap);
++    }
++  };
++
++  uint64_t buffer_cap = 1073741824ULL;       // 1 GiB consumer baseline
++  uint64_t storage_cap = 1073741824ULL;      // 1 GiB storage binding baseline
++  uint64_t uniform_cap = 65536ULL;           // 64 KiB WebGPU spec standard
++  uint32_t tex_2d_cap = 16384U;
++  uint32_t tex_3d_cap = 2048U;
++  uint32_t tex_layers_cap = 2048U;
++  uint32_t bind_groups_cap = 4U;
++  uint32_t bindings_per_group_cap = 1000U;
++  uint32_t color_attachments_cap = 8U;
 +  uint32_t color_bytes_cap = 64U;
++  uint32_t workgroup_storage_cap = 32768U;
++  uint32_t workgroup_invocations_cap = 1024U;
++  uint32_t workgroup_xy_cap = 1024U;
++  uint32_t workgroup_z_cap = 64U;
++  uint32_t storage_buffers_stage_cap = 8U;
++  uint32_t storage_textures_stage_cap = 8U;
 +
 +  if (profile == "macos-apple" || profile == "macos" || profile == "apple") {
 +    if (renderer.find("max") != std::string::npos ||
 +        renderer.find("ultra") != std::string::npos) {
 +      buffer_cap = 4294967292ULL;  // 4 GiB Max/Ultra tier
++      storage_cap = 4294967292ULL;
 +      color_bytes_cap = 128U;
 +    } else if (renderer.find("pro") != std::string::npos) {
 +      buffer_cap = 2147483648ULL;  // 2 GiB Pro tier
++      storage_cap = 2147483648ULL;
 +      color_bytes_cap = 128U;
 +    } else {
 +      buffer_cap = 1073741824ULL;  // 1 GiB base M1/M2/M3/M4/M5 tier
++      storage_cap = 1073741824ULL;
 +      color_bytes_cap =
 +          (renderer.find("apple m4") != std::string::npos ||
 +           renderer.find("apple m5") != std::string::npos)
@@ -1032,23 +1239,53 @@ index 0000000000..c722efd534
 +  } else if (profile == "windows-nvidia" || profile == "nvidia" ||
 +             profile == "windows-amd" || profile == "amd") {
 +    buffer_cap = 2147483648ULL;  // 2 GiB discrete desktop GPU tier
++    storage_cap = 2147483648ULL;
 +    color_bytes_cap = 64U;
++  } else if (profile.starts_with("android") || profile.starts_with("ios")) {
++    buffer_cap = 268435456ULL;    // 256 MiB mobile baseline
++    storage_cap = 134217728ULL;   // 128 MiB mobile storage binding
++    tex_2d_cap = (profile == "android-mali") ? 8192U : 16384U;
++    tex_layers_cap = 256U;
++    bindings_per_group_cap = 640U;
++    color_bytes_cap = 32U;
++    workgroup_storage_cap = 16384U;
++    workgroup_invocations_cap = 256U;
++    workgroup_xy_cap = 256U;
++    storage_textures_stage_cap = 4U;
 +  } else {
-+    buffer_cap = 1073741824ULL;  // 1 GiB integrated Intel / Linux Mesa tier
++    // Integrated Intel / Linux Mesa baseline
++    buffer_cap = 1073741824ULL;
++    storage_cap = 1073741824ULL;
 +    color_bytes_cap = 64U;
++    workgroup_invocations_cap = 512U;
++    workgroup_xy_cap = 512U;
 +  }
 +
-+  if (limits->maxBufferSize != wgpu::kLimitU64Undefined) {
-+    limits->maxBufferSize = std::min<uint64_t>(limits->maxBufferSize, buffer_cap);
-+  }
-+  if (limits->maxStorageBufferBindingSize != wgpu::kLimitU64Undefined) {
-+    limits->maxStorageBufferBindingSize =
-+        std::min<uint64_t>(limits->maxStorageBufferBindingSize, buffer_cap);
-+  }
-+  if (limits->maxColorAttachmentBytesPerSample != wgpu::kLimitU32Undefined) {
-+    limits->maxColorAttachmentBytesPerSample = std::min<uint32_t>(
-+        limits->maxColorAttachmentBytesPerSample, color_bytes_cap);
-+  }
++  cap_u32(limits->maxTextureDimension1D, tex_2d_cap);
++  cap_u32(limits->maxTextureDimension2D, tex_2d_cap);
++  cap_u32(limits->maxTextureDimension3D, tex_3d_cap);
++  cap_u32(limits->maxTextureArrayLayers, tex_layers_cap);
++  cap_u32(limits->maxBindGroups, bind_groups_cap);
++  cap_u32(limits->maxBindingsPerBindGroup, bindings_per_group_cap);
++  cap_u32(limits->maxDynamicUniformBuffersPerPipelineLayout, 8U);
++  cap_u32(limits->maxDynamicStorageBuffersPerPipelineLayout, 4U);
++  cap_u32(limits->maxSampledTexturesPerShaderStage, 16U);
++  cap_u32(limits->maxSamplersPerShaderStage, 16U);
++  cap_u32(limits->maxStorageBuffersPerShaderStage, storage_buffers_stage_cap);
++  cap_u32(limits->maxStorageTexturesPerShaderStage, storage_textures_stage_cap);
++  cap_u32(limits->maxUniformBuffersPerShaderStage, 12U);
++  cap_u64(limits->maxUniformBufferBindingSize, uniform_cap);
++  cap_u64(limits->maxStorageBufferBindingSize, storage_cap);
++  cap_u64(limits->maxBufferSize, buffer_cap);
++  cap_u32(limits->maxVertexBuffers, 8U);
++  cap_u32(limits->maxVertexAttributes, 16U);
++  cap_u32(limits->maxColorAttachments, color_attachments_cap);
++  cap_u32(limits->maxColorAttachmentBytesPerSample, color_bytes_cap);
++  cap_u32(limits->maxComputeWorkgroupStorageSize, workgroup_storage_cap);
++  cap_u32(limits->maxComputeInvocationsPerWorkgroup, workgroup_invocations_cap);
++  cap_u32(limits->maxComputeWorkgroupSizeX, workgroup_xy_cap);
++  cap_u32(limits->maxComputeWorkgroupSizeY, workgroup_xy_cap);
++  cap_u32(limits->maxComputeWorkgroupSizeZ, workgroup_z_cap);
 +}
 +
 +}  // namespace blink

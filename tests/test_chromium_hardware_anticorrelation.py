@@ -228,10 +228,17 @@ def test_native_hardware_overrides_and_anticorrelation_surfaces():
         "level": 1,
     }
 
-    # AudioContext metadata matches a standard stereo Windows desktop.
-    assert first["audio"]["maxChannelCount"] == 2
-    assert first["audio"]["outputLatency"] == pytest.approx(0.016)
-    assert first["audio"]["baseLatency"] == pytest.approx(480.0 / first["audio"]["sampleRate"])
+    # AudioContext metadata is deterministic per seed, OS-realistic, and bucketed (Issue #91).
+    assert first["audio"] == first_again["audio"]
+    assert first["audio"]["maxChannelCount"] in (2, 6, 8)
+    assert first["audio"]["baseLatency"] * first["audio"]["sampleRate"] in (
+        pytest.approx(448.0),
+        pytest.approx(480.0),
+        pytest.approx(512.0),
+        pytest.approx(960.0),
+    )
+    assert first["audio"]["outputLatency"] >= first["audio"]["baseLatency"]
+    assert 0.005 <= first["audio"]["outputLatency"] <= 0.100
 
     # Unprivileged pages see all three standard device kinds with blank identifiers.
     assert [d["kind"] for d in unprivileged["devices"]] == [

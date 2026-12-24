@@ -350,7 +350,7 @@ index 55281de489..3b47f5ce87 100644
    result_tracker->Resolve(media_devices);
    tracer->End();
 diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.cc b/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.cc
-index 5003edf3f9..ad75256df8 100644
+index 5003edf3f9..2c63325abd 100644
 --- a/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.cc
 +++ b/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.cc
 @@ -41,21 +41,30 @@
@@ -444,7 +444,7 @@ index 5003edf3f9..ad75256df8 100644
      }
      return promise;
    }
-@@ -2620,11 +2650,191 @@ void RTCPeerConnection::NegotiationNeeded() {
+@@ -2620,11 +2650,204 @@ void RTCPeerConnection::NegotiationNeeded() {
    MaybeDispatchEvent(Event::Create(event_type_names::kNegotiationneeded));
  }
  
@@ -492,22 +492,37 @@ index 5003edf3f9..ad75256df8 100644
 +  return kSeed;
 +}
 +
-+const std::string& MoltskinMdnsHostname() {
-+  static const base::NoDestructor<std::string> kHost([]() -> std::string {
-+    const base::UnguessableToken token = base::UnguessableToken::Create();
-+    const uint64_t hi = token.GetHighForSerialization();
-+    const uint64_t lo = token.GetLowForSerialization();
-+    const uint32_t a = static_cast<uint32_t>(hi >> 32);
-+    const uint16_t b = static_cast<uint16_t>((hi >> 16) & 0xffffu);
-+    const uint16_t c =
-+        static_cast<uint16_t>(((hi & 0x0fffu) | 0x4000u) & 0xffffu);
-+    const uint16_t d = static_cast<uint16_t>(
-+        (((lo >> 48) & 0x3fffu) | 0x8000u) & 0xffffu);
-+    const uint64_t e = lo & 0x0000ffffffffffffULL;
-+    return base::StringPrintf("%08x-%04x-%04x-%04x-%012llx.local", a, b, c, d,
-+                              static_cast<unsigned long long>(e));
-+  }());
-+  return *kHost;
++std::string GenerateMoltskinMdnsHostname() {
++  const base::UnguessableToken token = base::UnguessableToken::Create();
++  const uint64_t hi = token.GetHighForSerialization();
++  const uint64_t lo = token.GetLowForSerialization();
++  const uint32_t a = static_cast<uint32_t>(hi >> 32);
++  const uint16_t b = static_cast<uint16_t>((hi >> 16) & 0xffffu);
++  const uint16_t c =
++      static_cast<uint16_t>(((hi & 0x0fffu) | 0x4000u) & 0xffffu);
++  const uint16_t d = static_cast<uint16_t>(
++      (((lo >> 48) & 0x3fffu) | 0x8000u) & 0xffffu);
++  const uint64_t e = lo & 0x0000ffffffffffffULL;
++  return base::StringPrintf("%08x-%04x-%04x-%04x-%012llx.local", a, b, c, d,
++                            static_cast<unsigned long long>(e));
++}
++
++bool ReplaceIceCandidateAddressField(std::string* cand,
++                                     const std::string& old_addr,
++                                     const std::string& new_addr) {
++  if (!cand || cand->empty() || old_addr.empty() || new_addr.empty()) {
++    return false;
++  }
++  // RFC 5245 / RFC 8839 candidate-attribute:
++  // candidate:<foundation> <component> <transport> <priority> <conn-addr> <port> typ <type> ...
++  std::vector<std::string> fields = base::SplitString(
++      *cand, " ", base::KEEP_WHITESPACE, base::SPLIT_WANT_ALL);
++  if (fields.size() < 6 || fields[4] != old_addr) {
++    return false;
++  }
++  fields[4] = new_addr;
++  *cand = base::JoinString(fields, " ");
++  return true;
 +}
 +
 +bool ExtractFirstMediaUfragAndMid(const std::string& sdp,
@@ -620,9 +635,7 @@ index 5003edf3f9..ad75256df8 100644
 +    if ((type == "srflx" || type == "prflx") && !addr.empty() &&
 +        addr != public_ip) {
 +      std::string cand = platform_candidate->Candidate().Utf8();
-+      const size_t pos = cand.find(addr);
-+      if (pos != std::string::npos) {
-+        cand.replace(pos, addr.size(), public_ip);
++      if (ReplaceIceCandidateAddressField(&cand, addr, public_ip)) {
 +        platform_candidate = MakeGarbageCollected<RTCIceCandidatePlatform>(
 +            String::FromUtf8(cand), platform_candidate->SdpMid(),
 +            platform_candidate->SdpMLineIndex(),
@@ -636,7 +649,7 @@ index 5003edf3f9..ad75256df8 100644
    RTCIceCandidate* ice_candidate = RTCIceCandidate::Create(platform_candidate);
    MaybeDispatchEvent(RTCPeerConnectionIceEvent::Create(ice_candidate));
  }
-@@ -2664,6 +2874,27 @@ void RTCPeerConnection::DidChangeSessionDescriptions(
+@@ -2664,6 +2887,28 @@ void RTCPeerConnection::DidChangeSessionDescriptions(
        current_remote_description
            ? RTCSessionDescription::Create(current_remote_description)
            : nullptr;
@@ -653,6 +666,7 @@ index 5003edf3f9..ad75256df8 100644
 +        moltskin_injected_ufrag_ = String();
 +        moltskin_injected_candidate_block_ = String();
 +        moltskin_injected_public_ip_ = String();
++        moltskin_mdns_hostname_ = String();
 +        moltskin_synth_stun_url_ = String();
 +        moltskin_synth_port_ = 0;
 +        moltskin_synth_host_foundation_ = 0;
@@ -664,7 +678,7 @@ index 5003edf3f9..ad75256df8 100644
  }
  
  void RTCPeerConnection::DidChangeIceGatheringState(
-@@ -2975,10 +3206,269 @@ void RTCPeerConnection::ChangeSignalingState(
+@@ -2975,10 +3220,272 @@ void RTCPeerConnection::ChangeSignalingState(
    }
  }
  
@@ -764,10 +778,13 @@ index 5003edf3f9..ad75256df8 100644
 +  const std::string srflx_stat_id = make_native_candidate_stat_id(
 +      static_cast<uint64_t>(h2) ^ (static_cast<uint64_t>(seed ^ 0x5bd1e995u) << 32));
 +
++  if (moltskin_mdns_hostname_.empty()) {
++    moltskin_mdns_hostname_ = String::FromUtf8(GenerateMoltskinMdnsHostname());
++  }
 +  const std::string host_cand = base::StringPrintf(
 +      "candidate:%u 1 udp %u %s %u typ host generation 0 ufrag %s "
 +      "network-cost %d",
-+      f_host, host_priority, MoltskinMdnsHostname().c_str(),
++      f_host, host_priority, moltskin_mdns_hostname_.Utf8().c_str(),
 +      static_cast<unsigned>(port), ufrag.c_str(), network_cost);
 +
 +  std::string sdp_block = "a=" + host_cand + "\r\n";
@@ -935,7 +952,7 @@ index 5003edf3f9..ad75256df8 100644
          Event::Create(event_type_names::kIcegatheringstatechange),
          BindOnce(&RTCPeerConnection::SetIceGatheringState, WrapPersistent(this),
 diff --git a/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.h b/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.h
-index 12d08682af..618e5a2abb 100644
+index 12d08682af..32264137bf 100644
 --- a/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.h
 +++ b/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.h
 @@ -463,6 +463,10 @@ class MODULES_EXPORT RTCPeerConnection final
@@ -949,7 +966,7 @@ index 12d08682af..618e5a2abb 100644
  
    void ChangeIceConnectionState(
        webrtc::PeerConnectionInterface::IceConnectionState);
-@@ -590,6 +594,19 @@ class MODULES_EXPORT RTCPeerConnection final
+@@ -590,6 +594,20 @@ class MODULES_EXPORT RTCPeerConnection final
    // globally. See https://w3c.github.io/webappsec-csp/#directive-webrtc
    // and https://w3c.github.io/webrtc-extensions/#ice-csp-modifications.
    bool are_ice_candidates_administratively_prohibited_ = false;
@@ -965,6 +982,7 @@ index 12d08682af..618e5a2abb 100644
 +  String moltskin_injected_ufrag_;
 +  String moltskin_injected_candidate_block_;
 +  String moltskin_injected_public_ip_;
++  String moltskin_mdns_hostname_;
 +  String moltskin_synth_stun_url_;
  };
  

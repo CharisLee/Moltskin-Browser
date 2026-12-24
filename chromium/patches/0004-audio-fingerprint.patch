@@ -63,7 +63,7 @@ index 0dd11f830e..005bab64b0 100644
  
  // Shared data that audio threads can hold onto.
 diff --git a/third_party/blink/renderer/modules/webaudio/audio_context.cc b/third_party/blink/renderer/modules/webaudio/audio_context.cc
-index 2640cbbe2d..7aa7cf5084 100644
+index 2640cbbe2d..f09c174642 100644
 --- a/third_party/blink/renderer/modules/webaudio/audio_context.cc
 +++ b/third_party/blink/renderer/modules/webaudio/audio_context.cc
 @@ -4,6 +4,9 @@
@@ -76,25 +76,65 @@ index 2640cbbe2d..7aa7cf5084 100644
  #include <algorithm>
  #include <atomic>
  
-@@ -1415,6 +1418,12 @@ double AudioContext::baseLatency() const {
+@@ -1415,6 +1418,32 @@ double AudioContext::baseLatency() const {
    DCHECK_CALLED_ON_VALID_SEQUENCE(main_thread_sequence_checker_);
    DCHECK(destinationNode());
  
-+  if (GetMoltskinHardwareSeed() != 0 && sampleRate() > 0.0f) {
++  if (const uint32_t seed = GetMoltskinHardwareSeed();
++      seed != 0 && sampleRate() > 0.0f) {
 +    const std::optional<MoltskinPlatform> platform = GetMoltskinPlatform();
-+    const double frames =
-+        (platform && platform->platform == "windows") ? 480.0 : 256.0;
++    const uint32_t pick = MoltskinHardwareMix(seed ^ 0x41554431U) % 100U;
++    double frames = 256.0;
++    if (platform && platform->platform == "windows") {
++      if (pick < 45U) {
++        frames = 480.0;
++      } else if (pick < 70U) {
++        frames = 512.0;
++      } else if (pick < 85U) {
++        frames = 448.0;
++      } else {
++        frames = 960.0;
++      }
++    } else {
++      if (pick < 50U) {
++        frames = 256.0;
++      } else if (pick < 75U) {
++        frames = 128.0;
++      } else {
++        frames = 512.0;
++      }
++    }
 +    return frames / static_cast<double>(sampleRate());
 +  }
    return base_latency_;
  }
  
-@@ -1422,6 +1431,9 @@ double AudioContext::outputLatency() const {
+@@ -1422,6 +1451,29 @@ double AudioContext::outputLatency() const {
    DCHECK_CALLED_ON_VALID_SEQUENCE(main_thread_sequence_checker_);
    DCHECK(destinationNode());
  
-+  if (GetMoltskinHardwareSeed() != 0) {
-+    return ContextState() == V8AudioContextState::Enum::kSuspended ? 0.0 : 0.016;
++  if (const uint32_t seed = GetMoltskinHardwareSeed(); seed != 0) {
++    if (ContextState() == V8AudioContextState::Enum::kSuspended) {
++      return 0.0;
++    }
++    const double base = baseLatency();
++    const std::optional<MoltskinPlatform> platform = GetMoltskinPlatform();
++    const uint32_t bucket = MoltskinHardwareMix(seed ^ 0x41554432U) & 3U;
++    double extra = 0.008;
++    if (platform && platform->platform == "windows") {
++      constexpr std::array<double, 4> kWinExtra = {0.010, 0.016, 0.020, 0.030};
++      extra = kWinExtra[bucket];
++    } else {
++      constexpr std::array<double, 4> kPosixExtra = {0.004, 0.008, 0.012, 0.016};
++      extra = kPosixExtra[bucket];
++    }
++    const double factor = GetOutputLatencyQuantizingFactor();
++    const double raw = base + extra;
++    if (factor > 0.0) {
++      const double quantized = std::ceil(raw / factor) * factor;
++      return std::max(base, quantized);
++    }
++    return raw;
 +  }
    DeferredTaskHandler::GraphAutoLocker locker(GetDeferredTaskHandler());
  
@@ -438,7 +478,7 @@ index 3a6e46a39f..d772b76713 100644
        // Scale from nominal -1 -> +1 to unsigned byte.
        const double scaled_value = 128 * (value + 1);
 diff --git a/third_party/blink/renderer/modules/webaudio/realtime_audio_destination_handler.cc b/third_party/blink/renderer/modules/webaudio/realtime_audio_destination_handler.cc
-index fa48f2d0ac..14e347b8bd 100644
+index fa48f2d0ac..a04edfce38 100644
 --- a/third_party/blink/renderer/modules/webaudio/realtime_audio_destination_handler.cc
 +++ b/third_party/blink/renderer/modules/webaudio/realtime_audio_destination_handler.cc
 @@ -4,6 +4,8 @@
@@ -450,12 +490,19 @@ index fa48f2d0ac..14e347b8bd 100644
  #include "base/feature_list.h"
  #include "base/metrics/histogram_macros.h"
  #include "media/base/output_device_info.h"
-@@ -211,6 +213,9 @@ void RealtimeAudioDestinationHandler::RestartRendering() {
+@@ -211,6 +213,16 @@ void RealtimeAudioDestinationHandler::RestartRendering() {
  }
  
  uint32_t RealtimeAudioDestinationHandler::MaxChannelCount() const {
-+  if (GetMoltskinHardwareSeed() != 0) {
-+    return 2U;
++  if (const uint32_t seed = GetMoltskinHardwareSeed(); seed != 0) {
++    const uint32_t pick = MoltskinHardwareMix(seed ^ 0x41554433U) % 100U;
++    if (pick < 85U) {
++      return 2U;
++    }
++    if (pick < 95U) {
++      return 6U;
++    }
++    return 8U;
 +  }
    // `platform_destination_` is null when its creation failed. The context is
    // then rejected, but the inspector can still query it during teardown.

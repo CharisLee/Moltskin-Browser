@@ -288,8 +288,11 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
         args.append(f"--moltskin-hardware-concurrency={hardware_concurrency}")
     if device_memory:
         args.append(f"--moltskin-device-memory={device_memory}")
-    if hardware_seed and HARDWARE_PROFILE_CAPABILITY in capabilities:
-        args.append(f"--moltskin-hardware-seed={hardware_seed}")
+    effective_hardware_seed = hardware_seed
+    if not effective_hardware_seed and profile_dir.name.startswith("pf_"):
+        effective_hardware_seed = _noise_seed("hardware", profile_dir.name)
+    if effective_hardware_seed and HARDWARE_PROFILE_CAPABILITY in capabilities:
+        args.append(f"--moltskin-hardware-seed={effective_hardware_seed}")
     if canvas_readback == "blocked":
         args.append("--" + CANVAS_READBACK_SWITCH)
     if webgl_debug_info == "blocked":
@@ -359,7 +362,7 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
         if cross_os and target_family == "windows":
             args.append("--" + FONT_FILTER_CAPABILITY + "=windows")
         elif FONT_FILTER_PROFILES_CAPABILITY in capabilities:
-            if target_family in ("windows", "macos", "linux") and (
+            if target_family in ("windows", "macos", "linux", "android", "ios") and (
                 cross_os or local_fonts == "restricted"
             ):
                 args.append(f"--{FONT_FILTER_CAPABILITY}={target_family}")
@@ -504,8 +507,8 @@ def _webgpu_profile(webgl_preset: str) -> tuple[str, str, str] | None:
 
 def _webgl_profile_family(target_family: str, webgl_preset: str) -> str | None:
     """Map target OS family + WebGL GPU preset to a C++ 0005 hardware profile."""
+    lower = webgl_preset.lower()
     if target_family == "windows":
-        lower = webgl_preset.lower()
         if any(token in lower for token in ("nvidia", "geforce", "rtx", "gtx")):
             return "windows-nvidia"
         if any(token in lower for token in ("amd", "radeon")):
@@ -517,6 +520,12 @@ def _webgl_profile_family(target_family: str, webgl_preset: str) -> str | None:
         return "macos-apple"
     if target_family == "linux":
         return "linux-mesa"
+    if target_family == "android":
+        if "mali" in lower or "arm" in lower:
+            return "android-mali"
+        return "android-adreno"
+    if target_family == "ios":
+        return "ios-apple"
     return None
 
 

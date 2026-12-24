@@ -29,7 +29,7 @@ index f801a3361d..ba7a42893b 100644
  
  // Sets blink runtime features that depend on a combination
 diff --git a/third_party/blink/renderer/core/inspector/devtools_session.cc b/third_party/blink/renderer/core/inspector/devtools_session.cc
-index c74851d024..e22fb7abbc 100644
+index c74851d024..c017263a98 100644
 --- a/third_party/blink/renderer/core/inspector/devtools_session.cc
 +++ b/third_party/blink/renderer/core/inspector/devtools_session.cc
 @@ -23,6 +23,7 @@
@@ -109,10 +109,17 @@ index c74851d024..e22fb7abbc 100644
  }
  
  bool DevToolsSession::IsDetached() {
-@@ -285,12 +334,24 @@ void DevToolsSession::Detach() {
+@@ -285,12 +334,38 @@ void DevToolsSession::Detach() {
    }
    agents_.clear();
    injected_script_manager_->SetV8Session(nullptr);
++  if (moltskin_pending_console_api_count_ > 0) {
++    const int pending = moltskin_pending_console_api_count_;
++    moltskin_pending_console_api_count_ = 0;
++    if (auto* debugger = CurrentMoltskinThreadDebugger()) {
++      debugger->MoltskinEndConsoleApiNotifications(pending);
++    }
++  }
 +  if (moltskin_runtime_enabled_) {
 +    moltskin_runtime_enabled_ = false;
 +    if (auto* debugger = CurrentMoltskinThreadDebugger()) {
@@ -125,6 +132,13 @@ index c74851d024..e22fb7abbc 100644
  }
  
  void DevToolsSession::DetachFromV8() {
++  if (moltskin_pending_console_api_count_ > 0) {
++    const int pending = moltskin_pending_console_api_count_;
++    moltskin_pending_console_api_count_ = 0;
++    if (auto* debugger = CurrentMoltskinThreadDebugger()) {
++      debugger->MoltskinEndConsoleApiNotifications(pending);
++    }
++  }
 +  if (moltskin_runtime_enabled_) {
 +    moltskin_runtime_enabled_ = false;
 +    if (auto* debugger = CurrentMoltskinThreadDebugger()) {
@@ -134,7 +148,7 @@ index c74851d024..e22fb7abbc 100644
    if (v8_session_) {
      v8_session_->stop();
    }
-@@ -333,10 +394,35 @@ void DevToolsSession::DispatchProtocolCommandImpl(
+@@ -333,10 +408,40 @@ void DevToolsSession::DispatchProtocolCommandImpl(
    agent_->client_->DebuggerTaskStarted();
    if (v8_inspector::V8InspectorSession::canDispatchMethod(
            ToV8InspectorStringView(method))) {
@@ -165,7 +179,12 @@ index c74851d024..e22fb7abbc 100644
 +          ToV8InspectorStringView(fallthrough_data));
 +      if (is_runtime_disable && moltskin_runtime_enabled_) {
 +        moltskin_runtime_enabled_ = false;
++        const int pending = moltskin_pending_console_api_count_;
++        moltskin_pending_console_api_count_ = 0;
 +        if (debugger) {
++          if (pending > 0) {
++            debugger->MoltskinEndConsoleApiNotifications(pending);
++          }
 +          debugger->MoltskinSetRuntimeEnabled(moltskin_context_group_id_,
 +                                              false);
 +        }
@@ -174,32 +193,33 @@ index c74851d024..e22fb7abbc 100644
    } else {
      StringUtf8Adaptor UTF8(fallthrough_data);
      crdtp::Dispatchable dispatchable(crdtp::SpanFrom(data),
-@@ -438,6 +524,10 @@ void DevToolsSession::sendNotification(
+@@ -438,6 +543,10 @@ void DevToolsSession::sendNotification(
    if (IsDetached()) {
      return;
    }
 +  if (moltskin_runtime_enabled_ &&
 +      MoltskinNotificationIsRuntimeConsoleApi(notification.get())) {
-+    moltskin_saw_runtime_console_api_ = true;
++    ++moltskin_pending_console_api_count_;
 +  }
    notification_queue_.push_back(BindOnce(
        [](std::unique_ptr<v8_inspector::StringBuffer> notification) {
          return Get8BitStringFrom(notification.get());
-@@ -446,6 +536,12 @@ void DevToolsSession::sendNotification(
+@@ -446,6 +555,13 @@ void DevToolsSession::sendNotification(
  }
  
  void DevToolsSession::flushProtocolNotifications() {
-+  if (moltskin_saw_runtime_console_api_) {
-+    moltskin_saw_runtime_console_api_ = false;
++  if (moltskin_pending_console_api_count_ > 0) {
++    const int pending = moltskin_pending_console_api_count_;
++    moltskin_pending_console_api_count_ = 0;
 +    if (auto* debugger = CurrentMoltskinThreadDebugger()) {
-+      debugger->MoltskinEndOneConsoleApiNotification();
++      debugger->MoltskinEndConsoleApiNotifications(pending);
 +    }
 +  }
    FlushProtocolNotifications();
  }
  
 diff --git a/third_party/blink/renderer/core/inspector/devtools_session.h b/third_party/blink/renderer/core/inspector/devtools_session.h
-index 71ad76e80c..362aefcb10 100644
+index 71ad76e80c..3964cd911d 100644
 --- a/third_party/blink/renderer/core/inspector/devtools_session.h
 +++ b/third_party/blink/renderer/core/inspector/devtools_session.h
 @@ -204,6 +204,9 @@ class CORE_EXPORT DevToolsSession
@@ -208,7 +228,7 @@ index 71ad76e80c..362aefcb10 100644
    Member<InspectorInjectedScriptManager> injected_script_manager_;
 +  int moltskin_context_group_id_ = 0;
 +  bool moltskin_runtime_enabled_ = false;
-+  bool moltskin_saw_runtime_console_api_ = false;
++  int moltskin_pending_console_api_count_ = 0;
  };
  
  }  // namespace blink
@@ -233,7 +253,7 @@ index 7b0b561c8f..ab85b0aca1 100644
  
  void MainThreadDebugger::consoleClear(int context_group_id) {
 diff --git a/third_party/blink/renderer/core/inspector/thread_debugger_common_impl.cc b/third_party/blink/renderer/core/inspector/thread_debugger_common_impl.cc
-index c1f925c66e..8a4e22c2ff 100644
+index c1f925c66e..c002dce164 100644
 --- a/third_party/blink/renderer/core/inspector/thread_debugger_common_impl.cc
 +++ b/third_party/blink/renderer/core/inspector/thread_debugger_common_impl.cc
 @@ -7,8 +7,10 @@
@@ -247,7 +267,7 @@ index c1f925c66e..8a4e22c2ff 100644
  #include "third_party/blink/public/mojom/frame/user_activation_notification_type.mojom-blink.h"
  #include "third_party/blink/renderer/bindings/core/v8/script_evaluation_result.h"
  #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
-@@ -56,6 +58,199 @@
+@@ -56,10 +58,219 @@
  #include "third_party/blink/renderer/platform/wtf/text/string_hash.h"
  namespace blink {
  
@@ -262,9 +282,17 @@ index c1f925c66e..8a4e22c2ff 100644
 +  // Error.prepareStackTrace and BEFORE caching formatted_stack on the Error.
 +  // ValueMirror::getErrorProperty catches and swallows this in its TryCatch.
 +  v8::Isolate* isolate = v8::Isolate::GetCurrent();
-+  if (isolate) {
-+    isolate->ThrowException(v8::Undefined(isolate));
++  if (!isolate) {
++    return v8::MaybeLocal<v8::Value>();
 +  }
++  // Defense-in-depth: never throw or suppress outside an active inspector
++  // suppression window so normal page `err.stack` reads are never broken.
++  auto* debugger =
++      static_cast<ThreadDebuggerCommonImpl*>(ThreadDebugger::From(isolate));
++  if (!debugger || !debugger->MoltskinIsSuppressingInspectorSideEffects()) {
++    return v8::MaybeLocal<v8::Value>();
++  }
++  isolate->ThrowException(v8::Undefined(isolate));
 +  return v8::MaybeLocal<v8::Value>();
 +}
 +
@@ -416,12 +444,13 @@ index c1f925c66e..8a4e22c2ff 100644
 +  moltskin_console_flush_remaining_ += it->value;
 +}
 +
-+void ThreadDebuggerCommonImpl::MoltskinEndOneConsoleApiNotification() {
-+  if (!MoltskinRuntimeStealthEnabled() || !isolate_) {
++void ThreadDebuggerCommonImpl::MoltskinEndConsoleApiNotifications(int count) {
++  if (!MoltskinRuntimeStealthEnabled() || !isolate_ || count <= 0) {
 +    return;
 +  }
 +  if (moltskin_console_flush_remaining_ > 0) {
-+    --moltskin_console_flush_remaining_;
++    moltskin_console_flush_remaining_ =
++        std::max(0, moltskin_console_flush_remaining_ - count);
 +    if (moltskin_console_flush_remaining_ == 0 &&
 +        moltskin_suppress_depth_ == 0) {
 +      isolate_->SetPrepareStackTraceCallback(nullptr);
@@ -447,7 +476,19 @@ index c1f925c66e..8a4e22c2ff 100644
  ThreadDebuggerCommonImpl::ThreadDebuggerCommonImpl(v8::Isolate* isolate)
      : ThreadDebugger(isolate), isolate_(isolate) {}
  
-@@ -146,6 +341,7 @@ unsigned ThreadDebuggerCommonImpl::PromiseRejected(
+-ThreadDebuggerCommonImpl::~ThreadDebuggerCommonImpl() = default;
++ThreadDebuggerCommonImpl::~ThreadDebuggerCommonImpl() {
++  if ((moltskin_suppress_depth_ > 0 || moltskin_console_flush_remaining_ > 0) &&
++      isolate_) {
++    moltskin_suppress_depth_ = 0;
++    moltskin_console_flush_remaining_ = 0;
++    isolate_->SetPrepareStackTraceCallback(nullptr);
++  }
++}
+ 
+ // static
+ mojom::ConsoleMessageLevel
+@@ -146,6 +357,7 @@ unsigned ThreadDebuggerCommonImpl::PromiseRejected(
                         mojom::ConsoleMessageSource::kJavaScript,
                         mojom::ConsoleMessageLevel::kError, message, location);
    String url = location->Url();
@@ -455,7 +496,7 @@ index c1f925c66e..8a4e22c2ff 100644
    return GetV8Inspector()->exceptionThrown(
        context, ToV8InspectorStringView(default_message), exception,
        ToV8InspectorStringView(message), ToV8InspectorStringView(url),
-@@ -613,7 +809,8 @@ ThreadDebuggerCommonImpl::valueSubtype(v8::Local<v8::Value> value) {
+@@ -613,7 +825,8 @@ ThreadDebuggerCommonImpl::valueSubtype(v8::Local<v8::Value> value) {
        V8HTMLAllCollection::HasInstance(isolate_, value)) {
      return ToV8InspectorStringBuffer(kArray);
    }
@@ -465,7 +506,7 @@ index c1f925c66e..8a4e22c2ff 100644
      return ToV8InspectorStringBuffer(kError);
    }
    if (V8Blob::HasInstance(isolate_, value)) {
-@@ -631,6 +828,11 @@ std::unique_ptr<v8_inspector::StringBuffer>
+@@ -631,6 +844,11 @@ std::unique_ptr<v8_inspector::StringBuffer>
  ThreadDebuggerCommonImpl::descriptionForValueSubtype(
      v8::Local<v8::Context> context,
      v8::Local<v8::Value> value) {
@@ -477,7 +518,7 @@ index c1f925c66e..8a4e22c2ff 100644
    if (TrustedHTML* trusted_html = V8TrustedHTML::ToWrappable(isolate_, value)) {
      return ToV8InspectorStringBuffer(trusted_html->toString());
    } else if (TrustedScript* trusted_script =
-@@ -688,6 +890,10 @@ bool ThreadDebuggerCommonImpl::isInspectableHeapObject(
+@@ -688,6 +906,10 @@ bool ThreadDebuggerCommonImpl::isInspectableHeapObject(
    return !object->IsApiWrapper() || V8DOMWrapper::IsWrapper(isolate_, object);
  }
  
@@ -489,7 +530,7 @@ index c1f925c66e..8a4e22c2ff 100644
      const v8::FunctionCallbackInfo<v8::Value>& info) {
    info.GetReturnValue().Set(info.DataV2().As<v8::Value>());
 diff --git a/third_party/blink/renderer/core/inspector/thread_debugger_common_impl.h b/third_party/blink/renderer/core/inspector/thread_debugger_common_impl.h
-index 952f603822..43586ecff2 100644
+index 952f603822..e0356eceec 100644
 --- a/third_party/blink/renderer/core/inspector/thread_debugger_common_impl.h
 +++ b/third_party/blink/renderer/core/inspector/thread_debugger_common_impl.h
 @@ -11,6 +11,7 @@
@@ -513,7 +554,7 @@ index 952f603822..43586ecff2 100644
 +  void MoltskinPopStackTraceSuppression();
 +  void MoltskinSetRuntimeEnabled(int context_group_id, bool enabled);
 +  void MoltskinBeginConsoleApiStackSuppression(int context_group_id);
-+  void MoltskinEndOneConsoleApiNotification();
++  void MoltskinEndConsoleApiNotifications(int count);
 +
 +  class MoltskinStackSuppressionScope {
 +   public:
