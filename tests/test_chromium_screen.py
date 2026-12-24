@@ -62,6 +62,11 @@ def test_editor_exposes_screen_field():
 def test_profile_screen_persists_and_exports(data_dir):
     headers = {"Authorization": f"Bearer {get_token()}"}
     with TestClient(main.app) as client:
+        client.put(
+            "/api/v1/settings",
+            headers=headers,
+            json={"profile_defaults": {"hardware_mode": "manual", "local_fonts": "standard", "chromium_audio_noise": False}},
+        ).raise_for_status()
         created = client.post(
             "/api/v1/profiles",
             headers=headers,

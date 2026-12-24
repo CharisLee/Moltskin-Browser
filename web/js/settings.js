@@ -667,19 +667,19 @@ function hydrateProfileDefaultsForm(pd, engine) {
   if ($("pdBrowserTimezone")) $("pdBrowserTimezone").value = d.browser_timezone || "";
   if ($("pdStartupPage")) $("pdStartupPage").value = d.startup_page || "default";
   if ($("pdStartupUrls")) $("pdStartupUrls").value = Array.isArray(d.startup_urls) ? d.startup_urls.join("\n") : "";
-  if ($("pdHardwareMode")) $("pdHardwareMode").value = d.hardware_mode || "manual";
+  if ($("pdHardwareMode")) $("pdHardwareMode").value = d.hardware_mode || "random_auto";
   if ($("pdPlatform")) $("pdPlatform").value = d.chromium_platform || "";
   if ($("pdWindowSize")) $("pdWindowSize").value = d.browser_window_size || "";
   if ($("pdScreen")) $("pdScreen").value = d.chromium_screen || "";
   if ($("pdWebgl")) $("pdWebgl").value = d.chromium_webgl || "";
   if ($("pdWebrtc")) $("pdWebrtc").value = d.webrtc_policy || "standard";
   if ($("pdGeolocation")) $("pdGeolocation").value = d.geolocation || "standard";
-  if ($("pdLocalFonts")) $("pdLocalFonts").value = d.local_fonts || "standard";
+  if ($("pdLocalFonts")) $("pdLocalFonts").value = d.local_fonts || "restricted";
   if ($("pdUserAgent")) $("pdUserAgent").value = d.chromium_user_agent || "";
   if ($("pdBlockImages")) $("pdBlockImages").checked = Boolean(d.block_images);
   if ($("pdMuteAudio")) $("pdMuteAudio").checked = Boolean(d.chromium_mute_audio);
   if ($("pdCanvasNoise")) $("pdCanvasNoise").checked = Boolean(d.chromium_canvas_noise);
-  if ($("pdAudioNoise")) $("pdAudioNoise").checked = Boolean(d.chromium_audio_noise);
+  if ($("pdAudioNoise")) $("pdAudioNoise").checked = d.chromium_audio_noise !== undefined ? Boolean(d.chromium_audio_noise) : true;
   if ($("pdShowBookmarkBar")) $("pdShowBookmarkBar").checked = d.show_bookmark_bar !== false;
   syncProfileDefaultsLangState();
   syncProfileDefaultsHardwareState();
@@ -691,7 +691,7 @@ function syncProfileDefaultsLangState() {
 }
 
 function syncProfileDefaultsHardwareState() {
-  const mode = $("pdHardwareMode")?.value || "manual";
+  const mode = $("pdHardwareMode")?.value || "random_auto";
   const isRandom = mode !== "manual";
   for (const id of ["pdPlatform", "pdWindowSize", "pdScreen", "pdWebgl"]) {
     const el = $(id);
@@ -708,7 +708,7 @@ function collectProfileDefaultsForm() {
     .filter(Boolean);
   let startupPage = $("pdStartupPage")?.value || "default";
   if (rawUrls.length && startupPage === "default") startupPage = "custom";
-  const hwMode = $("pdHardwareMode")?.value || "manual";
+  const hwMode = $("pdHardwareMode")?.value || "random_auto";
   const isManualHw = hwMode === "manual";
   return {
     language_mode: $("pdLangMode")?.value || "auto_ip",
@@ -724,7 +724,7 @@ function collectProfileDefaultsForm() {
     chromium_webgl: isManualHw ? ($("pdWebgl")?.value || "") : "",
     webrtc_policy: $("pdWebrtc")?.value || "standard",
     geolocation: $("pdGeolocation")?.value || "standard",
-    local_fonts: $("pdLocalFonts")?.value || "standard",
+    local_fonts: $("pdLocalFonts")?.value || "restricted",
     block_images: Boolean($("pdBlockImages")?.checked),
     chromium_mute_audio: Boolean($("pdMuteAudio")?.checked),
     chromium_canvas_noise: Boolean($("pdCanvasNoise")?.checked),
@@ -772,7 +772,7 @@ $("pdResetBtn")?.addEventListener("click", async () => {
           browser_timezone: "",
           startup_page: "default",
           startup_urls: [],
-          hardware_mode: "manual",
+          hardware_mode: "random_auto",
           chromium_platform: "",
           chromium_user_agent: "",
           browser_window_size: "",
@@ -780,17 +780,18 @@ $("pdResetBtn")?.addEventListener("click", async () => {
           chromium_webgl: "",
           webrtc_policy: "standard",
           geolocation: "standard",
-          local_fonts: "standard",
+          local_fonts: "restricted",
           block_images: false,
           chromium_mute_audio: false,
           chromium_canvas_noise: false,
-          chromium_audio_noise: false,
+          chromium_audio_noise: true,
+          show_bookmark_bar: true,
         },
       }),
     });
     settingsCache = res;
     hydrateProfileDefaultsForm(res.profile_defaults || {}, state.engine);
-    toast("已恢复出厂默认偏好（按 IP 自动匹配语言）");
+    toast("已恢复出厂默认偏好（同系统随机硬件 · 字体受限 · 音频微噪声 · 按 IP 匹配语言）");
   } catch (err) {
     toast(err.message, true);
   } finally {

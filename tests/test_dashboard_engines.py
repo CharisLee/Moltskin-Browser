@@ -671,7 +671,7 @@ def test_two_native_sessions_and_restart(client, monkeypatch):
 
     a = create_chromium(client, "a", local_fonts="restricted", media_capture="blocked",
                         chromium_mute_audio=True, chromium_renderer_limit=4, chromium_js_heap_mb=512)
-    b = create_chromium(client, "b", geolocation="blocked")
+    b = create_chromium(client, "b", local_fonts="standard", geolocation="blocked")
     assert a["user_data_dir"] != b["user_data_dir"]
     urls = [f"{PROFILES}/{p['id']}" for p in (a, b)]
     first_sessions = []

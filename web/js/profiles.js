@@ -193,6 +193,15 @@ function hardwareModeToOsFamily(mode) {
 async function applyTemplateHardwarePreset(osFamily, templateDefaults = {}) {
   const form = profileForm;
   if (!form || form.saving || form.generatingPreset || $("fLocalFonts").disabled) return false;
+  const hwFieldControls = [
+    ["chromium_platform", "fChromiumPlatform"],
+    ["chromium_webgl", "fChromiumWebgl"],
+    ["chromium_screen", "fChromiumScreen"],
+    ["browser_window_size", "fBrowserWindowSize"],
+    ["chromium_hardware_concurrency", "fHardwareConcurrency"],
+    ["chromium_device_memory", "fDeviceMemory"],
+  ];
+  if (state.engine && !hwFieldControls.some(([, id]) => $(id) && !$(id).disabled)) return false;
   form.generatingPreset = true;
   $("fGenerateChromiumPreset").disabled = true;
   renderPresetAction();
@@ -207,14 +216,6 @@ async function applyTemplateHardwarePreset(osFamily, templateDefaults = {}) {
       }),
     });
     if (profileForm !== form || $("fLocalFonts").disabled) return false;
-    const hwFieldControls = [
-      ["chromium_platform", "fChromiumPlatform"],
-      ["chromium_webgl", "fChromiumWebgl"],
-      ["chromium_screen", "fChromiumScreen"],
-      ["browser_window_size", "fBrowserWindowSize"],
-      ["chromium_hardware_concurrency", "fHardwareConcurrency"],
-      ["chromium_device_memory", "fDeviceMemory"],
-    ];
     for (const [key, id] of hwFieldControls) {
       const control = $(id);
       const value = preset[key];
@@ -883,11 +884,11 @@ async function openProfileModal(id = null, {engine = "chromium", section = "prof
       chromium_webgl: pd.chromium_webgl || "",
       webrtc_policy: pd.webrtc_policy || "standard",
       geolocation: pd.geolocation || "standard",
-      local_fonts: pd.local_fonts || "standard",
+      local_fonts: pd.local_fonts || "restricted",
       block_images: Boolean(pd.block_images),
       chromium_mute_audio: Boolean(pd.chromium_mute_audio),
       chromium_canvas_noise: Boolean(pd.chromium_canvas_noise),
-      chromium_audio_noise: Boolean(pd.chromium_audio_noise),
+      chromium_audio_noise: pd.chromium_audio_noise !== undefined ? Boolean(pd.chromium_audio_noise) : true,
     };
   }
   $("fName").value = isEdit ? (p?.name || "") : "";
@@ -934,7 +935,7 @@ async function openProfileModal(id = null, {engine = "chromium", section = "prof
     if (profileForm !== form) return;
   } else if (!isEdit) {
     const pd = (typeof settingsCache !== "undefined" && settingsCache?.profile_defaults) || {};
-    const templateRandomOs = hardwareModeToOsFamily(pd.hardware_mode);
+    const templateRandomOs = hardwareModeToOsFamily(pd.hardware_mode ?? "random_auto");
     if (templateRandomOs) {
       if ($("fPresetOsFamily") && Array.from($("fPresetOsFamily").options).some((o) => o.value === templateRandomOs)) {
         $("fPresetOsFamily").value = templateRandomOs;
@@ -942,6 +943,10 @@ async function openProfileModal(id = null, {engine = "chromium", section = "prof
       await applyTemplateHardwarePreset(templateRandomOs, pd);
       if (profileForm !== form) return;
     }
+  }
+  if (state.engine) {
+    setEngineFields("f");
+    renderEditorSettings();
   }
   if (typeof beforeOpen === "function") {
     beforeOpen(form);

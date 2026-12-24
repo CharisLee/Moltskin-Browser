@@ -82,10 +82,12 @@ def _create_new_store_profile(conn: sqlite3.Connection, payload: dict[str, Any])
             px_exit_ip = str(px_row["exit_ip"] or "").strip()
 
     region = str(payload.get("region") or px_country or "US").strip().upper() or "US"
+    existing_hw = chromium_presets.load_existing_hardware_signatures(conn)
     preset = chromium_presets.generate_chromium_preset(
         "auto",
         proxy_country=px_country or ("GB" if region == "UK" else region),
         proxy_timezone=px_timezone,
+        exclude_signatures=existing_hw or None,
     )
     def_lang, def_tz = _REGION_LOCALE_DEFAULTS.get(region, ("en-US", "America/New_York"))
     lang = str(preset.get("browser_language") or def_lang)

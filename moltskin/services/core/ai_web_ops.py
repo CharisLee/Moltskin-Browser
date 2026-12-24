@@ -175,10 +175,12 @@ def _build_hardened_bundle(
             px_timezone = str(px_row["timezone"] or "").strip()
             px_exit_ip = str(px_row["exit_ip"] or "").strip()
 
+    existing_hw = chromium_presets.load_existing_hardware_signatures(conn)
     preset = chromium_presets.generate_chromium_preset(
         "auto",
         proxy_country=px_country,
         proxy_timezone=px_timezone,
+        exclude_signatures=existing_hw or None,
     )
     # Without a bound proxy: DeepSeek defaults to zh-CN/Asia/Shanghai; overseas AI defaults to clean en-US baseline
     # while keeping `locale_auto=1` so binding any proxy auto-syncs locale & timezone at launch.

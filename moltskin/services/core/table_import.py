@@ -2433,7 +2433,7 @@ def commit_table(
                 has_manual_locale = bool(
                     (effective.browser_timezone or "").strip() or (effective.browser_language or "").strip()
                 )
-                locale_auto_val = 0 if (has_manual_locale or global_defs.get("language_mode") == "system") else 1
+                locale_auto_val = 0 if (has_manual_locale or global_defs.get("language_mode", "auto_ip") != "auto_ip") else 1
                 eff_lang = effective.browser_language
                 eff_tz = effective.browser_timezone
                 if proxy_id and (px_country or px_tz or px_exit_ip):

@@ -186,6 +186,32 @@ def _deterministic_u32(seed_text: str, salt: str) -> int:
     return val if val != 0 else 1
 
 
+def _sibling_hardware_signatures(profile_dir: Path) -> dict[str, int]:
+    """Collect hardware signatures of sibling standalone profiles to avoid collisions."""
+    counts: dict[str, int] = {}
+    parent = profile_dir.parent
+    try:
+        if not parent.is_dir():
+            return counts
+        for child in parent.iterdir():
+            if child == profile_dir or not child.is_dir():
+                continue
+            fp_file = child / _FINGERPRINT_FILE
+            if not fp_file.is_file():
+                continue
+            try:
+                loaded = json.loads(fp_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(loaded, dict):
+                sig = chromium_presets.hardware_signature(loaded)
+                if sig:
+                    counts[sig] = counts.get(sig, 0) + 1
+    except OSError:
+        pass
+    return counts
+
+
 def _load_or_create_fingerprint(
     profile_dir: Path,
     *,
@@ -195,6 +221,7 @@ def _load_or_create_fingerprint(
     language: str,
     timezone: str,
     window_size: str,
+    exclude_signatures: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     fp_path = profile_dir / _FINGERPRINT_FILE
     fp: dict[str, Any] | None = None
@@ -208,10 +235,16 @@ def _load_or_create_fingerprint(
 
     if fp is None:
         effective_seed = seed if seed is not None else _deterministic_u32(str(profile_dir), "preset")
+        eff_exclude = (
+            exclude_signatures
+            if exclude_signatures is not None
+            else (_sibling_hardware_signatures(profile_dir) if seed is None else None)
+        )
         fp = chromium_presets.generate_chromium_preset(
             os_family=os_family,
             chromium_version=chromium_version,
             seed=effective_seed,
+            exclude_signatures=eff_exclude or None,
         )
         fp["canvas_noise_seed"] = _deterministic_u32(str(effective_seed), "canvas")
         fp["client_rects_noise_seed"] = _deterministic_u32(str(effective_seed), "rects")

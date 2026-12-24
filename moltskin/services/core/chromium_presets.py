@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable, Mapping
+from datetime import datetime, timedelta, timezone
+import json
 import os
 import random
 import sys
@@ -29,12 +31,16 @@ PRESET_FIELDS = (
 APPLE_SILICON_MIN_MACOS: dict[str, tuple[int, ...]] = {
     "Apple M1": (11, 0),
     "Apple M1 Pro": (11, 0),
+    "Apple M1 Max": (12, 0),
     "Apple M2": (12, 5),
     "Apple M2 Pro": (12, 5),
+    "Apple M2 Max": (13, 2),
     "Apple M3": (14, 0),
     "Apple M3 Pro": (14, 0),
+    "Apple M3 Max": (14, 1),
     "Apple M4": (15, 0),
     "Apple M4 Pro": (15, 0),
+    "Apple M4 Max": (15, 1),
     "Apple M5": (26, 0),
     "Apple M5 Pro": (26, 0),
     "Apple M5 Max": (26, 0),
@@ -44,12 +50,16 @@ APPLE_SILICON_MIN_MACOS: dict[str, tuple[int, ...]] = {
 APPLE_SILICON_VALID_CORES: dict[str, tuple[int, ...]] = {
     "Apple M1": (8,),
     "Apple M1 Pro": (8, 10),
+    "Apple M1 Max": (10,),
     "Apple M2": (8,),
     "Apple M2 Pro": (10, 12),
+    "Apple M2 Max": (12,),
     "Apple M3": (8,),
     "Apple M3 Pro": (11, 12),
+    "Apple M3 Max": (14, 16),
     "Apple M4": (8, 10),
     "Apple M4 Pro": (12, 14),
+    "Apple M4 Max": (14, 16),
     "Apple M5": (10,),
     "Apple M5 Pro": (14,),
     "Apple M5 Max": (16, 18),
@@ -242,7 +252,7 @@ def infer_os_family(raw: str) -> str:
         ("ios", ("ios", "iphone", "ipad")),
         ("android", ("android",)),
         ("macos", ("mac", "darwin", "osx", "os x")),
-        ("windows", ("win",)),
+        ("windows", ("windows", "win32", "win64", "wow64", "winnt")),
         ("linux", ("linux", "ubuntu", "x11")),
     ):
         if any(token in text for token in tokens):
@@ -310,43 +320,48 @@ def _macos_template(
 # Real-world chassis-bound display/window profiles (all strictly <= macOS avail work area).
 _MBA_13_SCREENS = (
     ("1280x800x24@2", ("1152x720", "1280x720")),
-    ("1440x900x24@2", ("1200x760", "1240x780", "1280x760", "1280x800", "1320x820")),
-    ("1680x1050x24@2", ("1360x840", "1440x900", "1520x900")),
-    ("1920x1080x24@1", ("1360x840", "1440x900", "1600x920")),
-    ("1920x1080x24@2", ("1440x900", "1600x920", "1680x960")),
-    ("2560x1440x24@1", ("1440x900", "1680x960")),
+    ("1440x900x24@2", ("1024x768", "1152x720", "1200x760", "1240x780", "1280x720", "1280x760", "1280x800", "1320x820")),
+    ("1680x1050x24@2", ("1200x760", "1240x780", "1280x800", "1320x820", "1360x840", "1400x860", "1440x840", "1440x900", "1520x900", "1600x920")),
+    ("1920x1080x24@1", ("1280x800", "1320x820", "1360x840", "1400x860", "1440x840", "1440x900", "1520x900", "1600x920", "1680x960", "1720x1000")),
+    ("1920x1080x24@2", ("1280x800", "1320x820", "1360x840", "1400x860", "1440x840", "1440x900", "1520x900", "1600x920", "1680x960", "1720x1000")),
+    ("2560x1440x24@1", ("1360x840", "1400x860", "1440x900", "1520x900", "1600x920", "1680x960", "1720x1000", "1920x1080")),
+    ("2560x1440x24@2", ("1360x840", "1400x860", "1440x900", "1520x900", "1600x920", "1680x960", "1720x1000", "1920x1080")),
 )
 _MBA_136_15_SCREENS = (
     ("1280x832x24@2", ("1152x720", "1280x720")),
-    ("1440x900x24@2", ("1200x760", "1280x760", "1280x800")),
-    ("1470x956x24@2", ("1240x780", "1280x800", "1320x820", "1360x840", "1400x860")),
-    ("1680x1050x24@2", ("1360x840", "1440x840", "1440x900", "1520x900")),
-    ("1710x1112x24@2", ("1440x900", "1520x900", "1600x920")),
-    ("1920x1080x24@2", ("1440x900", "1600x920")),
-    ("2560x1440x24@2", ("1440x900", "1680x960", "1920x1080")),
+    ("1440x900x24@2", ("1024x768", "1152x720", "1200x760", "1240x780", "1280x720", "1280x760", "1280x800", "1320x820")),
+    ("1470x956x24@2", ("1152x720", "1200x760", "1240x780", "1280x720", "1280x760", "1280x800", "1320x820", "1360x840", "1400x860", "1440x840")),
+    ("1680x1050x24@2", ("1200x760", "1240x780", "1280x800", "1320x820", "1360x840", "1400x860", "1440x840", "1440x900", "1520x900", "1600x920")),
+    ("1710x1112x24@2", ("1240x780", "1280x800", "1320x820", "1360x840", "1400x860", "1440x840", "1440x900", "1520x900", "1600x920", "1680x960")),
+    ("1920x1080x24@1", ("1280x800", "1320x820", "1360x840", "1400x860", "1440x840", "1440x900", "1520x900", "1600x920", "1680x960", "1720x1000")),
+    ("1920x1080x24@2", ("1280x800", "1320x820", "1360x840", "1400x860", "1440x840", "1440x900", "1520x900", "1600x920", "1680x960", "1720x1000")),
+    ("2560x1440x24@1", ("1360x840", "1400x860", "1440x900", "1520x900", "1600x920", "1680x960", "1720x1000", "1920x1080")),
+    ("2560x1440x24@2", ("1360x840", "1400x860", "1440x900", "1520x900", "1600x920", "1680x960", "1720x1000", "1920x1080")),
 )
 _MBP_14_SCREENS = (
-    ("1352x878x24@2", ("1200x760", "1240x780", "1280x760")),
-    ("1512x982x24@2", ("1240x780", "1280x800", "1320x820", "1360x840", "1400x860", "1440x900")),
-    ("1800x1169x24@2", ("1440x900", "1520x900", "1600x920", "1680x960")),
-    ("1920x1080x24@2", ("1440x900", "1600x920")),
-    ("2304x1296x24@2", ("1600x920", "1680x960", "1920x1080")),
-    ("2560x1440x24@2", ("1600x920", "1680x960", "1720x1000", "1920x1080")),
+    ("1352x878x24@2", ("1024x768", "1152x720", "1200x760", "1240x780", "1280x720", "1280x760")),
+    ("1512x982x24@2", ("1200x760", "1240x780", "1280x760", "1280x800", "1320x820", "1360x840", "1400x860", "1440x840", "1440x900")),
+    ("1800x1169x24@2", ("1280x800", "1320x820", "1360x840", "1400x860", "1440x840", "1440x900", "1520x900", "1600x920", "1680x960", "1720x1000")),
+    ("1920x1080x24@1", ("1280x800", "1360x840", "1400x860", "1440x840", "1440x900", "1520x900", "1600x920", "1680x960", "1720x1000")),
+    ("1920x1080x24@2", ("1280x800", "1360x840", "1400x860", "1440x840", "1440x900", "1520x900", "1600x920", "1680x960", "1720x1000")),
+    ("2304x1296x24@2", ("1360x840", "1400x860", "1440x900", "1520x900", "1600x920", "1680x960", "1720x1000", "1920x1080")),
+    ("2560x1440x24@2", ("1360x840", "1400x860", "1440x900", "1520x900", "1600x920", "1680x960", "1720x1000", "1920x1080")),
 )
 _MBP_16_SCREENS = (
-    ("1496x967x24@2", ("1280x800", "1360x840", "1400x860")),
-    ("1728x1117x24@2", ("1360x840", "1440x900", "1520x900", "1600x920", "1680x960")),
-    ("2048x1280x24@2", ("1520x900", "1680x960", "1720x1000", "1920x1080")),
-    ("2560x1440x24@2", ("1680x960", "1720x1000", "1920x1080")),
-    ("3008x1692x24@2", ("1680x960", "1720x1000", "1920x1080")),
+    ("1496x967x24@2", ("1200x760", "1240x780", "1280x760", "1280x800", "1320x820", "1360x840", "1400x860", "1440x840")),
+    ("1728x1117x24@2", ("1240x780", "1280x800", "1320x820", "1360x840", "1400x860", "1440x840", "1440x900", "1520x900", "1600x920", "1680x960", "1720x1000")),
+    ("2048x1280x24@2", ("1360x840", "1400x860", "1440x900", "1520x900", "1600x920", "1680x960", "1720x1000", "1920x1080")),
+    ("2304x1296x24@2", ("1360x840", "1400x860", "1440x900", "1520x900", "1600x920", "1680x960", "1720x1000", "1920x1080")),
+    ("2560x1440x24@2", ("1360x840", "1400x860", "1440x900", "1520x900", "1600x920", "1680x960", "1720x1000", "1920x1080")),
+    ("3008x1692x24@2", ("1440x900", "1520x900", "1600x920", "1680x960", "1720x1000", "1920x1080")),
 )
 _MAC_DESKTOP_SCREENS = (
-    ("1920x1080x24@1", ("1360x840", "1440x900", "1600x920")),
-    ("1920x1080x24@2", ("1440x900", "1600x920", "1680x960")),
-    ("2304x1296x24@2", ("1520x900", "1680x960", "1920x1080")),
-    ("2560x1440x24@1", ("1440x900", "1680x960", "1920x1080")),
-    ("2560x1440x24@2", ("1600x920", "1680x960", "1720x1000", "1920x1080")),
-    ("3008x1692x24@2", ("1680x960", "1720x1000", "1920x1080")),
+    ("1920x1080x24@1", ("1280x800", "1320x820", "1360x840", "1400x860", "1440x840", "1440x900", "1520x900", "1600x920", "1680x960", "1720x1000")),
+    ("1920x1080x24@2", ("1280x800", "1320x820", "1360x840", "1400x860", "1440x840", "1440x900", "1520x900", "1600x920", "1680x960", "1720x1000")),
+    ("2304x1296x24@2", ("1360x840", "1400x860", "1440x900", "1520x900", "1600x920", "1680x960", "1720x1000", "1920x1080")),
+    ("2560x1440x24@1", ("1360x840", "1400x860", "1440x900", "1520x900", "1600x920", "1680x960", "1720x1000", "1920x1080")),
+    ("2560x1440x24@2", ("1360x840", "1400x860", "1440x900", "1520x900", "1600x920", "1680x960", "1720x1000", "1920x1080")),
+    ("3008x1692x24@2", ("1440x900", "1520x900", "1600x920", "1680x960", "1720x1000", "1920x1080")),
 )
 
 # Curated real-world hardware templates verified against official vendor spec
@@ -354,28 +369,34 @@ _MAC_DESKTOP_SCREENS = (
 # so mainstream M1/M2/M3/M4 Air & Pro dominate over niche flagship M5 Pro/Max.
 _MACOS_TEMPLATES: tuple[dict[str, Any], ...] = (
     _macos_template(
-        label='MacBook Air 13" (Apple M1 · 8核 / 8-16GB)',
+        label='MacBook Air 13" / Mac mini / iMac (Apple M1 · 8核 / 8-16GB)',
         chip="Apple M1",
         default_platform="macos:15.5.0:arm64",
-        weight=18.0,
+        weight=21.0,
         concurrency_choices=(8,),
         memory_choices=(8,),
-        chassis_specs=(((8,), _MBA_13_SCREENS),),
+        chassis_specs=(
+            ((8,), _MBA_13_SCREENS),
+            ((8,), _MAC_DESKTOP_SCREENS),
+        ),
     ),
     _macos_template(
-        label='MacBook Air 13.6"/15" (Apple M2 · 8核 / 8-16GB)',
+        label='MacBook Air 13.6"/15" / Mac mini (Apple M2 · 8核 / 8-16GB)',
         chip="Apple M2",
         default_platform="macos:15.5.0:arm64",
-        weight=20.0,
+        weight=23.0,
         concurrency_choices=(8,),
         memory_choices=(8,),
-        chassis_specs=(((8,), _MBA_136_15_SCREENS),),
+        chassis_specs=(
+            ((8,), _MBA_136_15_SCREENS),
+            ((8,), _MAC_DESKTOP_SCREENS),
+        ),
     ),
     _macos_template(
         label='MacBook Pro 14"/16" (Apple M1 Pro · 8/10核 / 16GB+)',
         chip="Apple M1 Pro",
         default_platform="macos:15.5.0:arm64",
-        weight=7.5,
+        weight=7.0,
         concurrency_choices=(8, 10),
         memory_choices=(8,),
         chassis_specs=(
@@ -384,10 +405,23 @@ _MACOS_TEMPLATES: tuple[dict[str, Any], ...] = (
         ),
     ),
     _macos_template(
+        label='MacBook Pro 14"/16" / Mac Studio (Apple M1 Max · 10核 / 32GB+)',
+        chip="Apple M1 Max",
+        default_platform="macos:15.5.0:arm64",
+        weight=1.5,
+        concurrency_choices=(10,),
+        memory_choices=(8,),
+        chassis_specs=(
+            ((10,), _MBP_14_SCREENS),
+            ((10,), _MBP_16_SCREENS),
+            ((10,), _MAC_DESKTOP_SCREENS),
+        ),
+    ),
+    _macos_template(
         label='MacBook Pro 14"/16" (Apple M2 Pro · 10/12核 / 16GB+)',
         chip="Apple M2 Pro",
         default_platform="macos:15.5.0:arm64",
-        weight=7.5,
+        weight=7.0,
         concurrency_choices=(10, 12),
         memory_choices=(8,),
         chassis_specs=(
@@ -396,22 +430,36 @@ _MACOS_TEMPLATES: tuple[dict[str, Any], ...] = (
         ),
     ),
     _macos_template(
-        label='MacBook Air / Pro (Apple M3 · 8核 / 8-16GB)',
+        label='MacBook Pro 14"/16" / Mac Studio (Apple M2 Max · 12核 / 32GB+)',
+        chip="Apple M2 Max",
+        default_platform="macos:15.5.0:arm64",
+        weight=1.5,
+        concurrency_choices=(12,),
+        memory_choices=(8,),
+        chassis_specs=(
+            ((12,), _MBP_14_SCREENS),
+            ((12,), _MBP_16_SCREENS),
+            ((12,), _MAC_DESKTOP_SCREENS),
+        ),
+    ),
+    _macos_template(
+        label='MacBook Air / Pro / iMac (Apple M3 · 8核 / 8-16GB)',
         chip="Apple M3",
         default_platform="macos:15.5.0:arm64",
-        weight=18.0,
+        weight=21.0,
         concurrency_choices=(8,),
         memory_choices=(8,),
         chassis_specs=(
             ((8,), _MBA_136_15_SCREENS),
             ((8,), _MBP_14_SCREENS),
+            ((8,), _MAC_DESKTOP_SCREENS),
         ),
     ),
     _macos_template(
         label='MacBook Pro 14"/16" (Apple M3 Pro · 11/12核 / 18GB+)',
         chip="Apple M3 Pro",
         default_platform="macos:15.5.0:arm64",
-        weight=6.5,
+        weight=6.0,
         concurrency_choices=(11, 12),
         memory_choices=(8,),
         chassis_specs=(
@@ -420,10 +468,22 @@ _MACOS_TEMPLATES: tuple[dict[str, Any], ...] = (
         ),
     ),
     _macos_template(
+        label='MacBook Pro 14"/16" (Apple M3 Max · 14/16核 / 36GB+)',
+        chip="Apple M3 Max",
+        default_platform="macos:15.5.0:arm64",
+        weight=1.8,
+        concurrency_choices=(14, 16),
+        memory_choices=(8,),
+        chassis_specs=(
+            ((14,), _MBP_14_SCREENS),
+            ((14, 16), _MBP_16_SCREENS),
+        ),
+    ),
+    _macos_template(
         label='MacBook Air / Pro / Mac mini (Apple M4 · 8/10核 / 16GB+)',
         chip="Apple M4",
         default_platform="macos:15.5.0:arm64",
-        weight=14.0,
+        weight=17.0,
         concurrency_choices=(8, 10),
         memory_choices=(8,),
         chassis_specs=(
@@ -443,6 +503,19 @@ _MACOS_TEMPLATES: tuple[dict[str, Any], ...] = (
             ((12,), _MBP_14_SCREENS),
             ((14,), _MBP_16_SCREENS),
             ((12, 14), _MAC_DESKTOP_SCREENS),
+        ),
+    ),
+    _macos_template(
+        label='MacBook Pro 14"/16" / Mac Studio (Apple M4 Max · 14/16核 / 36GB+)',
+        chip="Apple M4 Max",
+        default_platform="macos:26.4.0:arm64",
+        weight=1.8,
+        concurrency_choices=(14, 16),
+        memory_choices=(8,),
+        chassis_specs=(
+            ((14,), _MBP_14_SCREENS),
+            ((14, 16), _MBP_16_SCREENS),
+            ((14, 16), _MAC_DESKTOP_SCREENS),
         ),
     ),
     _macos_template(
@@ -923,21 +996,67 @@ def count_collision_pairs(signatures: Iterable[str]) -> int:
     return sum(c * (c - 1) // 2 for c in counts.values() if c > 1)
 
 
-def load_existing_hardware_signatures(conn) -> dict[str, int]:
-    """Load usage counts of existing profiles' hardware signatures for sampling without replacement."""
+def hardware_tuple_signature(item: Mapping[str, Any] | str) -> str:
+    """OS-version-independent pure hardware tuple (WebGL|cores|memory|screen|window)."""
+    if isinstance(item, str):
+        return item.partition("|")[2] if "|" in item else ""
+    full = hardware_signature(item)
+    return full.partition("|")[2] if full else ""
+
+
+def load_existing_hardware_signatures(
+    conn,
+    *,
+    exclude_profile_id: str | None = None,
+    include_drafts: bool = True,
+    exclude_draft_id: str | None = None,
+) -> dict[str, int]:
+    """Load usage counts of existing profiles (and active preview drafts) for sampling without replacement."""
     counts: dict[str, int] = {}
     try:
-        rows = conn.execute(
-            """SELECT chromium_platform, chromium_webgl, chromium_hardware_concurrency,
-                      chromium_device_memory, chromium_screen, browser_window_size
-               FROM profiles"""
-        ).fetchall()
+        if exclude_profile_id:
+            rows = conn.execute(
+                """SELECT chromium_platform, chromium_webgl, chromium_hardware_concurrency,
+                          chromium_device_memory, chromium_screen, browser_window_size
+                   FROM profiles WHERE id != ?""",
+                (exclude_profile_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """SELECT chromium_platform, chromium_webgl, chromium_hardware_concurrency,
+                          chromium_device_memory, chromium_screen, browser_window_size
+                   FROM profiles"""
+            ).fetchall()
     except Exception:  # noqa: BLE001
         return counts
     for row in rows:
         sig = hardware_signature(dict(row))
         if sig:
             counts[sig] = counts.get(sig, 0) + 1
+    if include_drafts:
+        try:
+            cutoff = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+            if exclude_draft_id:
+                draft_rows = conn.execute(
+                    "SELECT preset FROM profile_preset_drafts WHERE selection_id IS NOT NULL AND created_at >= ? AND id != ?",
+                    (cutoff, exclude_draft_id),
+                ).fetchall()
+            else:
+                draft_rows = conn.execute(
+                    "SELECT preset FROM profile_preset_drafts WHERE selection_id IS NOT NULL AND created_at >= ?",
+                    (cutoff,),
+                ).fetchall()
+            for drow in draft_rows:
+                try:
+                    bundle = json.loads(drow["preset"] or "{}")
+                except Exception:  # noqa: BLE001
+                    continue
+                if isinstance(bundle, dict):
+                    sig = hardware_signature(bundle)
+                    if sig:
+                        counts[sig] = counts.get(sig, 0) + 1
+        except Exception:  # noqa: BLE001
+            pass
     return counts
 
 
@@ -994,6 +1113,7 @@ def generate_chromium_preset(
     proxy_timezone: str = "",
     proxy_exit_ip: str = "",
     exclude_signatures: Iterable[str] | Mapping[str, int] | None = None,
+    min_window_size: str = "",
 ) -> dict[str, Any]:
     """Generate a complete, spec-verified Chromium fingerprint bundle.
 
@@ -1014,6 +1134,22 @@ def generate_chromium_preset(
         ]
         if win11_only:
             candidates = win11_only
+    if min_window_size and "x" in min_window_size:
+        try:
+            req_w, req_h = (int(x) for x in min_window_size.strip().split("x", 1))
+        except ValueError:
+            req_w = req_h = 0
+        if req_w > 0 and req_h > 0:
+            avail_map = config.CHROMIUM_SCREEN_AVAIL.get(target_os, {})
+            fitting = []
+            for item in candidates:
+                avail_str = avail_map.get(str(item[0].get("chromium_screen") or ""))
+                if avail_str and "x" in avail_str:
+                    aw, ah = (int(x) for x in avail_str.split("x", 1))
+                    if aw >= req_w and ah >= req_h:
+                        fitting.append(item)
+            if fitting:
+                candidates = fitting
     pool_size = len(candidates)
     used_counts: dict[str, int] = {}
     if isinstance(exclude_signatures, Mapping):
@@ -1028,6 +1164,22 @@ def generate_chromium_preset(
     if used_counts:
         min_use = min(used_counts.get(cand["hardware_signature"], 0) for cand, _ in candidates)
         eligible = [(cand, w) for cand, w in candidates if used_counts.get(cand["hardware_signature"], 0) == min_use]
+        # Secondary preference: among least-used full signatures, also avoid repeating the
+        # pure hardware tuple (WebGL + cores + memory + screen + window) differing only by OS minor version.
+        hw_used: dict[str, int] = {}
+        for sig, cnt in used_counts.items():
+            tkey = hardware_tuple_signature(sig)
+            if tkey:
+                hw_used[tkey] = hw_used.get(tkey, 0) + cnt
+        if hw_used and len(eligible) > 1:
+            min_hw_use = min(hw_used.get(hardware_tuple_signature(cand["hardware_signature"]), 0) for cand, _ in eligible)
+            hw_eligible = [
+                (cand, w)
+                for cand, w in eligible
+                if hw_used.get(hardware_tuple_signature(cand["hardware_signature"]), 0) == min_hw_use
+            ]
+            if hw_eligible:
+                eligible = hw_eligible
         pool_exhausted = min_use > 0
         collision = min_use > 0
     else:

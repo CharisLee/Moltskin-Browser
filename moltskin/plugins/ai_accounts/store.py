@@ -1017,10 +1017,12 @@ def create_account(payload: dict[str, Any]) -> dict[str, Any]:
                 px_country = str(px_row["country"] or "").strip()
                 px_tz = str(px_row["timezone"] or "").strip()
 
+            existing_hw = chromium_presets.load_existing_hardware_signatures(conn)
             preset = chromium_presets.generate_chromium_preset(
                 "auto",
                 proxy_country=px_country,
                 proxy_timezone=timezone_str or px_tz,
+                exclude_signatures=existing_hw or None,
             )
             eff_lang = str(preset.get("browser_language") or ("zh-CN" if not prov.overseas else "en-US"))
             eff_tz = timezone_str or str(preset.get("browser_timezone") or ("Asia/Shanghai" if not prov.overseas else "America/Los_Angeles"))

@@ -226,10 +226,10 @@
               <div class="field">
                 <label for="pdHardwareMode">默认硬件画像策略</label>
                 <select class="select" id="pdHardwareMode" aria-describedby="pdHardwareModeHint">
-                  <option value="manual">跟随系统或手动指定（下方固定项）</option>
-                  <option value="random_auto">随机 · 整套真机自洽抽取（匹配本机系统）</option>
+                  <option value="random_auto" selected>随机 · 整套真机自洽抽取（匹配本机系统）</option>
                   <option value="random_macos">随机 · 整套 macOS 真机画像</option>
                   <option value="random_windows">随机 · 整套 Windows 真机画像</option>
+                  <option value="manual">跟随系统或手动指定（下方固定项）</option>
                 </select>
                 <span class="hint" id="pdHardwareModeHint">随机模式下，新建、批量创建与表格导入会自动整套无放回抽取平台版本、显卡、核数、内存、屏幕与窗口尺寸，同时保持下方的字体受限、噪声、WebRTC、UA 留空与按 IP 语言时区固定配方不变。</span>
               </div>
@@ -271,8 +271,8 @@
                 <div class="field">
                   <label for="pdLocalFonts">默认本地字体保护</label>
                   <select class="select" id="pdLocalFonts" aria-describedby="pdLocalFontsHint">
+                    <option value="restricted" selected>受限（标准系统字体集）</option>
                     <option value="standard">标准</option>
-                    <option value="restricted">受限（标准系统字体集）</option>
                   </select>
                   <span class="hint" id="pdLocalFontsHint">受限时禁止 local-fonts 枚举，并同步将 Canvas/CSS 可见字体收窄到目标系统出厂标准字体集，屏蔽用户自装字体。</span>
                 </div>
@@ -287,7 +287,7 @@
                 <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="pdBlockImages"><span>默认开启无图省流模式</span></label>
                 <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="pdMuteAudio"><span>默认窗口静音</span></label>
                 <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="pdCanvasNoise"><span>默认开启 Canvas 像素微噪声</span></label>
-                <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="pdAudioNoise"><span>默认开启 Audio 音频微噪声</span></label>
+                <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="pdAudioNoise" checked><span>默认开启 Audio 音频微噪声</span></label>
                 <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="pdShowBookmarkBar" checked><span>默认始终显示书签栏</span></label>
               </div>
 

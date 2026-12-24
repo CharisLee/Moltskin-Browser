@@ -202,6 +202,7 @@ function openRowMenu(anchor, id) {
     <button data-cmd="quick-module" data-id="${id}">${icon("folder")}设置所属模块</button>
     <button data-cmd="quick-proxy" data-id="${id}" ${running ? "disabled" : ""}>${icon("globe")}修改代理</button>
     <button data-cmd="duplicate" data-id="${id}">${icon("copy")}复制环境</button>
+    <button data-cmd="duplicate-fresh" data-id="${id}">${icon("shuffle")}复制并换新硬件</button>
     <button data-cmd="export-one" data-id="${id}">${icon("export")}导出指纹与配置</button>
     <button data-cmd="export-mskin" data-id="${id}" ${running ? "disabled" : ""}>${icon("lock")}导出加密迁移包 (.mskin)</button>
     ${window.__teamSyncStatus?.enabled ? `<button data-cmd="sync-push" data-id="${id}" ${running ? "disabled" : ""}>${icon("export")}推送到团队云盘</button>
@@ -237,6 +238,7 @@ pop.addEventListener("click", async (e) => {
   if (cmd === "hibernate" && typeof window.hibernateWindowById === "function") return window.hibernateWindowById(id);
   if (cmd === "toggle-pin-resident" && typeof window.togglePinResidentById === "function") return window.togglePinResidentById(id);
   if (cmd === "duplicate") return duplicateProfile(id);
+  if (cmd === "duplicate-fresh") return duplicateProfile(id, { randomizeHardware: true });
   if (cmd === "export-one") return exportProfiles([id]);
   if (cmd === "export-mskin") return window.openBundleExportModal?.(id);
   if (cmd === "sync-push") return window.teamSyncPushProfile?.(id);
@@ -438,10 +440,13 @@ async function stopProfile(id) {
     await refresh();
   }
 }
-async function duplicateProfile(id) {
+async function duplicateProfile(id, { randomizeHardware = false } = {}) {
   try {
-    const data = await api(`/profiles/${id}/duplicate`, { method: "POST" });
-    toast(`已复制：${data.name}`);
+    const opts = randomizeHardware
+      ? { method: "POST", body: JSON.stringify({ randomize_hardware: true }) }
+      : { method: "POST" };
+    const data = await api(`/profiles/${id}/duplicate`, opts);
+    toast(randomizeHardware ? `已复制并生成新硬件：${data.name}` : `已复制：${data.name}`);
     await refresh();
     revealCreatedProfile(data.id);
   } catch (err) { toast(err.message, true); }

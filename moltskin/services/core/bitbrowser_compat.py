@@ -565,10 +565,12 @@ def op_browser_update(
                     px_tz = p_geo["timezone"] or ""
 
             try:
+                existing_hw = chromium_presets.load_existing_hardware_signatures(conn)
                 preset = chromium_presets.generate_chromium_preset(
                     _os_family_from_bitbrowser(bfp),
                     proxy_country=px_country,
                     proxy_timezone=px_tz,
+                    exclude_signatures=existing_hw or None,
                 )
             except ValueError as exc:
                 conn.rollback()

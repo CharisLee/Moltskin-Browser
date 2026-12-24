@@ -288,11 +288,18 @@ def provision_workspace(
                 (f"bm_{uuid.uuid4().hex[:12]}", bm["title"], bm["url"], bm["folder"], b_idx, _iso_at(base_dt)),
             )
 
+        used_hw = chromium_presets.load_existing_hardware_signatures(conn)
         for idx, spec in enumerate(DEFAULT_PROFILES, start=1):
             pid = f"pf_{idx:02d}{uuid.uuid4().hex[:10]}"
             user_data_dir = config.PROFILES_DIR / pid
             user_data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-            preset = chromium_presets.generate_chromium_preset("auto", seed=20260900 + idx)
+            preset = chromium_presets.generate_chromium_preset(
+                "auto",
+                seed=20260900 + idx,
+                exclude_signatures=used_hw or None,
+            )
+            if sig := preset.get("hardware_signature"):
+                used_hw[sig] = used_hw.get(sig, 0) + 1
 
             px = us_px if spec["region"] == "us" else sg_px
             proxy_id = px["id"] if px else None

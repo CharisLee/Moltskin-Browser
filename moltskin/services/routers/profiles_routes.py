@@ -47,6 +47,7 @@ from ..core.schemas import (
     BatchRequest,
     ChromiumPresetRequest,
     ChromiumWindowSettings,
+    DuplicateProfileRequest,
     NewProfile,
     PresetPreviewRequest,
     ProfileMoveRequest,
@@ -219,7 +220,11 @@ def preview_profile_preset(payload: PresetPreviewRequest):
         # The requested build is part of the snapshot. Old drafts without a
         # recorded version are regenerated when the user explicitly previews.
         if preset.get("chromium_version") != payload.chromium_version:
-            existing_hw = chromium_presets.load_existing_hardware_signatures(conn)
+            existing_hw = chromium_presets.load_existing_hardware_signatures(
+                conn,
+                include_drafts=True,
+                exclude_draft_id=key[0],
+            )
             preset = chromium_presets.generate_chromium_preset(
                 resolved_os,
                 chromium_version=payload.chromium_version,
@@ -275,6 +280,7 @@ def create_chromium_fingerprint_preset(payload: ChromiumPresetRequest = Body(def
             proxy_timezone=px_timezone,
             proxy_exit_ip=px_exit_ip,
             exclude_signatures=exclude_counts or None,
+            min_window_size=payload.min_window_size,
         )
     except ValueError as exc:
         raise HTTPException(422, detail={"code": "INVALID_PRESET_REQUEST", "message": str(exc)}) from exc
@@ -313,6 +319,7 @@ def create_profile(payload: NewProfile):
     with ExitStack() as cleanup:
         with db.session() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            draft_preset_keys: set[str] = set()
             if payload.preset_draft_id:
                 draft_id = str(payload.preset_draft_id)
                 drafts = conn.execute(
@@ -341,12 +348,26 @@ def create_profile(payload: NewProfile):
                     for k in (*chromium_presets.PRESET_FIELDS, "chromium_version")
                     if k in draft_bundle and k not in payload.model_fields_set
                 }
+                draft_preset_keys = set(preset_updates.keys())
                 effective = payload.model_copy(update=preset_updates)
                 conn.execute("DELETE FROM profile_preset_drafts WHERE id=?", (draft_id,))
 
+            sel_caps: frozenset[str] | None = None
+            try:
+                cat_builds, cat_def, _ = chromium_native.build_catalog()
+                sel_build = cat_builds.get(effective.chromium_version or cat_def or "")
+                if sel_build is not None:
+                    sel_caps = sel_build.capabilities
+            except Exception:  # noqa: BLE001
+                sel_caps = None
+
             global_defs = profile_defaults.get_profile_defaults()
             existing_hw_sigs = (
-                chromium_presets.load_existing_hardware_signatures(conn)
+                chromium_presets.load_existing_hardware_signatures(
+                    conn,
+                    include_drafts=True,
+                    exclude_draft_id=str(payload.preset_draft_id) if payload.preset_draft_id else None,
+                )
                 if profile_defaults.hardware_random_os_family(global_defs)
                 else None
             )
@@ -354,6 +375,8 @@ def create_profile(payload: NewProfile):
                 effective,
                 global_defs,
                 exclude_signatures=existing_hw_sigs or None,
+                skip_fields=draft_preset_keys,
+                capabilities=sel_caps,
             )
 
             if effective.startup_page == "custom" and not effective.startup_urls:
@@ -380,21 +403,15 @@ def create_profile(payload: NewProfile):
             except (ValueError, social_accounts.TOTPError) as exc:
                 raise HTTPException(422, detail={"code": "INVALID_SOCIAL_ACCOUNT", "message": str(exc)}) from exc
             enc_acc_pwd = encrypt(effective.account_password) or "" if effective.account_password else ""
-            can_auto_webrtc_ip = True
-            try:
-                cat_builds, cat_def, _ = chromium_native.build_catalog()
-                sel_build = cat_builds.get(effective.chromium_version or cat_def or "")
-                if sel_build is not None and chromium_native.WEBRTC_IP_CAPABILITY not in sel_build.capabilities:
-                    can_auto_webrtc_ip = False
-            except Exception:  # noqa: BLE001
-                pass
+            can_auto_webrtc_ip = sel_caps is None or chromium_native.WEBRTC_IP_CAPABILITY in sel_caps
             effective_webrtc = (
                 "proxy"
                 if (effective.proxy_id and effective.webrtc_policy == "standard" and can_auto_webrtc_ip)
                 else effective.webrtc_policy
             )
+            lang_mode = global_defs.get("language_mode", "auto_ip")
             has_manual_locale = bool((effective.browser_timezone or "").strip() or (effective.browser_language or "").strip())
-            locale_auto_val = 0 if (has_manual_locale or global_defs.get("language_mode") == "system") else 1
+            locale_auto_val = 0 if (has_manual_locale or lang_mode != "auto_ip") else 1
             eff_lang = effective.browser_language
             eff_tz = effective.browser_timezone
             if effective.proxy_id:
@@ -409,9 +426,7 @@ def create_profile(payload: NewProfile):
                     if locale_auto_val == 1:
                         eff_tz = eff_tz or px_tz
                         eff_lang = eff_lang or px_lang
-                    elif (not eff_tz or eff_tz == px_tz) and (not eff_lang or eff_lang == px_lang):
-                        locale_auto_val = 1
-            elif locale_auto_val == 1 and global_defs.get("language_mode", "auto_ip") == "auto_ip":
+            elif locale_auto_val == 1 and lang_mode == "auto_ip":
                 ip_lang, ip_tz = profile_defaults.resolve_ip_locale(allow_cached_direct_ip=True)
                 eff_lang = eff_lang or ip_lang
                 eff_tz = eff_tz or ip_tz
@@ -656,14 +671,20 @@ def randomize_chromium_profile(
     px_country = ""
     px_timezone = ""
     px_exit_ip = ""
+    exclude_counts: dict[str, int] = {}
     bound_proxy_id = payload.proxy_id or row["proxy_id"]
-    if bound_proxy_id:
-        with db.session() as conn:
+    with db.session() as conn:
+        if bound_proxy_id:
             p_geo = conn.execute("SELECT country, timezone, exit_ip FROM proxies WHERE id=?", (bound_proxy_id,)).fetchone()
-        if p_geo is not None:
-            px_country = p_geo["country"] or ""
-            px_timezone = p_geo["timezone"] or ""
-            px_exit_ip = p_geo["exit_ip"] or ""
+            if p_geo is not None:
+                px_country = p_geo["country"] or ""
+                px_timezone = p_geo["timezone"] or ""
+                px_exit_ip = p_geo["exit_ip"] or ""
+        if payload.avoid_existing:
+            exclude_counts = chromium_presets.load_existing_hardware_signatures(conn)
+    for sig in payload.exclude_signatures:
+        if sig:
+            exclude_counts[sig] = exclude_counts.get(sig, 0) + 1
     try:
         preset = chromium_presets.generate_chromium_preset(
             payload.os_family,
@@ -672,16 +693,25 @@ def randomize_chromium_profile(
             proxy_country=px_country,
             proxy_timezone=px_timezone,
             proxy_exit_ip=px_exit_ip,
+            exclude_signatures=exclude_counts or None,
         )
     except ValueError as exc:
         raise HTTPException(422, detail={"code": "INVALID_PRESET_REQUEST", "message": str(exc)}) from exc
     changes = {k: preset[k] for k in chromium_presets.PRESET_FIELDS}
+    row_locale_auto = int(row["locale_auto"]) if "locale_auto" in row.keys() and row["locale_auto"] is not None else 1
+    if row_locale_auto == 0:
+        changes.pop("browser_language", None)
+        changes.pop("browser_timezone", None)
+    if row["geolocation"] in ("blocked", "custom"):
+        changes.pop("geolocation", None)
+    if row["webrtc_policy"] == "disabled":
+        changes.pop("webrtc_policy", None)
     _check_merged_window(row, changes)
     with db.session() as conn:
         conn.execute("BEGIN IMMEDIATE")
         if row["status"] == "running" or launcher._active_session(conn, profile_id):
             raise HTTPException(409, detail={"code": "PROFILE_RUNNING", "message": "请先关闭环境再重新生成画像"})
-        changes.update(locale_auto=1, updated_at=db.now())
+        changes.update(locale_auto=row_locale_auto, updated_at=db.now())
         assignments = ", ".join(f"{key}=?" for key in changes)
         if conn.execute(
             f"UPDATE profiles SET {assignments} WHERE id=? AND updated_at=?",
@@ -780,23 +810,65 @@ def delete_profile(profile_id: str, delete_data: bool = False):
 
 
 @router.post("/api/v1/profiles/{profile_id}/duplicate")
-def duplicate_profile(profile_id: str):
+def duplicate_profile(
+    profile_id: str,
+    randomize_hardware: bool = False,
+    payload: DuplicateProfileRequest | None = Body(default=None),
+):
     new_profile_id = new_id("pf")
     user_data_dir = config.PROFILES_DIR / new_profile_id
     ts = db.now()
+    do_randomize_hw = bool(randomize_hardware or (payload is not None and payload.randomize_hardware))
+    req_os = (payload.os_family if payload is not None else None) or ""
     with ExitStack() as cleanup:
         with db.session() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT * FROM profiles WHERE id=?", (profile_id,)).fetchone()
             if row is None:
                 raise HTTPException(404, detail={"code": "PROFILE_NOT_FOUND", "message": "环境不存在"})
+            hw_platform = row["chromium_platform"]
+            hw_webgl = row["chromium_webgl"]
+            hw_screen = row["chromium_screen"]
+            hw_window = row["browser_window_size"]
+            hw_cores = row["chromium_hardware_concurrency"]
+            hw_mem = row["chromium_device_memory"]
+            hw_ua = row["chromium_user_agent"]
+            if do_randomize_hw:
+                inferred_os = (
+                    (row["chromium_platform"] or "").partition(":")[0]
+                    if (row["chromium_platform"] or "")
+                    else "auto"
+                )
+                target_os = req_os or (inferred_os if inferred_os in ("macos", "windows", "linux", "android", "ios") else "auto")
+                existing_hw = chromium_presets.load_existing_hardware_signatures(conn)
+                try:
+                    preset = chromium_presets.generate_chromium_preset(
+                        target_os,
+                        chromium_version=row["chromium_version"] or "",
+                        exclude_signatures=existing_hw or None,
+                    )
+                except ValueError as exc:
+                    raise HTTPException(422, detail={"code": "INVALID_PRESET_REQUEST", "message": str(exc)}) from exc
+                hw_platform = preset["chromium_platform"]
+                hw_webgl = preset["chromium_webgl"]
+                hw_screen = preset["chromium_screen"]
+                hw_window = preset["browser_window_size"]
+                hw_cores = int(preset["chromium_hardware_concurrency"])
+                hw_mem = int(preset["chromium_device_memory"])
+                if preset.get("cross_os_simulated"):
+                    hw_ua = preset["chromium_user_agent"]
+                elif hw_ua and chromium_presets.compatibility_error(
+                    hw_platform, hw_webgl, hardware_concurrency=hw_cores, user_agent=hw_ua
+                ):
+                    hw_ua = ""
             if error := chromium_presets.compatibility_error(
-                row["chromium_platform"],
-                row["chromium_webgl"],
-                hardware_concurrency=int(row["chromium_hardware_concurrency"] or 0),
-                user_agent=row["chromium_user_agent"] or "",
+                hw_platform,
+                hw_webgl,
+                hardware_concurrency=int(hw_cores or 0),
+                user_agent=hw_ua or "",
             ):
                 raise HTTPException(422, detail={"code": "INCOMPATIBLE_PRESET", "message": error})
+            row_locale_auto = int(row["locale_auto"]) if "locale_auto" in row.keys() and row["locale_auto"] is not None else 1
             name = db.available_profile_name(conn, row["name"], " 副本")
             conn.execute(
                 "INSERT INTO profiles(id, name, group_id, proxy_id, tags, remark, os, "
@@ -804,17 +876,17 @@ def duplicate_profile(profile_id: str):
                 "geolocation, geolocation_latitude, geolocation_longitude, geolocation_accuracy, webrtc_policy, "
                 "startup_page, startup_urls, block_images, chromium_js_heap_mb, chromium_mute_audio, chromium_renderer_limit, "
                 "chromium_hardware_concurrency, chromium_device_memory, "
-                "browser_language, browser_timezone, browser_window_size, chromium_screen, chromium_platform, chromium_webgl, chromium_canvas_noise, chromium_audio_noise, chromium_user_agent, "
+                "browser_language, browser_timezone, locale_auto, browser_window_size, chromium_screen, chromium_platform, chromium_webgl, chromium_canvas_noise, chromium_audio_noise, chromium_user_agent, "
                 "preview_platform, preview_platform_version, preview_architecture, canvas_readback, webgl_debug_info, hardware_reporting, badge_text, badge_color) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (new_profile_id, name, row["group_id"], row["proxy_id"], row["tags"], row["remark"], "native",
                  "{}", str(user_data_dir), row["headless"], ts, ts,
                  "chromium", row["chromium_version"], row["local_fonts"], row["media_capture"], row["geolocation"],
                  row["geolocation_latitude"], row["geolocation_longitude"], row["geolocation_accuracy"], row["webrtc_policy"],
                  row["startup_page"], row["startup_urls"], row["block_images"], row["chromium_js_heap_mb"], row["chromium_mute_audio"],
-                 row["chromium_renderer_limit"], row["chromium_hardware_concurrency"], row["chromium_device_memory"],
-                 row["browser_language"], row["browser_timezone"], row["browser_window_size"],
-                 row["chromium_screen"], row["chromium_platform"], row["chromium_webgl"], row["chromium_canvas_noise"], row["chromium_audio_noise"], row["chromium_user_agent"], row["preview_platform"], row["preview_platform_version"], row["preview_architecture"],
+                 row["chromium_renderer_limit"], hw_cores, hw_mem,
+                 row["browser_language"], row["browser_timezone"], row_locale_auto, hw_window,
+                 hw_screen, hw_platform, hw_webgl, row["chromium_canvas_noise"], row["chromium_audio_noise"], hw_ua, row["preview_platform"], row["preview_platform_version"], row["preview_architecture"],
                  row["canvas_readback"], row["webgl_debug_info"], row["hardware_reporting"],
                  row["badge_text"] if "badge_text" in row.keys() else "",
                  row["badge_color"] if "badge_color" in row.keys() else ""),
@@ -827,7 +899,7 @@ def duplicate_profile(profile_id: str):
         _set_profile_module(conn, new_profile_id, src["module"] if src else "")
         next_ord = int(conn.execute("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM profiles").fetchone()[0])
         conn.execute("UPDATE profiles SET sort_order=? WHERE id=?", (next_ord, new_profile_id))
-    db.log("profile.duplicate", new_profile_id, {"from": profile_id})
+    db.log("profile.duplicate", new_profile_id, {"from": profile_id, "randomize_hardware": do_randomize_hw})
     return {"data": serialize_profile(get_profile_row(new_profile_id))}
 
 

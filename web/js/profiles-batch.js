@@ -1,7 +1,7 @@
 /* Profiles batch & detail: batch creation, JSON export/import, fingerprint detail & module picker. */
 /* ---------------- 批量创建 ---------------- */
-let batchTemplateHardwareMode = "manual";
-let batchTemplateHardwareOs = "";
+let batchTemplateHardwareMode = "random_auto";
+let batchTemplateHardwareOs = "auto";
 
 function batchHardwareModeToOs(mode) {
   const m = String(mode || "manual").trim().toLowerCase();
@@ -20,7 +20,7 @@ async function openBatchModal() {
     } catch (_) {}
   }
   const pd = (typeof settingsCache !== "undefined" && settingsCache?.profile_defaults) || {};
-  batchTemplateHardwareMode = String(pd.hardware_mode || "manual").trim().toLowerCase();
+  batchTemplateHardwareMode = String(pd.hardware_mode || "random_auto").trim().toLowerCase();
   batchTemplateHardwareOs = batchHardwareModeToOs(batchTemplateHardwareMode);
   const isTemplateRandom = Boolean(batchTemplateHardwareOs);
   const hasManualFixedHw = !isTemplateRandom && Boolean(
@@ -38,12 +38,12 @@ async function openBatchModal() {
     chromium_webgl: isTemplateRandom ? "" : (pd.chromium_webgl || ""),
     webrtc_policy: pd.webrtc_policy || "standard",
     geolocation: pd.geolocation || "standard",
-    local_fonts: pd.local_fonts || "standard",
+    local_fonts: pd.local_fonts || "restricted",
     media_capture: pd.media_capture || "standard",
     block_images: Boolean(pd.block_images),
     chromium_mute_audio: Boolean(pd.chromium_mute_audio),
     chromium_canvas_noise: Boolean(pd.chromium_canvas_noise),
-    chromium_audio_noise: Boolean(pd.chromium_audio_noise),
+    chromium_audio_noise: pd.chromium_audio_noise !== undefined ? Boolean(pd.chromium_audio_noise) : true,
   };
   $("bCount").value = 5;
   $("bPrefix").value = "";
@@ -130,6 +130,7 @@ $("confirmBatch").onclick = async () => {
             proxy_id: base.proxy_id || null,
             exclude_signatures: batchUsedSignatures,
             avoid_existing: true,
+            min_window_size: base.browser_window_size || "",
           }),
         });
         rowHwSig = preset.hardware_signature || "";

@@ -53,6 +53,10 @@ def test_import_keeps_unversioned_and_current_files_compatible(api):
 
 
 def test_export_version_preserves_required_capture_restriction(api):
+    api.put(
+        "/api/v1/settings",
+        json={"profile_defaults": {"hardware_mode": "manual", "local_fonts": "standard", "chromium_audio_noise": False}},
+    ).raise_for_status()
     profiles = []
     for mode in ("standard", "blocked"):
         created = api.post("/api/v1/profiles", json={"name": mode, "engine": "chromium", "media_capture": mode})
@@ -68,6 +72,10 @@ def test_export_version_preserves_required_capture_restriction(api):
 
 
 def test_required_geolocation_restriction_uses_version_three(api):
+    api.put(
+        "/api/v1/settings",
+        json={"profile_defaults": {"hardware_mode": "manual", "local_fonts": "standard", "chromium_audio_noise": False}},
+    ).raise_for_status()
     rows = [
         {"name": "media", "engine": "chromium", "media_capture": "blocked"},
         {"name": "location", "engine": "chromium", "geolocation": "blocked"},

@@ -1522,11 +1522,23 @@ def _starter_chromium_version_hint() -> str:
     return "159.0.0.0"
 
 
-def _build_starter_fingerprint_bundle(mod_key: str, *, ver_hint: str, platform_key: str = "") -> dict[str, Any]:
+def _build_starter_fingerprint_bundle(
+    mod_key: str,
+    *,
+    ver_hint: str,
+    platform_key: str = "",
+    exclude_signatures: dict[str, int] | None = None,
+) -> dict[str, Any]:
     """Generate a host-OS-matched, randomized coherent hardware fingerprint bundle for a starter window."""
     from . import chromium_presets
 
-    preset = chromium_presets.generate_chromium_preset("auto", chromium_version=ver_hint)
+    preset = chromium_presets.generate_chromium_preset(
+        "auto",
+        chromium_version=ver_hint,
+        exclude_signatures=exclude_signatures or None,
+    )
+    if exclude_signatures is not None and (sig := preset.get("hardware_signature")):
+        exclude_signatures[sig] = exclude_signatures.get(sig, 0) + 1
     # AI Web windows default to Zero-Noise Pure Native mode to prevent Turnstile / Sentinel PoW loops
     use_noise = 0 if mod_key == "ai_web" else 1
     lang = preset["browser_language"]
@@ -1584,7 +1596,14 @@ def ensure_default_collect_window(conn: sqlite3.Connection, *, force: bool = Fal
         udd = config.PROFILES_DIR / pid
         udd.mkdir(mode=0o700, parents=True, exist_ok=True)
         ts = now()
-        fp = _build_starter_fingerprint_bundle("scraper", ver_hint=_starter_chromium_version_hint())
+        from . import chromium_presets
+
+        used_hw = chromium_presets.load_existing_hardware_signatures(conn)
+        fp = _build_starter_fingerprint_bundle(
+            "scraper",
+            ver_hint=_starter_chromium_version_hint(),
+            exclude_signatures=used_hw,
+        )
         conn.execute(
             """
             INSERT INTO profiles (
@@ -1692,7 +1711,14 @@ def ensure_default_email_window(conn: sqlite3.Connection, *, force: bool = False
         ts = now()
         next_ord = int(conn.execute("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM profiles").fetchone()[0])
         # Use Zero-Noise Pure Native fingerprint preset ("ai_web") so Google Account login stays friction-free
-        fp = _build_starter_fingerprint_bundle("ai_web", ver_hint=_starter_chromium_version_hint())
+        from . import chromium_presets
+
+        used_hw = chromium_presets.load_existing_hardware_signatures(conn)
+        fp = _build_starter_fingerprint_bundle(
+            "ai_web",
+            ver_hint=_starter_chromium_version_hint(),
+            exclude_signatures=used_hw,
+        )
         conn.execute(
             """
             INSERT INTO profiles (
@@ -1790,6 +1816,9 @@ def ensure_default_module_presets(conn: sqlite3.Connection, *, force: bool = Fal
         ("ai_web", DEFAULT_STARTER_AI_PROFILES),
         ("ecommerce", DEFAULT_STARTER_ECOMMERCE_PROFILES),
     ]
+    from . import chromium_presets
+
+    used_hw = chromium_presets.load_existing_hardware_signatures(conn)
     for mod_key, items in plan:
         for item in items:
             plat = str(item["social_platform"]).strip().lower()
@@ -1802,7 +1831,12 @@ def ensure_default_module_presets(conn: sqlite3.Connection, *, force: bool = Fal
             udd = config.PROFILES_DIR / pid
             udd.mkdir(mode=0o700, parents=True, exist_ok=True)
             max_ord += 1
-            fp = _build_starter_fingerprint_bundle(mod_key, ver_hint=ver_hint, platform_key=plat)
+            fp = _build_starter_fingerprint_bundle(
+                mod_key,
+                ver_hint=ver_hint,
+                platform_key=plat,
+                exclude_signatures=used_hw,
+            )
             conn.execute(
                 """
                 INSERT INTO profiles (
@@ -1938,8 +1972,11 @@ def ensure_default_social_profiles(conn: sqlite3.Connection, *, force: bool = Fa
         for r in conn.execute("SELECT name FROM profiles").fetchall()
     }
 
+    from . import chromium_presets
+
     inserted = 0
     ver_hint = _starter_chromium_version_hint()
+    used_hw = chromium_presets.load_existing_hardware_signatures(conn)
     for item in DEFAULT_STARTER_SOCIAL_PROFILES:
         plat = item["social_platform"]
         if plat in existing_platforms or item["name"] in existing_names:
@@ -1950,7 +1987,7 @@ def ensure_default_social_profiles(conn: sqlite3.Connection, *, force: bool = Fa
         gid = group_by_name.get(item["group_name"])
         udd = config.PROFILES_DIR / pid
         udd.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fp = _build_starter_fingerprint_bundle("social", ver_hint=ver_hint)
+        fp = _build_starter_fingerprint_bundle("social", ver_hint=ver_hint, exclude_signatures=used_hw)
         conn.execute(
             """
             INSERT INTO profiles (
@@ -2029,15 +2066,23 @@ def backfill_starter_profile_fingerprints(conn: sqlite3.Connection, *, force: bo
 
     updated = 0
     if rows:
+        from . import chromium_presets
+
         ver_hint = _starter_chromium_version_hint()
         ts = now()
+        used_hw = chromium_presets.load_existing_hardware_signatures(conn)
         for r in rows:
             mods = parse_profile_modules(r["mod"])
             mod_key = "ai_web" if ("ai_web" in mods or str(r["id"]).startswith("pf_starter_ai_")) else (
                 "ecommerce" if "ecommerce" in mods else ("scraper" if "scraper" in mods else "social")
             )
             plat_hint = str(r["social_platform"] or "").split(",")[0].strip().lower()
-            fp = _build_starter_fingerprint_bundle(mod_key, ver_hint=ver_hint, platform_key=plat_hint)
+            fp = _build_starter_fingerprint_bundle(
+                mod_key,
+                ver_hint=ver_hint,
+                platform_key=plat_hint,
+                exclude_signatures=used_hw,
+            )
             lang = r["browser_language"] if (r["proxy_id"] and r["browser_language"]) else fp["browser_language"]
             tz = r["browser_timezone"] if (r["proxy_id"] and r["browser_timezone"]) else fp["browser_timezone"]
             conn.execute(

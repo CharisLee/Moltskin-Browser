@@ -133,6 +133,12 @@ class ChromiumPresetRequest(BaseModel):
     proxy_id: str | None = None
     exclude_signatures: list[str] = Field(default_factory=list, max_length=5000)
     avoid_existing: bool = True
+    min_window_size: str = ""
+
+
+class DuplicateProfileRequest(BaseModel):
+    randomize_hardware: bool = False
+    os_family: Literal["auto", "mobile", "macos", "windows", "linux", "android", "ios"] | None = None
 
 
 class ProxyCreate(BaseModel):

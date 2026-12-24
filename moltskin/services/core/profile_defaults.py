@@ -6,6 +6,8 @@ import copy
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from moltskin._chromium import native as chromium_native
+
 from . import chromium_presets, config, db, geoip, proxy_checker
 
 LANGUAGE_MODES = ("auto_ip", "fixed", "system")
@@ -73,7 +75,12 @@ def normalize_profile_defaults(raw: Any) -> dict[str, Any]:
         raise ValueError("自定义启动网址必须是列表或换行文本。")
     out["startup_urls"] = config.validate_startup_urls(url_list)
 
-    hw_mode = str(raw.get("hardware_mode") or "manual").strip().lower()
+    has_fixed_hw = any(
+        str(raw.get(k) or "").strip()
+        for k in ("chromium_platform", "browser_window_size", "chromium_screen", "chromium_webgl")
+    )
+    default_hw_mode = "manual" if has_fixed_hw else str(DEFAULT_PROFILE_DEFAULTS.get("hardware_mode") or "random_auto")
+    hw_mode = str(raw.get("hardware_mode") or default_hw_mode).strip().lower()
     if hw_mode == "random":
         hw_mode = "random_auto"
     if hw_mode not in HARDWARE_MODES:
@@ -115,15 +122,15 @@ def normalize_profile_defaults(raw: Any) -> dict[str, Any]:
         raise ValueError("默认地理位置策略仅支持 standard、blocked 或 auto。")
     out["geolocation"] = geo
 
-    fonts = str(raw.get("local_fonts") or "standard").strip().lower()
+    fonts = str(raw.get("local_fonts") or DEFAULT_PROFILE_DEFAULTS.get("local_fonts") or "restricted").strip().lower()
     if fonts not in ("standard", "restricted"):
         raise ValueError("默认字体访问策略仅支持 standard 或 restricted。")
     out["local_fonts"] = fonts
 
     out["block_images"] = bool(raw.get("block_images", False))
     out["chromium_mute_audio"] = bool(raw.get("chromium_mute_audio", False))
-    out["chromium_canvas_noise"] = bool(raw.get("chromium_canvas_noise", False))
-    out["chromium_audio_noise"] = bool(raw.get("chromium_audio_noise", False))
+    out["chromium_canvas_noise"] = bool(raw.get("chromium_canvas_noise", DEFAULT_PROFILE_DEFAULTS.get("chromium_canvas_noise", False)))
+    out["chromium_audio_noise"] = bool(raw.get("chromium_audio_noise", DEFAULT_PROFILE_DEFAULTS.get("chromium_audio_noise", True)))
     out["show_bookmark_bar"] = bool(raw.get("show_bookmark_bar", True))
     return out
 
@@ -136,6 +143,42 @@ def get_profile_defaults() -> dict[str, Any]:
         return copy.deepcopy(DEFAULT_PROFILE_DEFAULTS)
 
 
+_RANDOM_HW_REQUIRED_CAPS = frozenset({
+    chromium_native.PLATFORM_CAPABILITY,
+    chromium_native.WEBGL_INFO_CAPABILITY,
+    chromium_native.SCREEN_METRICS_CAPABILITY,
+    chromium_native.HARDWARE_PROFILE_CAPABILITY,
+})
+
+
+def _default_supported_by_capabilities(
+    field: str,
+    val: Any,
+    capabilities: frozenset[str] | None,
+) -> bool:
+    if capabilities is None:
+        return True
+    if field == "local_fonts" and val == "restricted":
+        return chromium_native.CAPABILITY in capabilities
+    if field == "chromium_audio_noise" and val:
+        return chromium_native.AUDIO_NOISE_CAPABILITY in capabilities
+    if field == "chromium_canvas_noise" and val:
+        return chromium_native.CANVAS_NOISE_CAPABILITY in capabilities
+    if field == "chromium_platform" and val:
+        return chromium_native.PLATFORM_CAPABILITY in capabilities
+    if field == "chromium_webgl" and val:
+        return chromium_native.WEBGL_INFO_CAPABILITY in capabilities
+    if field == "chromium_screen" and val:
+        return chromium_native.SCREEN_METRICS_CAPABILITY in capabilities
+    if field == "webrtc_policy" and val == "proxy":
+        return chromium_native.WEBRTC_IP_CAPABILITY in capabilities
+    if field == "geolocation" and val == "auto":
+        return chromium_native.GEOLOCATION_SPOOF_CAPABILITY in capabilities
+    if field == "geolocation" and val == "blocked":
+        return chromium_native.GEOLOCATION_CAPABILITY in capabilities
+    return True
+
+
 def apply_defaults_to_new_profile(
     payload: Any,
     defaults: dict[str, Any] | None = None,
@@ -143,6 +186,8 @@ def apply_defaults_to_new_profile(
     exclude_signatures: Iterable[str] | Mapping[str, int] | None = None,
     os_family_override: str = "",
     preset_meta: dict[str, Any] | None = None,
+    skip_fields: Iterable[str] | None = None,
+    capabilities: frozenset[str] | None = None,
 ) -> tuple[Any, dict[str, Any]]:
     """Apply saved global template defaults only to fields not explicitly provided by caller.
 
@@ -152,9 +197,13 @@ def apply_defaults_to_new_profile(
     replacement via :func:`chromium_presets.generate_chromium_preset`, while strictly
     preserving fixed recipe settings (local_fonts, canvas/audio noise, WebRTC, geolocation,
     auto-by-IP locale, and empty UA on same-OS profiles).
+
+    When ``capabilities`` is provided (from an installed Chromium binary), auto-applied
+    defaults that require missing capabilities are gracefully skipped so legacy binaries
+    never fail to launch on implicit template fields; caller-explicit fields are untouched.
     """
     defs = defaults if defaults is not None else get_profile_defaults()
-    explicit = set(getattr(payload, "model_fields_set", set()) or set())
+    explicit = set(getattr(payload, "model_fields_set", set()) or set()) | set(skip_fields or ())
     updates: dict[str, Any] = {}
 
     # Fixed browser language applies only when user configured language_mode == "fixed"
@@ -183,18 +232,25 @@ def apply_defaults_to_new_profile(
         if k in explicit:
             continue
         val = defs.get(k)
-        default_val = DEFAULT_PROFILE_DEFAULTS.get(k)
-        if val != default_val:
+        if not _default_supported_by_capabilities(k, val, capabilities):
+            continue
+        if val != getattr(payload, k, None):
             updates[k] = copy.deepcopy(val)
 
     random_os = hardware_random_os_family(defs)
-    if random_os:
+    can_random_hw = capabilities is None or _RANDOM_HW_REQUIRED_CAPS.issubset(capabilities)
+    if random_os and can_random_hw:
         has_explicit_hw = any(
-            k in explicit and bool(getattr(payload, k, None))
+            bool(getattr(payload, k, None))
             for k in HARDWARE_TUPLE_FIELDS
         )
         if not has_explicit_hw:
             target_os = (os_family_override or "").strip().lower() or random_os
+            if target_os == "auto" and "chromium_user_agent" in explicit:
+                explicit_ua = str(getattr(payload, "chromium_user_agent", "") or "")
+                ua_os = chromium_presets.infer_os_family(explicit_ua)
+                if ua_os in ("macos", "windows", "linux", "android", "ios"):
+                    target_os = ua_os
             preset = chromium_presets.generate_chromium_preset(
                 target_os,
                 chromium_version=str(getattr(payload, "chromium_version", "") or ""),
